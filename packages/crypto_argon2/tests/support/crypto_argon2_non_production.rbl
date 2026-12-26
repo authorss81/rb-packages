@@ -167,13 +167,15 @@ module crypto_argon2_non_production
     set _a2_xor4_table_cache to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11, 5, 4, 7, 6, 1, 0, 3, 2, 13, 12, 15, 14, 9, 8, 11, 10, 6, 7, 4, 5, 2, 3, 0, 1, 14, 15, 12, 13, 10, 11, 8, 9, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 10, 11, 8, 9, 14, 15, 12, 13, 2, 3, 0, 1, 6, 7, 4, 5, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3, 13, 12, 15, 14, 9, 8, 11, 10, 5, 4, 7, 6, 1, 0, 3, 2, 14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
 
     to _a2_abort(message)
-        // Assert-independent unconditional failure primitive. Both the
-        // non-numeric conversion and the missing-record-field lookup are
-        // host runtime errors in every runtime configuration; unlike OOB
-        // indexing, neither can degrade to nothing/nil on lenient hosts.
-        set a2_abort_number to to_number(message)
+        // Assert-independent unconditional failure primitive. The missing
+        // record-field lookup raises a Runtime failure whose diagnostic embeds
+        // the full package-prefixed message without numeric coercion; the
+        // non-text slice is a second independent runtime failure if a
+        // permissive host returns a sentinel for the lookup. There is no
+        // host conversion of the prefixed message and no normal return path.
         set a2_abort_field to collections.field({}, message)
-        give back a2_abort_field
+        set a2_abort_slice to text.slice(nothing, 0, 1)
+        give back a2_abort_slice
     end
 
     to _a2_fail(kind, detail)
@@ -375,8 +377,9 @@ module crypto_argon2_non_production
             set a2_tbs_attempt to 0
             while a2_tbs_chunk_bytes is nothing and a2_tbs_attempt < 4
                 set a2_tbs_attempt to a2_tbs_attempt + 1
-                set a2_tbs_chunk_text to text.slice(value, a2_tbs_i, a2_tbs_chunk_len)
+                set a2_tbs_chunk_text to nothing
                 try
+                    set a2_tbs_chunk_text to text.slice(value, a2_tbs_i, a2_tbs_chunk_len)
                     set a2_tbs_chunk_candidate to bytes.from_text(a2_tbs_chunk_text)
                     if is_list(a2_tbs_chunk_candidate) then
                         // Same round-trip scalar validation as the fast path:
@@ -386,6 +389,7 @@ module crypto_argon2_non_production
                         end
                     end
                 catch a2_tbs_chunk_problem
+                    set a2_tbs_chunk_text to nothing
                     set a2_tbs_chunk_bytes to nothing
                 end
                 if a2_tbs_chunk_bytes is not nothing and not is_list(a2_tbs_chunk_bytes) then
@@ -3289,25 +3293,25 @@ module crypto_argon2_non_production
 
     to _a2_parse_encoded_mode(encoded, allow_historical)
         // Fail-closed outer barrier: preserve structured package errors, but
-        // convert any unexpected host text/runtime exception (e.g. UTF-16
-        // surrogate slicing) into a structured bad_encoding failure.
+        // convert any unexpected host text/runtime/io/limit exception (e.g.
+        // UTF-16 surrogate slicing) into a structured bad_encoding failure.
+        set a2_pem_message to ""
         try
-            give back _a2_parse_encoded_mode_inner(encoded, allow_historical)
-        catch error of Runtime problem
-            set a2_pem_message to ""
             try
+                give back _a2_parse_encoded_mode_inner(encoded, allow_historical)
+            catch error of Runtime problem
                 if is_text(problem.message) then
                     set a2_pem_message to problem.message
                 end
-            catch a2_pem_nested
-                set a2_pem_message to ""
             end
-            if is_text(a2_pem_message) and text.index_of(a2_pem_message, "crypto_argon2:") is not nothing then
-                assert(no, a2_pem_message)
-                give back _a2_abort(a2_pem_message)
-            end
-            give back _a2_fail("bad_encoding", "encoded hash is malformed or contains unsupported text")
+        catch a2_pem_host_error
+            set a2_pem_message to ""
         end
+        if is_text(a2_pem_message) and text.index_of(a2_pem_message, "crypto_argon2:") is not nothing then
+            assert(no, a2_pem_message)
+            give back _a2_abort(a2_pem_message)
+        end
+        give back _a2_fail("bad_encoding", "encoded hash is malformed or contains unsupported text")
     end
 
     to _a2_parse_encoded_mode_inner(encoded, allow_historical)
@@ -3719,6 +3723,13 @@ module crypto_argon2_non_production
             capability_boundary_is_security_boundary: no,
             capability_marker_class: "accidental-use-marker-not-security-isolation",
             non_production_opt_in_scope: "non-production-test-vector-only",
+            native_backend_available: no,
+            native_temporary_cleansing: no,
+            library_integrity_verified: no,
+            library_integrity_scope: "pure-VM support module loads no native libraries; native library integrity is not applicable and no native backend is bound",
+            constant_time_guarantee: no,
+            memory_zeroization_guarantee: no,
+            zeroization_supported: no,
             demotion_reason: "no audited native constant-time Argon2 backend with documented zeroization is bound; facade demoted from production API to fail-closed policy/guard surface"
         }
     end
@@ -3741,6 +3752,8 @@ module crypto_argon2_non_production
             hardened_backend_available: no,
             hardened_backend_requirement: "platform-native-constant-time-argon2-with-secret-zeroization",
             production_entry_points_fail_closed: yes,
+            library_integrity_verified: no,
+            library_integrity_scope: "pure-VM support module loads no native libraries; native library integrity is not applicable and no native backend is bound",
             pure_vm_module: "crypto_argon2_non_production",
             pure_vm_api_isolated: yes, pure_vm_module_deployed: no, pure_vm_module_shipping_scope: "test-support-only-not-in-package-modules", tag_comparison_constant_time_guarantee: no,
             non_production_capability_required: yes,

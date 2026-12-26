@@ -1,8 +1,10 @@
 # crypto_argon2
 
 Argon2d, Argon2i, and Argon2id password hashing with a non-production pure
-Redblue test-vector implementation and a host-native FFI libargon2 production
-backend binding when the Redblue host supports native FFI invocation.
+Redblue test-vector implementation and a fail-closed host-native FFI libargon2
+binding when the Redblue host supports native FFI invocation. The facade is
+always demoted from production API status in this revision because it cannot
+establish constant-time execution or whole-memory zeroization guarantees.
 
 > **Security scope (non-production pure-VM limits):** This package is a
 > pure-Redblue implementation whose pure-VM code is confined to tests/support
@@ -27,16 +29,23 @@ backend binding when the Redblue host supports native FFI invocation.
 > using fixed canonicalized system library paths and `libcrypto`
 > (`OPENSSL_hexstr2buf`, `OPENSSL_buf2hexstr`, `CRYPTO_malloc`, `CRYPTO_free`,
 > `OPENSSL_cleanse`) for native buffer exchange and explicit cleansing before
-> free. It probes the binding at runtime and reports
-> `production_ready: yes` / `production_api: yes` / `production_api_demoted:
-> no` only when native symbol invocation actually succeeds. If the host FFI
-> build can only validate declarations/symbols without a native invocation
-> stage, or the libraries cannot be resolved, the backend is reported
-> unavailable (`production_api: no`, `facade_production_api: no`,
-> `facade_demoted_from_production: yes`) and `argon2_production_hash(...)` /
-> `argon2_production_verify(...)` fail closed through
-> `argon2_require_production_safe()` with a structured `non_production` error
-> before inspecting any credential. Policy descriptors and export isolation
+> free. Path checks (fixed canonical paths, root ownership, non-symlink, mode,
+> stable metadata) are best-effort pathname validation only: the host FFI
+> exposes no fd-anchored `openat`/`fstat`/`dlopen` handoff, so pathname-to-load
+> TOCTOU cannot be eliminated and library integrity is explicitly reported as
+> not verified. Cleanse/free failures are hard cleanup failures. Runtime probes
+> run a fixed Argon2id KAT plus explicit cleanse verification and only then
+> report native FFI invocation and native temporary-buffer cleansing callable;
+> they never
+> reports `production_ready: yes`, `production_api: yes`,
+> `hardened_backend_available: yes`, `production_secret_use_allowed: yes`, or
+> `zeroization_supported: yes` while constant-time execution and whole-memory
+> zeroization are unproven (`production_api: no`,
+> `facade_production_api: no`, `facade_demoted_from_production: yes`,
+> `production_backend_available: no`). `argon2_production_hash(...)` and
+> `argon2_production_verify(...)` therefore always fail closed through a
+> structured `non_production` error before inspecting any credential, even
+> when the native binding itself is callable. Policy descriptors and export isolation
 > remain machine-readable through `argon2_facade_status()`,
 > `argon2_api_isolation_policy()`, `argon2_security_profile()`, and
 > `argon2_hardened_backend_requirement()`. The facade never exports the
@@ -71,18 +80,20 @@ Redblue's exact integer range.
 
 ## Install and import
 
-The deployable facade is `src/crypto_argon2.rbl`, and it is the only deployed
-module (the only entry in `modules/`). It exposes production hashing and
-verification when the host FFI native invocation stage is available and fails
-closed otherwise. The isolated pure-VM non-production test-vector
+The deployable facade is `src/crypto_argon2.rbl`, which imports its thin
+internal FFI/path bridge `src/crypto_argon2_ffi_bridge.rbl`; these are the only
+entries in `modules/` (test builds may shadow the bridge under `tests/modules/`
+to inject deterministic mock libraries). The facade's production-named hashing
+and verification entry points remain fail-closed compatibility guards because
+the hardened constant-time/zeroization contract is unmet. The isolated pure-VM non-production test-vector
 implementation lives at `tests/support/crypto_argon2_non_production.rbl` and is
 resolved for package tests through `tests/modules/`; it is deliberately absent
 from `src/` and from the package `modules/` directory so callers of a deployed
 package cannot import the pure-VM Argon2 implementation. Policy descriptors
 publish `pure_vm_module_deployed: no`, `pure_vm_module_shipping_scope:
 "test-support-only-not-in-package-modules"`, and a deployable module surface
-of `"facade-only"` while the native backend is unavailable or
-`"facade-plus-native-ffi-backend"` when it is available.
+of `"facade-only"` because the hardened production contract is unmet even when
+the native FFI binding is callable.
 
 ```redblue
 // Demoted non-production facade: policy helpers and fail-closed guards only.

@@ -17,11 +17,11 @@ test "every capability gate fails closed behaviorally across all guarded entry p
     // missing-field lookup).
     expect contains(nonprod_source, "set a2_fail_empty to []") to be no
     expect contains(nonprod_source, "a2_fail_empty[a2_fail_zero]") to be no
-    expect contains(nonprod_source, "set a2_abort_number to to_number(message)") to be yes
+    expect contains(nonprod_source, "set a2_abort_number to to_number(message)") to be no
     expect contains(nonprod_source, "set a2_abort_field to collections.field({}, message)") to be yes
     expect contains(facade_source, "set a2_fail_empty to []") to be no
     expect contains(facade_source, "a2_fail_empty[a2_fail_zero]") to be no
-    expect contains(facade_source, "set a2_abort_number to to_number(message)") to be yes
+    expect contains(facade_source, "set a2_abort_number to to_number(message)") to be no
     expect contains(facade_source, "set a2_abort_field to collections.field({}, message)") to be yes
 
     // Supplementary source assertions: every guard call is followed by an
