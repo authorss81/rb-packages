@@ -1,16 +1,35 @@
 # net_dns_name
 
 Pure-Redblue DNS name validation and IDNA Punycode conversion. The package
-implements RFC 3492 Punycode directly in Redblue and follows the label rules
-used by IDNA-aware resolvers:
+implements RFC 3492 Punycode directly in Redblue and uses one explicit IDNA
+profile:
 
-- ASCII labels use the LDH set (`A-Z`, `a-z`, `0-9`, `-`), cannot begin or end
-  with a hyphen, and are limited to 63 octets.
-- Unicode labels are NFKC-normalized, full-Unicode case-folded, checked for
-  control and separator characters, and encoded as `xn--` A-labels.
-- A-labels are decoded and verified, so malformed `xn--` labels are rejected.
-- Names may be relative or absolute. A single trailing dot is preserved by the
-  conversion functions; interior empty labels are invalid.
+- **Mapping and normalization:** UTS #46-oriented compatibility mapping
+  (NFKC), then full Unicode case folding (transitional-style: `ß` -> `ss`,
+  ligatures such as `ﬃ` -> `ffi`, and final sigma `ς` -> `σ`), then NFC.
+- **Validity checks:** IDNA2008-derived PVALID/CONTEXTJ/CONTEXTO status,
+  ContextJ/ContextO rules, bidi rules, script-mixing checks, and LDH/hyphen
+  position rules.
+- **Profile boundary:** This is intentionally a transitional/full-folding
+  profile, not strict nontransitional UTS #46 or strict IDNA2008. For example,
+  `Straße.de` canonically maps to `strasse.de`, while strict-IDNA2008
+  A-labels for sharp-s forms such as `xn--strae-oqa.de` (`straße`) and
+  `xn--fa-hia.de` (`faß`) are rejected as non-canonical rather than silently
+  re-mapped.
+- **Size limits:** ASCII labels use the LDH set (`A-Z`, `a-z`, `0-9`, `-`),
+  cannot begin or end with a hyphen, and are limited to 63 octets. Unicode
+  U-labels are limited to 63 UTF-8 octets after normalization (not just 63
+  codepoints), and emitted A-labels are limited to 63 ASCII octets.
+- **A-labels:** A-labels are decoded strictly, normalized under the profile
+  above, re-encoded, and required to match exactly, so malformed or
+  non-canonical `xn--` labels are rejected.
+- **Names:** Names may be relative or absolute. A single trailing dot is
+  preserved by the conversion functions; interior empty labels are invalid.
+  Raw input is capped at 317 codepoints / 1268 UTF-8 bytes before decoding, but
+  decomposed labels and names are not rejected merely for exceeding the old raw
+  name-length count: DNS length limits (253 octets excluding an optional
+  trailing dot) are enforced on the post-normalization A-label form, so a
+  decomposed name that normalizes shorter can remain valid.
 
 No capabilities, filesystem access, network access, or host-language calls are
 required.
@@ -106,16 +125,26 @@ net_dns_name.is_valid_name("_sip._tcp.example")  // no
 - Unicode normalization (NFKC/NFC with a 512-codepoint intermediate expansion
   budget, including folded intermediates that can exceed the 317-codepoint raw
   input bound), full Unicode case folding (Unicode 16.0), and Punycode are
-  implemented in Redblue. No C, Rust, or other FFI shim is used.
+  implemented in Redblue. Normalization is linear in the intermediate size
+  (with bounded 1..255 combining-class bucketing) rather than quadratic.
+- Punycode arithmetic is bounded (`delta`/bias/weight caps, valid Unicode
+  scalar checks, and a 59-byte encoded suffix cap so `xn--` stays within 63
+  octets). Empty, non-ASCII, truncated, surrogate, out-of-range, and
+  overflow-prone encodings fail closed with `nothing` at the converter layer.
+- Embedded lookup tables are checked against sealed deep-copy snapshots and
+  revalidated on every entry point; there is no cached "validated" flag that a
+  mutable aliased table could bypass.
 - The total ASCII name length is limited to 253 octets, excluding an optional
-  trailing dot, matching RFC 1035 presentation limits.
+  trailing dot, matching RFC 1035 presentation limits. Labels are limited to
+  63 octets in both UTF-8 U-label and ASCII A-label form.
 
 ## Tests
 
 Run from the package directory:
 
 ```bash
-rb test tests/net_dns_name_test.rb
+rb test tests/net_dns_name_hardening_test.rbl
+rb run tests/net_dns_name_test.rb
 ```
 
 ## License

@@ -306,18 +306,22 @@ test "bounds raw labels before normalization and enforces normalized limits"
     expect net_dns_name.validate_label(precomposed_over) to be no
     expect net_dns_name.to_ascii(precomposed_over) to be nothing
     expect net_dns_name.to_unicode(precomposed_over) to be nothing
-    // 64 raw codepoints of NFD normalize to 32 precomposed characters, which
-    // fit within both the 59-codepoint U-label and 63-octet A-label limits.
+    // 64 raw codepoints of NFD normalize to 32 precomposed characters, but
+    // those 32 U+00E9 characters occupy 64 UTF-8 octets and therefore violate
+    // the 63-octet U-label / A-label limit even though the codepoint count is
+    // small. 31 precomposed characters occupy 62 octets and remain valid.
     set precomposed_32 to ""
     set p32_index to 0
     while p32_index < 32
         set precomposed_32 to precomposed_32 + "é"
         set p32_index to p32_index + 1
     end
-    expect net_dns_name.validate_label(decomposed_over) to be yes
-    expect net_dns_name.to_ascii(decomposed_over) to be net_dns_name.to_ascii(precomposed_32)
-    expect net_dns_name.to_unicode(decomposed_over) to be precomposed_32
-    expect net_dns_name.to_unicode(precomposed_32) to be precomposed_32
+    expect net_dns_name.validate_label(decomposed_over) to be no
+    expect net_dns_name.to_ascii(decomposed_over) to be nothing
+    expect net_dns_name.to_unicode(decomposed_over) to be nothing
+    expect net_dns_name.validate_label(precomposed_32) to be no
+    expect net_dns_name.to_ascii(precomposed_32) to be nothing
+    expect net_dns_name.to_unicode(precomposed_32) to be nothing
     set precomposed_ok to ""
     set decomposed_ok to ""
     set ok_index to 0
@@ -714,13 +718,12 @@ test "rejects fractional and non-number values fail-closed"
     expect net_dns_name.ndn_is_integer_number("65") to be no
 end
 
-test "non-finite construction is host-rejected and invalid numbers stay fail-closed"
+test "non-finite construction is host-rejected on the pinned host"
     import net_dns_name
     import math to M
     // Redblue v0.49.1 traps non-finite construction at the host boundary.
-    // Pin each attempt to its specific runtime error, and if a future host
-    // materializes a non-finite value, prove it is genuinely non-finite before
-    // checking that every helper and table validator rejects it.
+    // Pin each attempt to its exact runtime error so the host contract cannot
+    // silently regress into materializing NaN/Infinity values.
     set attempts to [
         {kind: "to_number_nan", expected: "NaN is not a finite number"},
         {kind: "to_number_inf", expected: "infinity is not a finite number"},
@@ -736,7 +739,6 @@ test "non-finite construction is host-rejected and invalid numbers stay fail-clo
     ]
     expect length(attempts) to be 11
     set trapped to 0
-    set rejected to 0
     for each entry in attempts
         set made to no
         set probe to 0
@@ -769,29 +771,89 @@ test "non-finite construction is host-rejected and invalid numbers stay fail-clo
             expect contains(problem.message, entry.expected) to be yes
             set trapped to trapped + 1
         end
-        if made then
-            // Guard against a constructor returning a finite decoy such as 0.
-            expect (probe is not probe or probe - probe is not 0) to be yes
-            expect net_dns_name.ndn_is_finite_number(probe) to be no
-            expect net_dns_name.ndn_input_bytes([probe]) to be nothing
-            expect net_dns_name.ndn_decode_strict([probe]) to be nothing
-            expect net_dns_name.validate_label([probe]) to be no
-            expect net_dns_name.to_ascii([probe]) to be nothing
-            expect net_dns_name.to_unicode([probe]) to be nothing
-            expect net_dns_name.normalize_name([probe]) to be nothing
-            expect net_dns_name.is_valid_name([probe]) to be no
-            expect net_dns_name.ndn_utf8_encode([probe]) to be nothing
-            expect net_dns_name.ndn_puny_encode([probe]) to be nothing
-            expect net_dns_name.ndn_range_table_valid([[probe, 10, 1]]) to be no
-            expect net_dns_name.ndn_range_table_valid([[0, probe, 1]]) to be no
-            expect net_dns_name.ndn_range_table_valid([[0, 10, probe]]) to be no
-            expect net_dns_name.ndn_ccc_table_valid([[1, probe]]) to be no
-            expect net_dns_name.ndn_compose_table_valid([[probe, 768, 224]]) to be no
-            expect net_dns_name.ndn_decomp_table_valid([[probe, 0, "a"]]) to be no
-            set rejected to rejected + 1
-        end
+        expect made to be no
     end
-    expect trapped + rejected to be length(attempts)
+    expect trapped to be length(attempts)
+end
+
+test "helpers and table validators reject every constructible hostile value fail-closed"
+    import net_dns_name
+    set non_number_values to ["A", "", "NaN", "Infinity", yes, no, nothing, [65], {value: 65}, {record: "nan"}]
+    for each bad in non_number_values
+        expect net_dns_name.ndn_is_finite_number(bad) to be no
+        expect net_dns_name.ndn_is_integer_number(bad) to be no
+        expect net_dns_name.ndn_table_lookup([[0, 10, 1]], bad) to be 0
+        expect net_dns_name.ndn_idna_status(bad) to be 0
+        expect net_dns_name.ndn_script_of(bad) to be 0
+        expect net_dns_name.ndn_is_mark_code(bad) to be no
+        expect net_dns_name.ndn_is_letter_code(bad) to be no
+        expect net_dns_name.ndn_bidi_of(bad) to be 0
+        expect net_dns_name.ndn_joining_of(bad) to be 0
+        expect net_dns_name._dun_ccc(bad) to be 0
+        expect net_dns_name.ndn_range_table_valid([[bad, 10, 1]]) to be no
+        expect net_dns_name.ndn_range_table_valid([[0, bad, 1]]) to be no
+        expect net_dns_name.ndn_range_table_valid([[0, 10, bad]]) to be no
+        expect net_dns_name.ndn_range_table_bounded_valid([[0, 10, bad]], 0, 3) to be no
+        expect net_dns_name.ndn_range_table_allowed_valid([[0, 10, bad]], [1]) to be no
+        expect net_dns_name.ndn_ccc_table_valid([[bad, 230]]) to be no
+        expect net_dns_name.ndn_ccc_table_valid([[1, bad]]) to be no
+        expect net_dns_name.ndn_compose_table_valid([[bad, 768, 224]]) to be no
+        expect net_dns_name.ndn_compose_table_valid([[97, bad, 224]]) to be no
+        expect net_dns_name.ndn_compose_table_valid([[97, 768, bad]]) to be no
+        expect net_dns_name.ndn_decomp_table_valid([[bad, 0, "a"]]) to be no
+        expect net_dns_name.ndn_decomp_table_valid([[160, bad, "a"]]) to be no
+        expect net_dns_name.ndn_casefold_table_valid([[bad, "a"]]) to be no
+        expect net_dns_name.ndn_table_lookup_required([[0, 10, 1]], [[bad, 1]]) to be no
+        expect net_dns_name.ndn_table_lookup_required([[0, 10, 1]], [[0, bad]]) to be no
+        expect net_dns_name.ndn_point_lookup_required([[0, 1]], [[bad, 1]]) to be no
+        expect net_dns_name.ndn_compose_required_valid([[97, 768, 224]], [[bad, 768, 224]]) to be no
+    end
+    for each bad in ["A", "", yes, no, nothing, {value: 65}]
+        expect net_dns_name.ndn_bidi_label_enforce(bad) to be no
+        expect net_dns_name.ndn_codes_have_rtl(bad) to be yes
+        expect net_dns_name.ndn_bidi_label_valid(bad) to be no
+    end
+    set bad_numbers to [65.5, -0.5, -1.5, -1, 1114113]
+    for each bad in bad_numbers
+        expect net_dns_name.ndn_is_finite_number(bad) to be yes
+        expect net_dns_name.ndn_table_lookup([[0, 10, 1]], bad) to be 0
+        expect net_dns_name.ndn_idna_status(bad) to be 0
+        expect net_dns_name.ndn_script_of(bad) to be 0
+        expect net_dns_name.ndn_is_mark_code(bad) to be no
+        expect net_dns_name.ndn_is_letter_code(bad) to be no
+        expect net_dns_name.ndn_bidi_of(bad) to be 0
+        expect net_dns_name.ndn_joining_of(bad) to be 0
+        expect net_dns_name._dun_ccc(bad) to be 0
+        expect net_dns_name.ndn_range_table_valid([[bad, 10, 1]]) to be no
+        expect net_dns_name.ndn_range_table_valid([[0, bad, 1]]) to be no
+        expect net_dns_name.ndn_range_table_valid([[0, 10, bad]]) to be no
+        expect net_dns_name.ndn_ccc_table_valid([[bad, 230]]) to be no
+        expect net_dns_name.ndn_ccc_table_valid([[1, bad]]) to be no
+        expect net_dns_name.ndn_compose_table_valid([[bad, 768, 224]]) to be no
+        expect net_dns_name.ndn_compose_table_valid([[97, bad, 224]]) to be no
+        expect net_dns_name.ndn_compose_table_valid([[97, 768, bad]]) to be no
+        expect net_dns_name.ndn_decomp_table_valid([[bad, 0, "a"]]) to be no
+        expect net_dns_name.ndn_decomp_table_valid([[160, bad, "a"]]) to be no
+        expect net_dns_name.ndn_casefold_table_valid([[bad, "a"]]) to be no
+    end
+    // Non-list containers must also fail closed rather than raise.
+    set bad_tables to [nothing, "bad", 65, {value: 1}, yes]
+    for each bad_table in bad_tables
+        expect net_dns_name.ndn_table_lookup(bad_table, 97) to be 0
+        expect net_dns_name.ndn_range_table_valid(bad_table) to be no
+        expect net_dns_name.ndn_range_table_shape_valid(bad_table) to be no
+        expect net_dns_name.ndn_range_table_bounded_valid(bad_table, 0, 3) to be no
+        expect net_dns_name.ndn_range_table_allowed_valid(bad_table, [1]) to be no
+        expect net_dns_name.ndn_ccc_table_valid(bad_table) to be no
+        expect net_dns_name.ndn_decomp_table_valid(bad_table) to be no
+        expect net_dns_name.ndn_casefold_table_valid(bad_table) to be no
+        expect net_dns_name.ndn_compose_table_valid(bad_table) to be no
+        expect net_dns_name.ndn_table_lookup_required(bad_table, [[0, 1]]) to be no
+        expect net_dns_name.ndn_point_lookup_required(bad_table, [[0, 1]]) to be no
+        expect net_dns_name.ndn_compose_required_valid(bad_table, [[97, 768, 224]]) to be no
+    end
+    expect net_dns_name.ndn_list_has("bad", 1) to be no
+    expect net_dns_name.ndn_range_table_allowed_valid([[0, 10, 1]], "bad") to be no
 end
 
 test "bounds compatibility expansion bombs and canonical combining order"
@@ -930,11 +992,10 @@ test "rejects punycode near-overflow and huge-delta labels"
     expect net_dns_name.ndn_puny_encode([57343]) to be nothing
 end
 
-test "rejects malformed UTF-8 at host text boundary and byte-list seams"
+test "host rejects malformed UTF-8 text construction on the pinned host"
     import net_dns_name
-    // Redblue bytes_text refuses invalid UTF-8 before a Text value can exist.
-    // Pin that host boundary and, if a future host materializes malformed text,
-    // verify every public entry point rejects it fail-closed as text.
+    // Redblue v0.49.1 bytes_text refuses invalid UTF-8 before a Text value can
+    // exist; pin the exact host contract separately from API fail-closed tests.
     set malformed_sequences to [
         [128],
         [191],
@@ -953,7 +1014,6 @@ test "rejects malformed UTF-8 at host text boundary and byte-list seams"
         [226, 130, 65]
     ]
     set trapped to 0
-    set rejected to 0
     for each sequence in malformed_sequences
         set malformed_text to ""
         set constructed to no
@@ -964,25 +1024,31 @@ test "rejects malformed UTF-8 at host text boundary and byte-list seams"
             expect contains(problem.message, "utf-8") to be yes
             set trapped to trapped + 1
         end
-        if constructed then
-            set fail_closed to yes
-            try
-                expect is_text(malformed_text) to be yes
-                expect net_dns_name.validate_label(malformed_text) to be no
-                expect net_dns_name.to_ascii(malformed_text) to be nothing
-                expect net_dns_name.to_unicode(malformed_text) to be nothing
-                expect net_dns_name.normalize_name(malformed_text) to be nothing
-                expect net_dns_name.is_valid_name(malformed_text) to be no
-                expect net_dns_name.ndn_decode_strict(malformed_text) to be nothing
-                expect net_dns_name.ndn_codepoints(malformed_text) to be nothing
-                expect net_dns_name.ndn_char_code(malformed_text) to be -1
-            catch error of Runtime problem
-                set fail_closed to no
-            end
-            expect fail_closed to be yes
-            set rejected to rejected + 1
-        end
-        // Byte-list paths must remain fail-closed on the same payloads.
+        expect constructed to be no
+    end
+    expect trapped to be length(malformed_sequences)
+end
+
+test "byte-list seams reject malformed UTF-8 deterministically fail-closed"
+    import net_dns_name
+    set malformed_sequences to [
+        [128],
+        [191],
+        [194],
+        [255],
+        [192, 128],
+        [193, 191],
+        [224, 128, 128],
+        [237, 160, 128],
+        [239, 191],
+        [240, 128, 128, 128],
+        [240, 159, 152],
+        [244, 144, 128, 128],
+        [65, 255],
+        [195, 40],
+        [226, 130, 65]
+    ]
+    for each sequence in malformed_sequences
         expect net_dns_name.ndn_decode_strict(sequence) to be nothing
         expect net_dns_name.ndn_char_code(sequence) to be -1
         expect net_dns_name.ndn_codepoints(sequence) to be nothing
@@ -992,7 +1058,6 @@ test "rejects malformed UTF-8 at host text boundary and byte-list seams"
         expect net_dns_name.normalize_name(sequence) to be nothing
         expect net_dns_name.is_valid_name(sequence) to be no
     end
-    expect trapped + rejected to be length(malformed_sequences)
     // Sanity check that the Text path is live for well-formed Text values.
     expect net_dns_name.validate_label("example") to be yes
     expect net_dns_name.to_ascii("example.com") to be "example.com"
@@ -1116,28 +1181,52 @@ test "normalize_name trims only ASCII spaces and rejects other whitespace"
 end
 
 
-test "leaf helpers enforce Unicode codepoint and A-label byte bounds"
+test "leaf helpers enforce Unicode octet and A-label byte bounds"
     import net_dns_name
-    set valid59 to ""
-    set valid60 to ""
-    set valid64 to ""
+    set byte62 to ""
+    set byte64 to ""
+    set cjk63 to ""
+    set cjk66 to ""
     set index to 0
-    while index < 64
-        if index < 59 then
-            set valid59 to valid59 + "é"
+    while index < 32
+        if index < 31 then
+            set byte62 to byte62 + "é"
         end
-        if index < 60 then
-            set valid60 to valid60 + "é"
-        end
-        set valid64 to valid64 + "é"
+        set byte64 to byte64 + "é"
         set index to index + 1
     end
-    expect length(valid59) to be 59
-    expect length(valid60) to be 60
-    expect length(valid64) to be 64
-    expect net_dns_name.ndn_unicode_label_valid(valid59) to be yes
-    expect net_dns_name.ndn_unicode_label_valid(valid60) to be no
-    expect net_dns_name.ndn_unicode_label_valid(valid64) to be no
+    set index to 0
+    while index < 22
+        if index < 21 then
+            set cjk63 to cjk63 + "中"
+        end
+        set cjk66 to cjk66 + "中"
+        set index to index + 1
+    end
+    expect length(byte62) to be 31
+    expect length(bytes_from_text(byte62)) to be 62
+    expect length(byte64) to be 32
+    expect length(bytes_from_text(byte64)) to be 64
+    expect length(cjk63) to be 21
+    expect length(bytes_from_text(cjk63)) to be 63
+    expect length(cjk66) to be 22
+    expect length(bytes_from_text(cjk66)) to be 66
+    expect net_dns_name.ndn_label_octets_valid(byte62) to be yes
+    expect net_dns_name.ndn_label_octets_valid(byte64) to be no
+    expect net_dns_name.ndn_label_octets_valid(cjk63) to be yes
+    expect net_dns_name.ndn_label_octets_valid(cjk66) to be no
+    expect net_dns_name.ndn_unicode_label_valid(byte62) to be yes
+    expect net_dns_name.ndn_unicode_label_valid(byte64) to be no
+    expect net_dns_name.ndn_unicode_label_valid(cjk63) to be yes
+    expect net_dns_name.ndn_unicode_label_valid(cjk66) to be no
+    expect net_dns_name.validate_label(byte62) to be yes
+    expect net_dns_name.validate_label(byte64) to be no
+    expect net_dns_name.validate_label(cjk63) to be yes
+    expect net_dns_name.validate_label(cjk66) to be no
+    expect net_dns_name.to_ascii(byte62) is not nothing to be yes
+    expect net_dns_name.to_ascii(byte64) to be nothing
+    expect net_dns_name.to_ascii(cjk63) is not nothing to be yes
+    expect net_dns_name.to_ascii(cjk66) to be nothing
     set encoded59 to []
     set encoded60 to []
     set high_varied to []
@@ -1159,4 +1248,355 @@ test "leaf helpers enforce Unicode codepoint and A-label byte bounds"
     expect net_dns_name.ndn_puny_encode(high_varied) to be nothing
     expect net_dns_name.ndn_puny_encode([1114111]) to be "dn32g"
     expect net_dns_name.ndn_puny_encode([233]) to be "9ca"
+end
+
+test "bidi domain helper bounds input count size and types before decoding"
+    import net_dns_name
+    expect net_dns_name.ndn_bidi_domain_labels_valid([]) to be yes
+    expect net_dns_name.ndn_bidi_domain_labels_valid("bad") to be no
+    expect net_dns_name.ndn_bidi_domain_labels_valid(nothing) to be no
+    expect net_dns_name.ndn_bidi_domain_labels_valid([65]) to be no
+    expect net_dns_name.ndn_bidi_domain_labels_valid(["abc", 65]) to be no
+    expect net_dns_name.ndn_bidi_domain_labels_valid([""]) to be no
+    set huge_label to ""
+    set index to 0
+    while index < 318
+        set huge_label to huge_label + "a"
+        set index to index + 1
+    end
+    expect net_dns_name.ndn_bidi_domain_labels_valid([huge_label]) to be no
+    set too_many to []
+    set index to 0
+    while index < 129
+        set too_many to push(too_many, "a")
+        set index to index + 1
+    end
+    expect net_dns_name.ndn_bidi_domain_labels_valid(too_many) to be no
+    set too_big_total to []
+    set index to 0
+    while index < 5
+        set too_big_total to push(too_big_total, huge_label)
+        set index to index + 1
+    end
+    expect net_dns_name.ndn_bidi_domain_labels_valid(too_big_total) to be no
+    // Existing working behavior remains intact.
+    set arabic_a to net_dns_name.to_ascii("مثال")
+    expect net_dns_name.ndn_bidi_domain_labels_valid(["abc", arabic_a]) to be yes
+end
+
+test "allows decomposed names above the old raw 254-codepoint cap when A-label form fits"
+    import net_dns_name
+    set acute to bytes_text([204, 129])
+    set decomposed_label to ""
+    set index to 0
+    while index < 24
+        set decomposed_label to decomposed_label + "e" + acute
+        set index to index + 1
+    end
+    set raw_name to decomposed_label + "." + decomposed_label + "." + decomposed_label + "." + decomposed_label + "." + decomposed_label + "." + decomposed_label
+    expect length(raw_name) to be 293
+    expect length(raw_name) > 254 to be yes
+    set ascii_label to net_dns_name.to_ascii(decomposed_label)
+    expect ascii_label is not nothing to be yes
+    set expected_ascii to ascii_label + "." + ascii_label + "." + ascii_label + "." + ascii_label + "." + ascii_label + "." + ascii_label
+    set unicode_label to net_dns_name.to_unicode(ascii_label)
+    expect unicode_label is not nothing to be yes
+    set expected_unicode to unicode_label + "." + unicode_label + "." + unicode_label + "." + unicode_label + "." + unicode_label + "." + unicode_label
+    set actual_ascii to net_dns_name.to_ascii(raw_name)
+    expect actual_ascii to be expected_ascii
+    expect length(actual_ascii) <= 253 to be yes
+    expect net_dns_name.to_unicode(raw_name) to be expected_unicode
+    expect net_dns_name.normalize_name(raw_name) to be expected_ascii
+    expect net_dns_name.is_valid_name(raw_name) to be yes
+    // Post-normalization DNS name length limits still reject overlong names.
+    // Four extra labels keep the raw input under 317 codepoints but push the
+    // normalized A-label name well past 253 octets.
+    set overlong_ascii to expected_ascii + "." + ascii_label + "." + ascii_label + "." + ascii_label + "." + ascii_label
+    expect length(overlong_ascii) > 253 to be yes
+    expect length(overlong_ascii) <= 317 to be yes
+    expect net_dns_name.to_ascii(overlong_ascii) to be nothing
+end
+
+test "documents the transitional full-fold IDNA profile and cross-profile boundaries"
+    import net_dns_name
+    // Package profile: NFKC + full Unicode case folding + NFC followed by
+    // IDNA2008-style validity/context/bidi checks. This is intentionally a
+    // transitional/full-folding profile, not strict nontransitional UTS #46 or
+    // IDNA2008: sharp-s maps to "ss", ligatures expand, and final sigma folds
+    // to medial sigma, so strict-IDNA2008 A-labels for those forms are not
+    // accepted as canonical A-labels here.
+    expect net_dns_name.to_ascii("Straße.de") to be "strasse.de"
+    expect net_dns_name.to_unicode("Straße.de") to be "strasse.de"
+    expect net_dns_name.normalize_name("Straße.de") to be "strasse.de"
+    expect net_dns_name.validate_label("Straße") to be yes
+    expect net_dns_name.to_ascii("faß.de") to be "fass.de"
+    expect net_dns_name.to_ascii("ﬃ.de") to be "ffi.de"
+    expect net_dns_name.to_ascii("βς.example") to be net_dns_name.to_ascii("βσ.example")
+    expect net_dns_name.to_unicode("βς.example") to be net_dns_name.to_unicode("βσ.example")
+    expect net_dns_name.validate_label("βς") to be yes
+    // Strict IDNA2008/UTS46 nontransitional A-labels for ß (e.g. faß) are
+    // well-formed Punycode but non-canonical under this package profile and
+    // must be rejected rather than silently re-mapped to a different name.
+    expect net_dns_name.validate_label("xn--strae-oqa") to be no
+    expect net_dns_name.to_unicode("xn--strae-oqa.de") to be nothing
+    expect net_dns_name.to_ascii("xn--strae-oqa.de") to be nothing
+    expect net_dns_name.validate_label("xn--fa-hia") to be no
+    expect net_dns_name.to_unicode("xn--fa-hia.de") to be nothing
+    expect net_dns_name.to_ascii("xn--fa-hia.de") to be nothing
+end
+
+test "table validators recheck mutable inputs and embedded tables on every call"
+    import net_dns_name
+    expect net_dns_name.ndn_tables_intact() to be yes
+    expect net_dns_name.ndn_tables_intact() to be yes
+    expect net_dns_name.ndn_tables_valid() to be yes
+    expect net_dns_name.ndn_tables_valid() to be yes
+    expect net_dns_name.ndn_tables_coverage_valid() to be yes
+    expect net_dns_name.ndn_tables_coverage_valid() to be yes
+    // A mutable range table that was valid can become invalid in place and
+    // must not benefit from any cached successful validation.
+    set range_table to [[0, 10, 1], [10, 20, 2]]
+    expect net_dns_name.ndn_range_table_valid(range_table) to be yes
+    expect net_dns_name.ndn_range_table_valid(range_table) to be yes
+    append("range_table", [19, 30, 1])
+    expect length(range_table) to be 3
+    expect net_dns_name.ndn_range_table_valid(range_table) to be no
+    expect net_dns_name.ndn_range_table_valid(range_table) to be no
+    set ccc_table to [[768, 230]]
+    expect net_dns_name.ndn_ccc_table_valid(ccc_table) to be yes
+    append("ccc_table", [768, 230])
+    expect net_dns_name.ndn_ccc_table_valid(ccc_table) to be no
+    set decomp_table to [[160, 0, "a"]]
+    expect net_dns_name.ndn_decomp_table_valid(decomp_table) to be yes
+    append("decomp_table", [160, 0, "b"])
+    expect net_dns_name.ndn_decomp_table_valid(decomp_table) to be no
+    set compose_table to [[97, 768, 224], [97, 769, 225]]
+    expect net_dns_name.ndn_compose_table_valid(compose_table) to be yes
+    append("compose_table", [97, 769, 226])
+    expect net_dns_name.ndn_compose_table_valid(compose_table) to be no
+    set casefold_table to [[65, "a"]]
+    expect net_dns_name.ndn_casefold_table_valid(casefold_table) to be yes
+    append("casefold_table", [65, "b"])
+    expect net_dns_name.ndn_casefold_table_valid(casefold_table) to be no
+    // Public conversions continue validating sealed live tables after prior
+    // successful calls and table validation.
+    expect net_dns_name.to_ascii("münchen.de") to be "xn--mnchen-3ya.de"
+    expect net_dns_name.to_unicode("xn--mnchen-3ya.de") to be "münchen.de"
+    expect net_dns_name.ndn_tables_intact() to be yes
+    expect net_dns_name.ndn_tables_valid() to be yes
+end
+
+test "hardens Punycode core bias, delta, overflow, and decode failure paths"
+    import net_dns_name
+    // Encoder input typing, emptiness, scalar bounds, and output cap.
+    expect net_dns_name.ndn_puny_encode([]) to be nothing
+    expect net_dns_name.ndn_puny_encode("abc") to be nothing
+    expect net_dns_name.ndn_puny_encode(nothing) to be nothing
+    expect net_dns_name.ndn_puny_encode(["a"]) to be nothing
+    expect net_dns_name.ndn_puny_encode([97.5]) to be nothing
+    expect net_dns_name.ndn_puny_encode([-1]) to be nothing
+    expect net_dns_name.ndn_puny_encode([55295]) is not nothing to be yes
+    expect net_dns_name.ndn_puny_encode([55296]) to be nothing
+    expect net_dns_name.ndn_puny_encode([57343]) to be nothing
+    expect net_dns_name.ndn_puny_encode([57344]) is not nothing to be yes
+    expect net_dns_name.ndn_puny_encode([1114111]) to be "dn32g"
+    expect net_dns_name.ndn_puny_encode([1114112]) to be nothing
+    // Decoder input typing, empty/truncated/invalid digits, non-ASCII bytes,
+    // case-insensitive digits, basic-only suffix, synthetic invalid scalars,
+    // and overflow-prone digit strings all fail closed.
+    expect net_dns_name.ndn_puny_decode("") to be nothing
+    expect net_dns_name.ndn_puny_decode([97]) to be nothing
+    expect net_dns_name.ndn_puny_decode("é") to be nothing
+    expect net_dns_name.ndn_puny_decode("ab_c") to be nothing
+    expect net_dns_name.ndn_puny_decode("9") to be nothing
+    expect net_dns_name.ndn_puny_decode("-abc") to be nothing
+    expect net_dns_name.ndn_puny_decode("9CA") to be "é"
+    expect net_dns_name.ndn_puny_decode("abc-") to be "abc"
+    expect net_dns_name.ndn_puny_decode("ib9b") to be nothing
+    expect net_dns_name.ndn_puny_decode("zy0c") to be nothing
+    expect net_dns_name.ndn_puny_decode("dn32g") is not nothing to be yes
+    expect net_dns_name.ndn_puny_decode("dn32h") to be nothing
+    expect net_dns_name.ndn_puny_decode("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") to be nothing
+    // RFC 3492 bias/adaptation arithmetic bounds.
+    expect net_dns_name.ndn_puny_threshold(36, 72) to be 1
+    expect net_dns_name.ndn_puny_threshold(73, 72) to be 1
+    expect net_dns_name.ndn_puny_threshold(97, 72) to be 25
+    expect net_dns_name.ndn_puny_threshold(98, 72) to be 26
+    expect net_dns_name.ndn_puny_threshold("bad", 72) to be 1
+    expect net_dns_name.ndn_puny_threshold(36, -1) to be 1
+    expect net_dns_name.ndn_puny_threshold(36, 1000000001) to be 1
+    expect net_dns_name.ndn_puny_adapt(0, 1, yes) to be 0
+    expect net_dns_name.ndn_puny_adapt(700, 2, yes) to be 0
+    expect net_dns_name.ndn_puny_adapt(1000000000, 1, yes) to be 130
+    expect net_dns_name.ndn_puny_adapt(1000000000, 59, no) to be 176
+    expect net_dns_name.ndn_puny_adapt(123456789, 3, no) to be 165
+    expect net_dns_name.ndn_puny_adapt(1000000001, 1, yes) to be 0
+    expect net_dns_name.ndn_puny_adapt(-1, 1, yes) to be 0
+    expect net_dns_name.ndn_puny_adapt(5, 0, yes) to be 0
+    expect net_dns_name.ndn_puny_adapt("bad", 1, yes) to be 0
+    expect net_dns_name.ndn_puny_digit_value(0) to be 97
+    expect net_dns_name.ndn_puny_digit_value(25) to be 122
+    expect net_dns_name.ndn_puny_digit_value(26) to be 48
+    expect net_dns_name.ndn_puny_digit_value(35) to be 57
+    expect net_dns_name.ndn_puny_digit_value(36) to be -1
+    expect net_dns_name.ndn_puny_digit_value(-1) to be -1
+    expect net_dns_name.ndn_puny_digit_value(1.5) to be -1
+end
+
+test "validated range lookups reject malformed and oversized tables fail-closed"
+    import net_dns_name
+    set bad_ranges to [
+        [[10, 20, 2], [0, 10, 1]],
+        [[0, 10, 1], [9, 20, 2]],
+        [[0, 0, 1]],
+        [[5, 5, 1]],
+        [[0, 10, 1], [10, 10, 2]],
+        [[0, 1114113, 1]],
+        [[-1, 10, 1]],
+        [[0, 10, "1"]],
+        [[0, 10, 1.5]],
+        [[0, 10, 1], [10, 20, "bad"]]
+    ]
+    for each bad_range in bad_ranges
+        expect net_dns_name.ndn_table_lookup(bad_range, 5) to be 0
+        expect net_dns_name.ndn_table_lookup(bad_range, 10) to be 0
+        expect net_dns_name.ndn_range_table_valid(bad_range) to be no
+        expect net_dns_name.ndn_table_lookup_required(bad_range, [[5, 1]]) to be no
+    end
+    expect net_dns_name.ndn_table_lookup([[0, 10, 1], [10, 20, 3]], 5) to be 1
+    expect net_dns_name.ndn_table_lookup([[0, 10, 1], [10, 20, 3]], 10) to be 3
+    expect net_dns_name.ndn_table_lookup([[0, 10, 1], [10, 20, 3]], 20) to be 0
+    expect net_dns_name.ndn_table_lookup([[0, 1114112, 2]], 1114111) to be 2
+    set huge_range to []
+    set huge_index to 0
+    while huge_index < 2049
+        set huge_range to push(huge_range, [huge_index * 3, huge_index * 3 + 2, 1])
+        set huge_index to huge_index + 1
+    end
+    expect length(huge_range) to be 2049
+    expect net_dns_name.ndn_range_table_valid(huge_range) to be no
+    expect net_dns_name.ndn_table_lookup(huge_range, 0) to be 0
+    set huge_required to []
+    set required_index to 0
+    while required_index < 257
+        set huge_required to push(huge_required, [0, 1])
+        set required_index to required_index + 1
+    end
+    expect net_dns_name.ndn_table_lookup_required([[0, 1, 1]], huge_required) to be no
+end
+
+test "validated point and compose lookups reject malformed inputs and caps"
+    import net_dns_name
+    expect net_dns_name.ndn_point_lookup_required([[2, 2], [1, 1]], [[1, 1]]) to be no
+    expect net_dns_name.ndn_point_lookup_required([[1, 1], [1, 1]], [[1, 1]]) to be no
+    expect net_dns_name.ndn_point_lookup_required([["1", 1]], [[1, 1]]) to be no
+    expect net_dns_name.ndn_point_lookup_required([[1, nothing]], [[1, nothing]]) to be no
+    expect net_dns_name.ndn_point_lookup_required([[1, 1], [2, "x"]], [[1, 1]]) to be no
+    expect net_dns_name.ndn_point_lookup_required([[1, 256]], [[1, 256]]) to be no
+    expect net_dns_name.ndn_point_lookup_required([[1, 1]], [[1, 1]]) to be yes
+    expect net_dns_name.ndn_compose_required_valid([[97, 768, 224]], [[97, 768, 224]]) to be yes
+    expect net_dns_name.ndn_compose_required_valid([[97, 768, "224"]], [[97, 768, 224]]) to be no
+    expect net_dns_name.ndn_compose_required_valid([[97, 768, 224]], [[97.5, 768, 224]]) to be no
+    expect net_dns_name.ndn_compose_required_valid([[97, 768, 224]], [[97, 768, "224"]]) to be no
+    set huge_compose_required to []
+    set compose_index to 0
+    while compose_index < 257
+        set huge_compose_required to push(huge_compose_required, [97, 768, 224])
+        set compose_index to compose_index + 1
+    end
+    expect net_dns_name.ndn_compose_required_valid([[97, 768, 224]], huge_compose_required) to be no
+    set huge_points to []
+    set point_index to 0
+    while point_index < 8193
+        set huge_points to push(huge_points, [point_index, 1])
+        set point_index to point_index + 1
+    end
+    expect length(huge_points) to be 8193
+    expect net_dns_name.ndn_point_lookup_required(huge_points, [[0, 1]]) to be no
+end
+
+test "decomposition validator bounds adversarial chains without hanging"
+    import net_dns_name
+    set chain to []
+    set chain_index to 0
+    while chain_index < 20
+        set chain_code to 97 + chain_index
+        if chain_index < 19 then
+            set chain_mapping to net_dns_name.ndn_utf8_encode([chain_code + 1])
+        else
+            set chain_mapping to "z"
+        end
+        set chain to push(chain, [chain_code, 0, chain_mapping])
+        set chain_index to chain_index + 1
+    end
+    expect net_dns_name.ndn_decomp_table_valid(chain) to be yes
+    set deep_chain to []
+    set deep_index to 0
+    while deep_index < 300
+        set deep_code to 1000 + deep_index
+        if deep_index < 299 then
+            set deep_next to 1000 + deep_index + 1
+        else
+            set deep_next to 5000
+        end
+        set deep_chain to push(deep_chain, [deep_code, 0, net_dns_name.ndn_utf8_encode([deep_next])])
+        set deep_index to deep_index + 1
+    end
+    expect net_dns_name.ndn_decomp_table_valid(deep_chain) to be no
+end
+
+test "punycode decoder enforces suffix byte budget and ASCII-only digits"
+    import net_dns_name
+    set suffix59 to ""
+    set suffix60 to ""
+    set suffix61 to ""
+    set suffix62 to ""
+    set suffix63 to ""
+    set suffix_index to 0
+    while suffix_index < 63
+        set suffix63 to suffix63 + "a"
+        if suffix_index < 62 then
+            set suffix62 to suffix62 + "a"
+        end
+        if suffix_index < 61 then
+            set suffix61 to suffix61 + "a"
+        end
+        if suffix_index < 60 then
+            set suffix60 to suffix60 + "a"
+        end
+        if suffix_index < 59 then
+            set suffix59 to suffix59 + "a"
+        end
+        set suffix_index to suffix_index + 1
+    end
+    expect length(suffix59) to be 59
+    expect length(suffix60) to be 60
+    expect length(suffix61) to be 61
+    expect length(suffix62) to be 62
+    expect length(suffix63) to be 63
+    expect net_dns_name.ndn_puny_decode(suffix60) to be nothing
+    expect net_dns_name.ndn_puny_decode(suffix61) to be nothing
+    expect net_dns_name.ndn_puny_decode(suffix62) to be nothing
+    expect net_dns_name.ndn_puny_decode(suffix63) to be nothing
+    expect net_dns_name.ndn_puny_decode("9CA") to be "é"
+    // Only ASCII Punycode digits are accepted; Unicode lookalikes fail.
+    expect net_dns_name.ndn_puny_decode_digit("A") to be 0
+    expect net_dns_name.ndn_puny_decode_digit("a") to be 0
+    expect net_dns_name.ndn_puny_decode_digit("Z") to be 25
+    expect net_dns_name.ndn_puny_decode_digit("z") to be 25
+    expect net_dns_name.ndn_puny_decode_digit("0") to be 26
+    expect net_dns_name.ndn_puny_decode_digit("9") to be 35
+    expect net_dns_name.ndn_puny_decode_digit("K") to be -1
+    expect net_dns_name.ndn_puny_decode_digit("ſ") to be -1
+    expect net_dns_name.ndn_puny_decode_digit("Ａ") to be -1
+    expect net_dns_name.ndn_puny_decode_digit("é") to be -1
+    expect net_dns_name.ndn_puny_decode_digit("aa") to be -1
+    expect net_dns_name.ndn_puny_decode_digit(97) to be -1
+    // Surrogate scalars remain rejected at every UTF-8/Punycode seam.
+    expect net_dns_name.ndn_utf8_encode([57343]) to be nothing
+    expect net_dns_name.ndn_utf8_encode([55296]) to be nothing
+    expect net_dns_name.ndn_decode_strict([237, 160, 128]) to be nothing
+    expect net_dns_name.ndn_decode_strict([237, 191, 191]) to be nothing
+    expect net_dns_name.ndn_puny_encode([55296]) to be nothing
+    expect net_dns_name.ndn_puny_encode([57343]) to be nothing
 end

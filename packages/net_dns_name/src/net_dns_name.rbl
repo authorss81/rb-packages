@@ -1,15 +1,21 @@
 // net_dns_name - pure Redblue DNS name validation and IDNA Punycode conversion.
 //
-// The implementation follows RFC 3492 Punycode and the IDNA label rules used by
-// Labels are decoded with strict UTF-8 validation, mapped with NFKC + full
-// lowercase case folding + NFC, and checked with IDNA label rules (LDH,
-// hyphen positions, leading combining marks, bidi, mixed-script and
-// contextual checks). All public entry points enforce DNS size bounds
-// before decoding or normalizing untrusted input.
-// Python's idna codec and the Rust idna crate. ASCII labels are restricted to
-// the LDH set (letters, digits, hyphen), cannot begin or end with a hyphen, and
-// are limited to 63 octets. Unicode labels are lowercased, checked for control
-// and separator characters, and encoded as "xn--" A-labels.
+// Explicit IDNA profile: UTS #46-oriented compatibility mapping (NFKC plus
+// full Unicode case folding, with transitional-style mappings such as
+// U+00DF -> "ss", U+03C2 -> U+03C3, and compatibility ligatures expanded),
+// followed by NFC and IDNA2008 label-validity checks (derived PVALID /
+// CONTEXTJ / CONTEXTO status, ContextJ/ContextO rules, bidi, and script
+// mixing). This is intentionally a transitional/full-folding profile rather
+// than strict IDNA2008/UTS46 nontransitional: callers needing strict
+// IDNA2008 must not assume U+00DF or compatibility equivalents are preserved.
+// Labels are decoded with strict UTF-8 validation, mapped with that documented
+// profile, and checked with IDNA label rules (LDH, hyphen positions, leading
+// combining marks, bidi, mixed-script and contextual checks). All public entry
+// points enforce DNS size bounds before decoding or normalizing untrusted
+// input. ASCII labels are restricted to the LDH set (letters, digits, hyphen),
+// cannot begin or end with a hyphen, and are limited to 63 octets. Unicode
+// labels are restricted to 63 UTF-8 octets before encoding and emitted as
+// "xn--" A-labels of at most 63 ASCII octets.
 //
 // Every local is prefixed so a nested helper cannot overwrite a caller's
 // binding.
@@ -34,11 +40,41 @@ module net_dns_name
     // capping compatibility-expansion bombs in linear time. Final IDNA label
     // length checks still apply after normalization.
     constant DUN_MAX_NORMALIZED_CODEPOINTS to 512
+    constant DUN_MAX_LABEL_OCTETS to 63
+    // "xn--" consumes 4 of the 63-octet A-label budget, so the Punycode
+    // suffix itself is bounded to 59 octets.
+    constant DUN_MAX_PUNY_SUFFIX_OCTETS to 59
+    // Hard caps keep validators linear on hostile caller-supplied tables.
+    constant DUN_MAX_RANGE_TABLE_ENTRIES to 2048
+    constant DUN_MAX_CCC_TABLE_ENTRIES to 2048
+    constant DUN_MAX_CASEFOLD_TABLE_ENTRIES to 2048
+    constant DUN_MAX_COMPOSE_TABLE_ENTRIES to 2048
+    constant DUN_MAX_DECOMP_TABLE_ENTRIES to 8192
+    constant DUN_MAX_DECOMP_CHAIN_DEPTH to 256
+    constant DUN_MAX_DECOMP_ROOT_NODES to 512
+    constant DUN_MAX_POINT_TABLE_ENTRIES to 8192
+    constant DUN_MAX_REQUIRED_ENTRIES to 256
+    constant DUN_PUNY_BASE to 36
+    constant DUN_PUNY_TMIN to 1
+    constant DUN_PUNY_TMAX to 26
+    constant DUN_PUNY_SKEW to 38
+    constant DUN_PUNY_DAMP to 700
+    constant DUN_PUNY_INITIAL_BIAS to 72
+    constant DUN_PUNY_INITIAL_N to 128
+    constant DUN_PUNY_MAX_DELTA to 1000000000
 
-    // Cached one-time embedded-table integrity gate. Module state starts
-    // unvalidated so the first public entry point checks every table before
-    // any lookup can fail open; only a full successful pass sets this yes.
-    set DUN_TABLES_VALIDATED to no
+    // Sealed deep-copy snapshots. They are created once on first validation
+    // and then compared against the live DUN_* tables on every public entry.
+    set DUN_SEALED_IDNA_STATUS to nothing
+    set DUN_SEALED_SCRIPTS to nothing
+    set DUN_SEALED_MARKS to nothing
+    set DUN_SEALED_LETTERS to nothing
+    set DUN_SEALED_BIDI to nothing
+    set DUN_SEALED_JOINING to nothing
+    set DUN_SEALED_CCC to nothing
+    set DUN_SEALED_DECOMP to nothing
+    set DUN_SEALED_CASE_FOLD to nothing
+    set DUN_SEALED_COMPOSE to nothing
 
     constant DUN_DECOMP to [
         [160, 1, " "],
@@ -15090,6 +15126,29 @@ module net_dns_name
         [917536, 917632, 84],
         [917760, 918000, 84],
     ]
+    // Deep-copy helper used only at module initialization to seal embedded
+    // tables into independent snapshots. Embedded tables are two levels deep
+    // (rows of scalar/string fields), so an iterative copy is sufficient and
+    // returned copies never share nested list references with DUN_* tables.
+    to _dun_clone_table(value)
+        if not is_list(value) then
+            give back value
+        end
+        set dun_ct_out to []
+        for each dun_ct_item in value
+            if is_list(dun_ct_item) then
+                set dun_ct_row to []
+                for each dun_ct_cell in dun_ct_item
+                    append("dun_ct_row", dun_ct_cell)
+                end
+                append("dun_ct_out", dun_ct_row)
+            else
+                append("dun_ct_out", dun_ct_item)
+            end
+        end
+        give back dun_ct_out
+    end
+
     to _dun_decode(value)
         set dun_d_bytes to bytes.from_text(value)
         set dun_d_out to []
@@ -15181,6 +15240,22 @@ module net_dns_name
     end
 
     to _dun_ccc(code)
+        if not is_number(code) then
+            give back 0
+        end
+        try
+            if code is not code then
+                give back 0
+            end
+            if code - code is not 0 then
+                give back 0
+            end
+            if code is not math.floor(code) then
+                give back 0
+            end
+        catch dun_c_error
+            give back 0
+        end
         set dun_c_low to 0
         set dun_c_high to length(DUN_CCC) - 1
         while dun_c_low <= dun_c_high
@@ -15198,6 +15273,22 @@ module net_dns_name
     end
 
     to _dun_decomp(code, compatibility)
+        if not is_number(code) then
+            give back nothing
+        end
+        try
+            if code is not code then
+                give back nothing
+            end
+            if code - code is not 0 then
+                give back nothing
+            end
+            if code is not math.floor(code) then
+                give back nothing
+            end
+        catch dun_dp_error
+            give back nothing
+        end
         set dun_dp_low to 0
         set dun_dp_high to length(DUN_DECOMP) - 1
         while dun_dp_low <= dun_dp_high
@@ -15237,22 +15328,28 @@ module net_dns_name
         if max_length < 1 then
             give back nothing
         end
-        set dun_xc_stack to [code]
+        // Parent-linked append-only stack: popping is O(1) and never copies
+        // the remaining stack. Each node stores its value and parent index.
+        set dun_xc_values to [code]
+        set dun_xc_parents to [-1]
+        set dun_xc_top to 0
+        set dun_xc_pending to 1
         set dun_xc_result to []
         set dun_xc_steps to 0
         set dun_xc_step_limit to max_length + DUN_MAX_NORMALIZED_CODEPOINTS
-        while length(dun_xc_stack) > 0
+        while dun_xc_top >= 0
             set dun_xc_steps to dun_xc_steps + 1
             if dun_xc_steps > dun_xc_step_limit then
                 give back nothing
             end
-            if length(dun_xc_result) + length(dun_xc_stack) > max_length then
+            if length(dun_xc_result) + dun_xc_pending > max_length then
                 give back nothing
             end
-            set dun_xc_top to dun_xc_stack[length(dun_xc_stack) - 1]
-            set dun_xc_stack to _dun_drop_last(dun_xc_stack)
-            if dun_xc_top >= DUN_S_BASE and dun_xc_top < DUN_S_BASE + DUN_S_COUNT then
-                set dun_xc_hindex to dun_xc_top - DUN_S_BASE
+            set dun_xc_top_code to dun_xc_values[dun_xc_top]
+            set dun_xc_top to dun_xc_parents[dun_xc_top]
+            set dun_xc_pending to dun_xc_pending - 1
+            if dun_xc_top_code >= DUN_S_BASE and dun_xc_top_code < DUN_S_BASE + DUN_S_COUNT then
+                set dun_xc_hindex to dun_xc_top_code - DUN_S_BASE
                 set dun_xc_l to DUN_L_BASE + math.floor(dun_xc_hindex / 588)
                 set dun_xc_v to DUN_V_BASE + math.floor((dun_xc_hindex % 588) / 28)
                 set dun_xc_t to DUN_T_BASE + dun_xc_hindex % 28
@@ -15265,20 +15362,26 @@ module net_dns_name
                     give back nothing
                 end
             else
-                set dun_xc_mapping to _dun_decomp(dun_xc_top, compatibility)
+                set dun_xc_mapping to _dun_decomp(dun_xc_top_code, compatibility)
                 if dun_xc_mapping is nothing then
-                    append("dun_xc_result", dun_xc_top)
+                    append("dun_xc_result", dun_xc_top_code)
                     if length(dun_xc_result) > max_length then
                         give back nothing
                     end
                 else
                     set dun_xc_parts to _dun_decode(dun_xc_mapping)
+                    if dun_xc_parts is nothing then
+                        give back nothing
+                    end
                     set dun_xc_pindex to length(dun_xc_parts) - 1
                     while dun_xc_pindex >= 0
-                        if length(dun_xc_result) + length(dun_xc_stack) >= max_length then
+                        if length(dun_xc_result) + dun_xc_pending >= max_length then
                             give back nothing
                         end
-                        append("dun_xc_stack", dun_xc_parts[dun_xc_pindex])
+                        append("dun_xc_values", dun_xc_parts[dun_xc_pindex])
+                        append("dun_xc_parents", dun_xc_top)
+                        set dun_xc_top to length(dun_xc_values) - 1
+                        set dun_xc_pending to dun_xc_pending + 1
                         set dun_xc_pindex to dun_xc_pindex - 1
                     end
                 end
@@ -15316,20 +15419,23 @@ module net_dns_name
     end
 
     to _dun_drop_last(items)
+        if not is_list(items) then
+            give back []
+        end
         set dun_dl_out to []
         set dun_dl_index to 0
         set dun_dl_limit to length(items) - 1
         while dun_dl_index < dun_dl_limit
-            set dun_dl_out to push(dun_dl_out, items[dun_dl_index])
+            append("dun_dl_out", items[dun_dl_index])
             set dun_dl_index to dun_dl_index + 1
         end
         give back dun_dl_out
     end
 
     to _dun_order(codes)
-        // Stable canonical ordering by combining class. Inputs are capped at
-        // DUN_MAX_NORMALIZED_CODEPOINTS, so the fixed-class scan is bounded
-        // O(255 * n) with no prefix-copy insertion.
+        // Stable canonical ordering by combining class. Runs of non-starters
+        // are stably bucketed by the bounded 1..255 combining-class range,
+        // using append-only builders: O(255 * n), never prefix-copy insertion.
         if not is_list(codes) then
             give back nothing
         end
@@ -15345,40 +15451,36 @@ module net_dns_name
                 append("dun_or_out", dun_or_code)
                 set dun_or_index to dun_or_index + 1
             else
-                set dun_or_run_start to dun_or_index
+                set dun_or_run to []
+                set dun_or_classes to []
+                set dun_or_min to 256
+                set dun_or_max to 0
                 while dun_or_index < dun_or_total
-                    if _dun_ccc(codes[dun_or_index]) is 0 then
+                    set dun_or_mark to codes[dun_or_index]
+                    set dun_or_mark_ccc to _dun_ccc(dun_or_mark)
+                    if dun_or_mark_ccc is 0 then
                         break
+                    end
+                    append("dun_or_run", dun_or_mark)
+                    append("dun_or_classes", dun_or_mark_ccc)
+                    if dun_or_mark_ccc < dun_or_min then
+                        set dun_or_min to dun_or_mark_ccc
+                    end
+                    if dun_or_mark_ccc > dun_or_max then
+                        set dun_or_max to dun_or_mark_ccc
                     end
                     set dun_or_index to dun_or_index + 1
                 end
-                // Stable insertion sort of the non-starter run by combining
-                // class. Runs are usually length 1, so this avoids scanning all
-                // 255 combining classes per run.
-                set dun_or_run to []
-                set dun_or_scan to dun_or_run_start
-                while dun_or_scan < dun_or_index
-                    set dun_or_mark to codes[dun_or_scan]
-                    set dun_or_mark_ccc to _dun_ccc(dun_or_mark)
-                    set dun_or_next to []
-                    set dun_or_inserted to no
-                    for each dun_or_item in dun_or_run
-                        if not dun_or_inserted then
-                            if dun_or_mark_ccc < dun_or_item[0] then
-                                append("dun_or_next", [dun_or_mark_ccc, dun_or_mark])
-                                set dun_or_inserted to yes
-                            end
+                set dun_or_class to dun_or_min
+                while dun_or_class <= dun_or_max
+                    set dun_or_scan to 0
+                    while dun_or_scan < length(dun_or_run)
+                        if dun_or_classes[dun_or_scan] is dun_or_class then
+                            append("dun_or_out", dun_or_run[dun_or_scan])
                         end
-                        append("dun_or_next", dun_or_item)
+                        set dun_or_scan to dun_or_scan + 1
                     end
-                    if not dun_or_inserted then
-                        append("dun_or_next", [dun_or_mark_ccc, dun_or_mark])
-                    end
-                    set dun_or_run to dun_or_next
-                    set dun_or_scan to dun_or_scan + 1
-                end
-                for each dun_or_ordered in dun_or_run
-                    append("dun_or_out", dun_or_ordered[1])
+                    set dun_or_class to dun_or_class + 1
                 end
             end
         end
@@ -15386,13 +15488,16 @@ module net_dns_name
     end
 
     to _dun_replace_at(items, position, value)
+        if not is_list(items) then
+            give back []
+        end
         set dun_ra_out to []
         set dun_ra_index to 0
         while dun_ra_index < length(items)
             if dun_ra_index is position then
-                set dun_ra_out to push(dun_ra_out, value)
+                append("dun_ra_out", value)
             else
-                set dun_ra_out to push(dun_ra_out, items[dun_ra_index])
+                append("dun_ra_out", items[dun_ra_index])
             end
             set dun_ra_index to dun_ra_index + 1
         end
@@ -15429,29 +15534,58 @@ module net_dns_name
     end
 
     to _dun_compose(codes)
+        if not is_list(codes) then
+            give back []
+        end
+        // Hold the active starter and non-composed trailing marks until the
+        // next starter/end, then flush in one append-only pass. Updating a
+        // composite only rebinds the scalar starter variable, so composition
+        // is O(n) with no whole-output replacement copies.
         set dun_co_out to []
-        set dun_co_starter to -1
+        set dun_co_tail to []
+        set dun_co_has_starter to no
+        set dun_co_starter_value to 0
         set dun_co_last to 0
         set dun_co_index to 0
         while dun_co_index < length(codes)
             set dun_co_code to codes[dun_co_index]
             set dun_co_class to _dun_ccc(dun_co_code)
             set dun_co_did to no
-            if dun_co_starter >= 0 and (dun_co_last < dun_co_class or dun_co_last is 0) then
-                set dun_co_composite to _dun_composition(dun_co_out[dun_co_starter], dun_co_code)
+            if dun_co_has_starter and (dun_co_last < dun_co_class or dun_co_last is 0) then
+                set dun_co_composite to _dun_composition(dun_co_starter_value, dun_co_code)
                 if dun_co_composite is not nothing then
-                    set dun_co_out to _dun_replace_at(dun_co_out, dun_co_starter, dun_co_composite)
+                    set dun_co_starter_value to dun_co_composite
                     set dun_co_did to yes
                 end
             end
             if dun_co_did is no then
                 if dun_co_class is 0 then
-                    set dun_co_starter to length(dun_co_out)
+                    if dun_co_has_starter then
+                        append("dun_co_out", dun_co_starter_value)
+                        for each dun_co_pending in dun_co_tail
+                            append("dun_co_out", dun_co_pending)
+                        end
+                    end
+                    set dun_co_starter_value to dun_co_code
+                    set dun_co_tail to []
+                    set dun_co_has_starter to yes
+                    set dun_co_last to 0
+                else
+                    if dun_co_has_starter then
+                        append("dun_co_tail", dun_co_code)
+                    else
+                        append("dun_co_out", dun_co_code)
+                    end
+                    set dun_co_last to dun_co_class
                 end
-                set dun_co_out to push(dun_co_out, dun_co_code)
-                set dun_co_last to dun_co_class
             end
             set dun_co_index to dun_co_index + 1
+        end
+        if dun_co_has_starter then
+            append("dun_co_out", dun_co_starter_value)
+            for each dun_co_pending in dun_co_tail
+                append("dun_co_out", dun_co_pending)
+            end
         end
         give back dun_co_out
     end
@@ -15551,7 +15685,7 @@ module net_dns_name
     end
 
     to ndn_input_text(it_input)
-        if not ndn_tables_valid() then
+        if not ndn_tables_intact() then
             give back nothing
         end
         if is_text(it_input) then
@@ -15878,7 +16012,7 @@ module net_dns_name
         if not is_list(rsv_table) then
             give back no
         end
-        if length(rsv_table) < 1 then
+        if length(rsv_table) < 1 or length(rsv_table) > DUN_MAX_RANGE_TABLE_ENTRIES then
             give back no
         end
         set rsv_prev_end to -1
@@ -15944,6 +16078,9 @@ module net_dns_name
     end
 
     to ndn_list_has(items, target)
+        if not is_list(items) then
+            give back no
+        end
         for each lh_item in items
             if lh_item is target then
                 give back yes
@@ -15953,6 +16090,9 @@ module net_dns_name
     end
 
     to ndn_range_table_allowed_valid(rat_table, rat_allowed)
+        if not is_list(rat_allowed) then
+            give back no
+        end
         if not ndn_range_table_shape_valid(rat_table) then
             give back no
         end
@@ -15968,7 +16108,7 @@ module net_dns_name
         if not is_list(ctv_table) then
             give back no
         end
-        if length(ctv_table) < 1 then
+        if length(ctv_table) < 1 or length(ctv_table) > DUN_MAX_CCC_TABLE_ENTRIES then
             give back no
         end
         set ctv_prev to -1
@@ -16022,7 +16162,7 @@ module net_dns_name
         if not is_list(dtv_table) then
             give back no
         end
-        if length(dtv_table) < 1 then
+        if length(dtv_table) < 1 or length(dtv_table) > DUN_MAX_DECOMP_TABLE_ENTRIES then
             give back no
         end
         set dtv_prev to -1
@@ -16065,6 +16205,10 @@ module net_dns_name
         // Reject self-referential or transitive decomposition cycles. An
         // acyclic chain terminates at codepoints absent from the table;
         // revisiting an active ancestor or a direct self-map is a cycle.
+        // Depth, per-root node count, and total step caps keep hostile
+        // caller-supplied tables from causing quadratic traversal work.
+        set dtv_total_steps to 0
+        set dtv_step_budget to length(dtv_table) * 6 + 2048
         for each dtv_entry in dtv_table
             set dtv_root to dtv_entry[0]
             set dtv_root_cps to ndn_decode_strict(dtv_entry[2])
@@ -16082,7 +16226,6 @@ module net_dns_name
             set dtv_stack to [[dtv_root, dtv_root_children, 0]]
             set dtv_path to [dtv_root]
             set dtv_done to []
-            set dtv_steps to 0
             while length(dtv_stack) > 0
                 set dtv_top to dtv_stack[length(dtv_stack) - 1]
                 set dtv_node to dtv_top[0]
@@ -16091,16 +16234,22 @@ module net_dns_name
                 if dtv_pos >= length(dtv_children) then
                     set dtv_stack to _dun_drop_last(dtv_stack)
                     set dtv_path to _dun_drop_last(dtv_path)
+                    if length(dtv_done) >= DUN_MAX_DECOMP_ROOT_NODES then
+                        give back no
+                    end
                     set dtv_done to push(dtv_done, dtv_node)
                 else
                     set dtv_child to dtv_children[dtv_pos]
                     set dtv_stack to _dun_drop_last(dtv_stack)
                     set dtv_stack to push(dtv_stack, [dtv_node, dtv_children, dtv_pos + 1])
-                    set dtv_steps to dtv_steps + 1
-                    if dtv_steps > length(dtv_table) * DUN_MAX_INPUT_CODEPOINTS + 64 then
+                    set dtv_total_steps to dtv_total_steps + 1
+                    if dtv_total_steps > dtv_step_budget then
                         give back no
                     end
                     if ndn_list_has(dtv_path, dtv_child) then
+                        give back no
+                    end
+                    if length(dtv_path) >= DUN_MAX_DECOMP_CHAIN_DEPTH then
                         give back no
                     end
                     if not ndn_list_has(dtv_done, dtv_child) then
@@ -16130,7 +16279,7 @@ module net_dns_name
         if not is_list(cft_table) then
             give back no
         end
-        if length(cft_table) < 1 then
+        if length(cft_table) < 1 or length(cft_table) > DUN_MAX_CASEFOLD_TABLE_ENTRIES then
             give back no
         end
         set cft_prev to -1
@@ -16170,7 +16319,7 @@ module net_dns_name
         if not is_list(ctv_table) then
             give back no
         end
-        if length(ctv_table) < 1 then
+        if length(ctv_table) < 1 or length(ctv_table) > DUN_MAX_COMPOSE_TABLE_ENTRIES then
             give back no
         end
         set ctv_prev_first to -1
@@ -16215,24 +16364,12 @@ module net_dns_name
         give back yes
     end
 
-    to ndn_table_lookup(tl_table, tl_code)
-        if not is_list(tl_table) then
-            give back 0
-        end
-        if tl_code < 0 or tl_code > DUN_MAX_CODEPOINT then
-            give back 0
-        end
+    to _ndn_table_lookup_unchecked(tl_table, tl_code)
         set tl_low to 0
         set tl_high to length(tl_table) - 1
         while tl_low <= tl_high
             set tl_mid to math.floor((tl_low + tl_high) / 2)
             set tl_entry to tl_table[tl_mid]
-            if not is_list(tl_entry) then
-                give back 0
-            end
-            if length(tl_entry) < 3 then
-                give back 0
-            end
             if tl_code < tl_entry[0] then
                 set tl_high to tl_mid - 1
             else if tl_code >= tl_entry[1] then
@@ -16244,11 +16381,91 @@ module net_dns_name
         give back 0
     end
 
+    to ndn_table_lookup(tl_table, tl_code)
+        if not is_list(tl_table) then
+            give back 0
+        end
+        if not ndn_is_integer_number(tl_code) then
+            give back 0
+        end
+        if tl_code < 0 or tl_code > DUN_MAX_CODEPOINT then
+            give back 0
+        end
+        // Caller-supplied tables must be globally well-formed (sorted,
+        // non-overlapping, bounded, integer-valued) before binary search can
+        // safely resolve any code point.
+        if not ndn_range_table_shape_valid(tl_table) then
+            give back 0
+        end
+        give back _ndn_table_lookup_unchecked(tl_table, tl_code)
+    end
+
+    to _ndn_point_table_shape_valid(pts_table)
+        if not is_list(pts_table) then
+            give back no
+        end
+        if length(pts_table) < 1 or length(pts_table) > DUN_MAX_POINT_TABLE_ENTRIES then
+            give back no
+        end
+        set pts_prev to -1
+        set pts_kind to ""
+        for each pts_entry in pts_table
+            if not is_list(pts_entry) then
+                give back no
+            end
+            if length(pts_entry) < 2 then
+                give back no
+            end
+            set pts_code to pts_entry[0]
+            if not ndn_is_integer_number(pts_code) then
+                give back no
+            end
+            if pts_code < 0 or pts_code > DUN_MAX_CODEPOINT then
+                give back no
+            end
+            if pts_code <= pts_prev then
+                give back no
+            end
+            set pts_value to pts_entry[length(pts_entry) - 1]
+            if ndn_is_integer_number(pts_value) then
+                if pts_kind is "text" then
+                    give back no
+                end
+                if pts_kind is "" then
+                    set pts_kind to "int"
+                end
+                if pts_value < 0 or pts_value > 255 then
+                    give back no
+                end
+            else if is_text(pts_value) then
+                if pts_kind is "int" then
+                    give back no
+                end
+                if pts_kind is "" then
+                    set pts_kind to "text"
+                end
+                if length(pts_value) < 1 or length(pts_value) > DUN_MAX_INPUT_CODEPOINTS then
+                    give back no
+                end
+            else
+                give back no
+            end
+            set pts_prev to pts_code
+        end
+        give back yes
+    end
+
     to ndn_point_lookup_required(plr_table, plr_required)
         if not is_list(plr_table) then
             give back no
         end
         if not is_list(plr_required) then
+            give back no
+        end
+        if length(plr_required) > DUN_MAX_REQUIRED_ENTRIES then
+            give back no
+        end
+        if not _ndn_point_table_shape_valid(plr_table) then
             give back no
         end
         for each plr_pair in plr_required
@@ -16258,6 +16475,12 @@ module net_dns_name
             if length(plr_pair) < 2 then
                 give back no
             end
+            if not ndn_is_integer_number(plr_pair[0]) then
+                give back no
+            end
+            if plr_pair[0] < 0 or plr_pair[0] > DUN_MAX_CODEPOINT then
+                give back no
+            end
             set plr_code to plr_pair[0]
             set plr_low to 0
             set plr_high to length(plr_table) - 1
@@ -16265,12 +16488,6 @@ module net_dns_name
             while plr_low <= plr_high
                 set plr_mid to math.floor((plr_low + plr_high) / 2)
                 set plr_entry to plr_table[plr_mid]
-                if not is_list(plr_entry) then
-                    give back no
-                end
-                if length(plr_entry) < 2 then
-                    give back no
-                end
                 if plr_code < plr_entry[0] then
                     set plr_high to plr_mid - 1
                 else if plr_code > plr_entry[0] then
@@ -16291,7 +16508,16 @@ module net_dns_name
     end
 
     to ndn_table_lookup_required(tlr_table, tlr_required)
+        if not is_list(tlr_table) then
+            give back no
+        end
         if not is_list(tlr_required) then
+            give back no
+        end
+        if length(tlr_required) > DUN_MAX_REQUIRED_ENTRIES then
+            give back no
+        end
+        if not ndn_range_table_shape_valid(tlr_table) then
             give back no
         end
         for each tlr_pair in tlr_required
@@ -16301,7 +16527,19 @@ module net_dns_name
             if length(tlr_pair) < 2 then
                 give back no
             end
-            if ndn_table_lookup(tlr_table, tlr_pair[0]) is not tlr_pair[1] then
+            if not ndn_is_integer_number(tlr_pair[0]) then
+                give back no
+            end
+            if not ndn_is_integer_number(tlr_pair[1]) then
+                give back no
+            end
+            if tlr_pair[0] < 0 or tlr_pair[0] > DUN_MAX_CODEPOINT then
+                give back no
+            end
+            if tlr_pair[1] < 0 or tlr_pair[1] > 255 then
+                give back no
+            end
+            if _ndn_table_lookup_unchecked(tlr_table, tlr_pair[0]) is not tlr_pair[1] then
                 give back no
             end
         end
@@ -16309,8 +16547,46 @@ module net_dns_name
     end
 
     to ndn_compose_required_valid(cr_table, cr_required)
+        if not is_list(cr_table) then
+            give back no
+        end
         if not is_list(cr_required) then
             give back no
+        end
+        if length(cr_table) > DUN_MAX_COMPOSE_TABLE_ENTRIES then
+            give back no
+        end
+        if length(cr_required) > DUN_MAX_REQUIRED_ENTRIES then
+            give back no
+        end
+        // Validate table cell types once; ordering is intentionally not
+        // required for this helper's historical contract, but bounded sizes
+        // prevent quadratic adversarial work.
+        for each cr_entry in cr_table
+            if not is_list(cr_entry) then
+                give back no
+            end
+            if length(cr_entry) < 3 then
+                give back no
+            end
+            if not ndn_is_integer_number(cr_entry[0]) then
+                give back no
+            end
+            if cr_entry[0] < 0 or cr_entry[0] > DUN_MAX_CODEPOINT then
+                give back no
+            end
+            if not ndn_is_integer_number(cr_entry[1]) then
+                give back no
+            end
+            if cr_entry[1] < 0 or cr_entry[1] > DUN_MAX_CODEPOINT then
+                give back no
+            end
+            if not ndn_is_integer_number(cr_entry[2]) then
+                give back no
+            end
+            if cr_entry[2] < 0 or cr_entry[2] > DUN_MAX_CODEPOINT then
+                give back no
+            end
         end
         for each cr_triple in cr_required
             if not is_list(cr_triple) then
@@ -16319,15 +16595,31 @@ module net_dns_name
             if length(cr_triple) < 3 then
                 give back no
             end
+            if not ndn_is_integer_number(cr_triple[0]) then
+                give back no
+            end
+            if cr_triple[0] < 0 or cr_triple[0] > DUN_MAX_CODEPOINT then
+                give back no
+            end
+            if not ndn_is_integer_number(cr_triple[1]) then
+                give back no
+            end
+            if cr_triple[1] < 0 or cr_triple[1] > DUN_MAX_CODEPOINT then
+                give back no
+            end
+            if not ndn_is_integer_number(cr_triple[2]) then
+                give back no
+            end
+            if cr_triple[2] < 0 or cr_triple[2] > DUN_MAX_CODEPOINT then
+                give back no
+            end
             set cr_found to no
             for each cr_entry in cr_table
-                if is_list(cr_entry) and length(cr_entry) >= 3 then
-                    if cr_entry[0] is cr_triple[0] and cr_entry[1] is cr_triple[1] then
-                        if cr_entry[2] is not cr_triple[2] then
-                            give back no
-                        end
-                        set cr_found to yes
+                if cr_entry[0] is cr_triple[0] and cr_entry[1] is cr_triple[1] then
+                    if cr_entry[2] is not cr_triple[2] then
+                        give back no
                     end
+                    set cr_found to yes
                 end
             end
             if not cr_found then
@@ -16371,9 +16663,66 @@ module net_dns_name
         give back yes
     end
 
-    to ndn_tables_valid()
-        if DUN_TABLES_VALIDATED then
+    to ndn_tables_seal()
+        if DUN_SEALED_IDNA_STATUS is not nothing then
             give back yes
+        end
+        set DUN_SEALED_IDNA_STATUS to _dun_clone_table(DUN_IDNA_STATUS)
+        set DUN_SEALED_SCRIPTS to _dun_clone_table(DUN_SCRIPTS)
+        set DUN_SEALED_MARKS to _dun_clone_table(DUN_MARKS)
+        set DUN_SEALED_LETTERS to _dun_clone_table(DUN_LETTERS)
+        set DUN_SEALED_BIDI to _dun_clone_table(DUN_BIDI)
+        set DUN_SEALED_JOINING to _dun_clone_table(DUN_JOINING)
+        set DUN_SEALED_CCC to _dun_clone_table(DUN_CCC)
+        set DUN_SEALED_DECOMP to _dun_clone_table(DUN_DECOMP)
+        set DUN_SEALED_CASE_FOLD to _dun_clone_table(DUN_CASE_FOLD)
+        set DUN_SEALED_COMPOSE to _dun_clone_table(DUN_COMPOSE)
+        give back yes
+    end
+
+    to ndn_tables_intact()
+        if not ndn_tables_seal() then
+            give back no
+        end
+        if DUN_IDNA_STATUS is not DUN_SEALED_IDNA_STATUS then
+            give back no
+        end
+        if DUN_SCRIPTS is not DUN_SEALED_SCRIPTS then
+            give back no
+        end
+        if DUN_MARKS is not DUN_SEALED_MARKS then
+            give back no
+        end
+        if DUN_LETTERS is not DUN_SEALED_LETTERS then
+            give back no
+        end
+        if DUN_BIDI is not DUN_SEALED_BIDI then
+            give back no
+        end
+        if DUN_JOINING is not DUN_SEALED_JOINING then
+            give back no
+        end
+        if DUN_CCC is not DUN_SEALED_CCC then
+            give back no
+        end
+        if DUN_DECOMP is not DUN_SEALED_DECOMP then
+            give back no
+        end
+        if DUN_CASE_FOLD is not DUN_SEALED_CASE_FOLD then
+            give back no
+        end
+        if DUN_COMPOSE is not DUN_SEALED_COMPOSE then
+            give back no
+        end
+        give back yes
+    end
+
+    to ndn_tables_valid()
+        // Always revalidate every embedded table. No module-level validated
+        // bit is cached, so an aliasing/mutation bug cannot skip integrity
+        // checks on later calls; malformed state fails closed every time.
+        if not ndn_tables_intact() then
+            give back no
         end
         if not ndn_range_table_valid(DUN_IDNA_STATUS) then
             give back no
@@ -16408,14 +16757,19 @@ module net_dns_name
         if not ndn_tables_coverage_valid() then
             give back no
         end
-        set DUN_TABLES_VALIDATED to yes
         give back yes
     end
 
     to ndn_idna_status(is_code)
-        set is_status to ndn_table_lookup(DUN_IDNA_STATUS, is_code)
+        if not ndn_is_integer_number(is_code) then
+            give back 0
+        end
+        set is_status to _ndn_table_lookup_unchecked(DUN_IDNA_STATUS, is_code)
         // IDNA status enum is 0 DISALLOWED, 1 PVALID, 2 CONTEXTJ, 3 CONTEXTO.
         // Unknown values from a corrupted or regenerated table fail closed.
+        if not ndn_is_integer_number(is_status) then
+            give back 0
+        end
         if is_status < 0 or is_status > 3 then
             give back 0
         end
@@ -16423,29 +16777,81 @@ module net_dns_name
     end
 
     to ndn_script_of(sc_code)
-        give back ndn_table_lookup(DUN_SCRIPTS, sc_code)
+        if not ndn_is_integer_number(sc_code) then
+            give back 0
+        end
+        set sc_script to _ndn_table_lookup_unchecked(DUN_SCRIPTS, sc_code)
+        if not ndn_is_integer_number(sc_script) then
+            give back 0
+        end
+        if sc_script < 0 or sc_script > 168 then
+            give back 0
+        end
+        give back sc_script
     end
 
     to ndn_is_mark_code(mk_code)
-        if ndn_table_lookup(DUN_MARKS, mk_code) is 1 then
+        if not ndn_is_integer_number(mk_code) then
+            give back no
+        end
+        if _ndn_table_lookup_unchecked(DUN_MARKS, mk_code) is 1 then
             give back yes
         end
         give back no
     end
 
     to ndn_is_letter_code(lc_code)
-        if ndn_table_lookup(DUN_LETTERS, lc_code) is 1 then
+        if not ndn_is_integer_number(lc_code) then
+            give back no
+        end
+        if _ndn_table_lookup_unchecked(DUN_LETTERS, lc_code) is 1 then
             give back yes
         end
         give back no
     end
 
     to ndn_bidi_of(bc_code)
-        give back ndn_table_lookup(DUN_BIDI, bc_code)
+        if not ndn_is_integer_number(bc_code) then
+            give back 0
+        end
+        set bc_bidi to _ndn_table_lookup_unchecked(DUN_BIDI, bc_code)
+        if not ndn_is_integer_number(bc_bidi) then
+            give back 0
+        end
+        if bc_bidi < 0 or bc_bidi > 11 then
+            give back 0
+        end
+        give back bc_bidi
     end
 
     to ndn_joining_of(jn_code)
-        give back ndn_table_lookup(DUN_JOINING, jn_code)
+        if not ndn_is_integer_number(jn_code) then
+            give back 0
+        end
+        set jn_joining to _ndn_table_lookup_unchecked(DUN_JOINING, jn_code)
+        if not ndn_is_integer_number(jn_joining) then
+            give back 0
+        end
+        if jn_joining is 67 or jn_joining is 68 or jn_joining is 76 or jn_joining is 82 or jn_joining is 84 then
+            give back jn_joining
+        end
+        give back 0
+    end
+
+    to ndn_label_octets_valid(lov_label)
+        // U-label / mapped-label UTF-8 octet bound. Redblue's length() counts
+        // codepoints, so encode explicitly to enforce the 63-octet DNS limit.
+        if not is_text(lov_label) then
+            give back no
+        end
+        set lov_bytes to ndn_input_bytes(lov_label)
+        if lov_bytes is nothing then
+            give back no
+        end
+        if length(lov_bytes) < 1 or length(lov_bytes) > DUN_MAX_LABEL_OCTETS then
+            give back no
+        end
+        give back yes
     end
 
     to ndn_all_ascii_codepoints(aac_codepoints)
@@ -16458,6 +16864,12 @@ module net_dns_name
     end
 
     to ndn_puny_digit_value(pdv_digit)
+        if not ndn_is_integer_number(pdv_digit) then
+            give back -1
+        end
+        if pdv_digit < 0 or pdv_digit >= DUN_PUNY_BASE then
+            give back -1
+        end
         if pdv_digit < 26 then
             give back 97 + pdv_digit
         end
@@ -16465,35 +16877,58 @@ module net_dns_name
     end
 
     to ndn_puny_threshold(pt_k, pt_bias)
-        if pt_k <= pt_bias then
-            give back 1
+        if not ndn_is_integer_number(pt_k) or not ndn_is_integer_number(pt_bias) then
+            give back DUN_PUNY_TMIN
         end
-        if pt_k >= pt_bias + 26 then
-            give back 26
+        if pt_bias < 0 or pt_bias > DUN_PUNY_MAX_DELTA then
+            give back DUN_PUNY_TMIN
+        end
+        if pt_k <= pt_bias then
+            give back DUN_PUNY_TMIN
+        end
+        if pt_k >= pt_bias + DUN_PUNY_TMAX then
+            give back DUN_PUNY_TMAX
         end
         give back pt_k - pt_bias
     end
 
     to ndn_puny_adapt(pa_delta, pa_numpoints, pa_firsttime)
+        if not ndn_is_integer_number(pa_delta) or not ndn_is_integer_number(pa_numpoints) then
+            give back 0
+        end
+        if pa_delta < 0 or pa_delta > DUN_PUNY_MAX_DELTA then
+            give back 0
+        end
+        if pa_numpoints < 1 then
+            give back 0
+        end
         if pa_firsttime then
-            set pa_delta to math.floor(pa_delta / 700)
+            set pa_delta to math.floor(pa_delta / DUN_PUNY_DAMP)
         else
             set pa_delta to math.floor(pa_delta / 2)
         end
         set pa_delta to pa_delta + math.floor(pa_delta / pa_numpoints)
         set pa_k to 0
-        while pa_delta > math.floor((36 - 1) * 26 / 2)
-            set pa_delta to math.floor(pa_delta / (36 - 1))
-            set pa_k to pa_k + 36
+        while pa_delta > math.floor((DUN_PUNY_BASE - DUN_PUNY_TMIN) * DUN_PUNY_TMAX / 2)
+            set pa_delta to math.floor(pa_delta / (DUN_PUNY_BASE - DUN_PUNY_TMIN))
+            set pa_k to pa_k + DUN_PUNY_BASE
+            if pa_k > DUN_PUNY_MAX_DELTA then
+                give back 0
+            end
         end
-        give back pa_k + math.floor((36 - 1 + 1) * pa_delta / (pa_delta + 38))
+        give back pa_k + math.floor((DUN_PUNY_BASE - DUN_PUNY_TMIN + 1) * pa_delta / (pa_delta + DUN_PUNY_SKEW))
     end
 
     to ndn_puny_encode(pe_codepoints)
+        // RFC 3492 encoder constrained to IDNA label sizes. Empty input is
+        // rejected symmetrically with the decoder, every code point must be a
+        // valid non-surrogate Unicode scalar, all arithmetic is bounded by
+        // DUN_PUNY_MAX_DELTA, and the encoded suffix is capped at 59 bytes so
+        // "xn--" + suffix can never exceed the 63-octet A-label limit.
         if not is_list(pe_codepoints) then
             give back nothing
         end
-        if length(pe_codepoints) > 59 then
+        if length(pe_codepoints) < 1 or length(pe_codepoints) > 59 then
             give back nothing
         end
         for each pe_validated in pe_codepoints
@@ -16507,20 +16942,26 @@ module net_dns_name
                 give back nothing
             end
         end
-        set pe_n to 128
+        set pe_n to DUN_PUNY_INITIAL_N
         set pe_delta to 0
-        set pe_bias to 72
+        set pe_bias to DUN_PUNY_INITIAL_BIAS
         set pe_output to []
         set pe_basic to 0
         for each pe_code in pe_codepoints
             if pe_code < 128 then
-                set pe_output to push(pe_output, pe_code)
+                append("pe_output", pe_code)
                 set pe_basic to pe_basic + 1
+                if length(pe_output) > 59 then
+                    give back nothing
+                end
             end
         end
         set pe_handled to pe_basic
         if pe_basic > 0 then
-            set pe_output to push(pe_output, 45)
+            append("pe_output", 45)
+            if length(pe_output) > 59 then
+                give back nothing
+            end
         end
         while pe_handled < length(pe_codepoints)
             set pe_m to -1
@@ -16535,30 +16976,57 @@ module net_dns_name
                     end
                 end
             end
-            if pe_m < 0 then
+            if pe_m < 0 or pe_m > 1114111 then
                 give back nothing
             end
-            set pe_delta to pe_delta + (pe_m - pe_n) * (pe_handled + 1)
+            set pe_step to (pe_m - pe_n) * (pe_handled + 1)
+            if pe_step > DUN_PUNY_MAX_DELTA or pe_delta > DUN_PUNY_MAX_DELTA - pe_step then
+                give back nothing
+            end
+            set pe_delta to pe_delta + pe_step
             set pe_n to pe_m
             for each pe_code in pe_codepoints
                 if pe_code < pe_n then
                     set pe_delta to pe_delta + 1
+                    if pe_delta > DUN_PUNY_MAX_DELTA then
+                        give back nothing
+                    end
                 else
                     if pe_code is pe_n then
                         set pe_q to pe_delta
-                        set pe_k to 36
+                        set pe_k to DUN_PUNY_BASE
                         set pe_more to yes
                         while pe_more
                             set pe_t to ndn_puny_threshold(pe_k, pe_bias)
                             if pe_q < pe_t then
                                 set pe_more to no
                             else
-                                set pe_output to push(pe_output, ndn_puny_digit_value(pe_t + (pe_q - pe_t) % (36 - pe_t)))
-                                set pe_q to math.floor((pe_q - pe_t) / (36 - pe_t))
-                                set pe_k to pe_k + 36
+                                set pe_digit to ndn_puny_digit_value(pe_t + (pe_q - pe_t) % (DUN_PUNY_BASE - pe_t))
+                                if pe_digit < 0 then
+                                    give back nothing
+                                end
+                                append("pe_output", pe_digit)
+                                if length(pe_output) > 59 then
+                                    give back nothing
+                                end
+                                set pe_q to math.floor((pe_q - pe_t) / (DUN_PUNY_BASE - pe_t))
+                                set pe_k to pe_k + DUN_PUNY_BASE
+                                if pe_k > DUN_PUNY_MAX_DELTA then
+                                    give back nothing
+                                end
                             end
                         end
-                        set pe_output to push(pe_output, ndn_puny_digit_value(pe_q))
+                        if pe_q < 0 or pe_q >= DUN_PUNY_BASE or pe_q > DUN_PUNY_MAX_DELTA then
+                            give back nothing
+                        end
+                        set pe_last_digit to ndn_puny_digit_value(pe_q)
+                        if pe_last_digit < 0 then
+                            give back nothing
+                        end
+                        append("pe_output", pe_last_digit)
+                        if length(pe_output) > 59 then
+                            give back nothing
+                        end
                         set pe_bias to ndn_puny_adapt(pe_delta, pe_handled + 1, pe_handled is pe_basic)
                         set pe_delta to 0
                         set pe_handled to pe_handled + 1
@@ -16566,7 +17034,13 @@ module net_dns_name
                 end
             end
             set pe_delta to pe_delta + 1
+            if pe_delta > DUN_PUNY_MAX_DELTA then
+                give back nothing
+            end
             set pe_n to pe_n + 1
+            if pe_n > 1114112 then
+                give back nothing
+            end
         end
         // "xn--" prefix plus the encoded suffix must fit the 63-byte A-label
         // limit, so the suffix alone is capped at 59 bytes.
@@ -16577,30 +17051,48 @@ module net_dns_name
     end
 
     to ndn_puny_decode_digit(pdd_character)
-        set pdd_lower to text.lowercase(pdd_character)
-        set pdd_index to text.index_of("abcdefghijklmnopqrstuvwxyz", pdd_lower)
-        if pdd_index is not nothing then
-            give back pdd_index
+        if not is_text(pdd_character) then
+            give back -1
         end
-        set pdd_index to text.index_of("0123456789", pdd_lower)
-        if pdd_index is not nothing then
-            give back 26 + pdd_index
+        if length(pdd_character) is not 1 then
+            give back -1
+        end
+        // Only ASCII Punycode digits are accepted; Unicode case mappings must
+        // not smuggle lookalikes (e.g. U+212A KELVIN SIGN) into the alphabet.
+        set pdd_code to ndn_char_code(pdd_character)
+        if pdd_code >= 97 and pdd_code <= 122 then
+            give back pdd_code - 97
+        end
+        if pdd_code >= 65 and pdd_code <= 90 then
+            give back pdd_code - 65
+        end
+        if pdd_code >= 48 and pdd_code <= 57 then
+            give back 26 + (pdd_code - 48)
         end
         give back -1
     end
 
     to ndn_list_insert(li_list, li_position, li_value)
+        if not is_list(li_list) then
+            give back []
+        end
+        if not ndn_is_integer_number(li_position) then
+            give back []
+        end
+        if li_position < 0 or li_position > length(li_list) then
+            give back []
+        end
         set li_output to []
         set li_index to 0
         while li_index < length(li_list)
             if li_index is li_position then
-                set li_output to push(li_output, li_value)
+                append("li_output", li_value)
             end
-            set li_output to push(li_output, li_list[li_index])
+            append("li_output", li_list[li_index])
             set li_index to li_index + 1
         end
         if li_position >= length(li_list) then
-            set li_output to push(li_output, li_value)
+            append("li_output", li_value)
         end
         give back li_output
     end
@@ -16609,7 +17101,7 @@ module net_dns_name
         if not is_text(pd_label) then
             give back nothing
         end
-        if length(pd_label) > 63 then
+        if length(pd_label) < 1 or length(pd_label) > DUN_MAX_PUNY_SUFFIX_OCTETS then
             give back nothing
         end
         set pd_input to ndn_decode_strict(pd_label)
@@ -16636,64 +17128,108 @@ module net_dns_name
                 if pd_input[pd_position] >= 128 then
                     give back nothing
                 end
-                set pd_output to push(pd_output, pd_input[pd_position])
+                append("pd_output", pd_input[pd_position])
                 set pd_position to pd_position + 1
+                if length(pd_output) > DUN_MAX_LABEL_OCTETS then
+                    give back nothing
+                end
             end
             set pd_position to pd_basic + 1
         end
-        set pd_n to 128
+        set pd_n to DUN_PUNY_INITIAL_N
         set pd_index to 0
-        set pd_bias to 72
+        set pd_bias to DUN_PUNY_INITIAL_BIAS
         while pd_position < length(pd_input)
             set pd_old_index to pd_index
             set pd_weight to 1
-            set pd_k to 36
+            set pd_k to DUN_PUNY_BASE
             set pd_more to yes
             while pd_more
                 if pd_position >= length(pd_input) then
                     give back nothing
                 end
+                if pd_weight < 1 or pd_weight > DUN_PUNY_MAX_DELTA then
+                    give back nothing
+                end
                 set pd_character to bytes_text([pd_input[pd_position]])
                 set pd_digit to ndn_puny_decode_digit(pd_character)
-                if pd_digit < 0 then
+                if pd_digit < 0 or pd_digit >= DUN_PUNY_BASE then
                     give back nothing
                 end
-                if pd_weight > 1000000000 then
-                    give back nothing
-                end
+                set pd_product to pd_digit * pd_weight
                 if pd_digit > 0 then
-                    if pd_weight > math.floor(1000000000 / pd_digit) then
+                    if pd_weight > math.floor(DUN_PUNY_MAX_DELTA / pd_digit) then
                         give back nothing
                     end
                 end
-                set pd_index to pd_index + pd_digit * pd_weight
-                if pd_index > 1000000000 then
+                if pd_product < 0 or pd_product > DUN_PUNY_MAX_DELTA - pd_index then
+                    give back nothing
+                end
+                set pd_index to pd_index + pd_product
+                if pd_index < 0 or pd_index > DUN_PUNY_MAX_DELTA then
                     give back nothing
                 end
                 set pd_t to ndn_puny_threshold(pd_k, pd_bias)
+                if pd_t < DUN_PUNY_TMIN or pd_t > DUN_PUNY_TMAX then
+                    give back nothing
+                end
                 set pd_position to pd_position + 1
                 if pd_digit < pd_t then
                     set pd_more to no
                 else
-                    if pd_weight > math.floor(1000000000 / (36 - pd_t)) then
+                    set pd_span to DUN_PUNY_BASE - pd_t
+                    if pd_span < 1 then
                         give back nothing
                     end
-                    set pd_weight to pd_weight * (36 - pd_t)
-                    set pd_k to pd_k + 36
+                    if pd_weight > math.floor(DUN_PUNY_MAX_DELTA / pd_span) then
+                        give back nothing
+                    end
+                    set pd_weight to pd_weight * pd_span
+                    set pd_k to pd_k + DUN_PUNY_BASE
+                    if pd_k > DUN_PUNY_MAX_DELTA then
+                        give back nothing
+                    end
                 end
             end
+            set pd_delta_step to pd_index - pd_old_index
+            if pd_delta_step < 0 or pd_delta_step > DUN_PUNY_MAX_DELTA then
+                give back nothing
+            end
             set pd_out_length to length(pd_output) + 1
-            set pd_bias to ndn_puny_adapt(pd_index - pd_old_index, pd_out_length, pd_old_index is 0)
-            set pd_n to pd_n + math.floor(pd_index / pd_out_length)
-            set pd_index to pd_index % pd_out_length
+            if pd_out_length < 1 or pd_out_length > DUN_MAX_LABEL_OCTETS then
+                give back nothing
+            end
+            set pd_bias to ndn_puny_adapt(pd_delta_step, pd_out_length, pd_old_index is 0)
+            if not ndn_is_integer_number(pd_bias) then
+                give back nothing
+            end
+            if pd_bias < 0 or pd_bias > DUN_PUNY_MAX_DELTA then
+                give back nothing
+            end
+            set pd_increment to math.floor(pd_index / pd_out_length)
+            if pd_increment < 0 or pd_increment > DUN_PUNY_MAX_DELTA then
+                give back nothing
+            end
+            set pd_n to pd_n + pd_increment
             if pd_n < 0 or pd_n > 1114111 then
                 give back nothing
             end
             if pd_n >= 55296 and pd_n <= 57343 then
                 give back nothing
             end
+            set pd_remainder to pd_index - pd_increment * pd_out_length
+            if pd_remainder < 0 or pd_remainder >= pd_out_length then
+                give back nothing
+            end
+            set pd_index to pd_remainder
             set pd_output to ndn_list_insert(pd_output, pd_index, pd_n)
+            if length(pd_output) is not pd_out_length then
+                give back nothing
+            end
             set pd_index to pd_index + 1
+        end
+        if length(pd_output) < 1 or length(pd_output) > DUN_MAX_LABEL_OCTETS then
+            give back nothing
         end
         give back ndn_utf8_encode(pd_output)
     end
@@ -16867,6 +17403,9 @@ module net_dns_name
         if cr_codes is nothing then
             give back yes
         end
+        if not is_list(cr_codes) then
+            give back yes
+        end
         for each cr_code in cr_codes
             set cr_dir to ndn_bidi_of(cr_code)
             if cr_dir is 2 or cr_dir is 3 or cr_dir is 7 then
@@ -16877,6 +17416,9 @@ module net_dns_name
     end
 
     to ndn_bidi_label_enforce(bl_codes)
+        if not is_list(bl_codes) then
+            give back no
+        end
         set bl_len to length(bl_codes)
         if bl_len < 1 then
             give back no
@@ -16945,15 +17487,36 @@ module net_dns_name
     end
 
     to ndn_bidi_domain_labels_valid(bdl_labels)
-        set bdl_has_rtl to no
+        if not ndn_tables_intact() then
+            give back no
+        end
+        if not is_list(bdl_labels) then
+            give back no
+        end
+        if length(bdl_labels) > 128 then
+            give back no
+        end
+        set bdl_total_chars to 0
+        set bdl_decoded to []
         for each bdl_label in bdl_labels
             if not is_text(bdl_label) then
+                give back no
+            end
+            if length(bdl_label) < 1 or length(bdl_label) > DUN_MAX_INPUT_CODEPOINTS then
+                give back no
+            end
+            set bdl_total_chars to bdl_total_chars + length(bdl_label)
+            if bdl_total_chars > DUN_MAX_INPUT_CODEPOINTS then
                 give back no
             end
             set bdl_codes to ndn_decode_strict(bdl_label)
             if bdl_codes is nothing then
                 give back no
             end
+            set bdl_decoded to push(bdl_decoded, bdl_codes)
+        end
+        set bdl_has_rtl to no
+        for each bdl_codes in bdl_decoded
             if ndn_codes_have_rtl(bdl_codes) then
                 set bdl_has_rtl to yes
             end
@@ -16961,11 +17524,7 @@ module net_dns_name
         if not bdl_has_rtl then
             give back yes
         end
-        for each bdl_label in bdl_labels
-            set bdl_codes to ndn_decode_strict(bdl_label)
-            if bdl_codes is nothing then
-                give back no
-            end
+        for each bdl_codes in bdl_decoded
             if not ndn_bidi_label_enforce(bdl_codes) then
                 give back no
             end
@@ -16991,6 +17550,9 @@ module net_dns_name
     end
 
     to ndn_normalize_label(nl_label)
+        if not ndn_tables_intact() then
+            give back nothing
+        end
         set nl_cps to ndn_decode_strict(nl_label)
         if nl_cps is nothing then
             give back nothing
@@ -17044,10 +17606,13 @@ module net_dns_name
     end
 
     to ndn_unicode_label_valid(ulv_label)
+        if not ndn_tables_intact() then
+            give back no
+        end
         if not is_text(ulv_label) then
             give back no
         end
-        if length(ulv_label) < 1 or length(ulv_label) > 63 then
+        if not ndn_label_octets_valid(ulv_label) then
             give back no
         end
         set ulv_codes to ndn_decode_strict(ulv_label)
@@ -17055,7 +17620,7 @@ module net_dns_name
             give back no
         end
         set ulv_len to length(ulv_codes)
-        if ulv_len < 1 or ulv_len > 59 then
+        if ulv_len < 1 or ulv_len > DUN_MAX_LABEL_OCTETS then
             give back no
         end
         if ulv_codes[0] is 45 or ulv_codes[ulv_len - 1] is 45 then
@@ -17133,10 +17698,13 @@ module net_dns_name
     end
 
     to ndn_decode_alabel(da_lower)
+        if not ndn_tables_intact() then
+            give back nothing
+        end
         if not is_text(da_lower) then
             give back nothing
         end
-        if length(da_lower) < 5 or length(da_lower) > 63 then
+        if length(da_lower) < 5 or length(da_lower) > DUN_MAX_LABEL_OCTETS then
             give back nothing
         end
         if not starts_with(da_lower, "xn--") then
@@ -17153,6 +17721,9 @@ module net_dns_name
         if length(da_decoded) < 1 or length(da_decoded) > 63 then
             give back nothing
         end
+        if not ndn_label_octets_valid(da_decoded) then
+            give back nothing
+        end
         set da_raw_cps to ndn_decode_strict(da_decoded)
         if da_raw_cps is nothing then
             give back nothing
@@ -17167,7 +17738,7 @@ module net_dns_name
         if ndn_is_ascii_text(da_normalized) then
             give back nothing
         end
-        if length(da_normalized) > 59 then
+        if not ndn_label_octets_valid(da_normalized) then
             give back nothing
         end
         if not ndn_unicode_label_valid(da_normalized) then
@@ -17192,9 +17763,10 @@ module net_dns_name
             give back no
         end
         set rlb_length to length(rlb_label)
-        // Allow NFD inputs that expand past 63 codepoints but normalize to a
-        // valid U-label. The normalized 59-codepoint U-label bound and 63-octet
-        // A-label bound are enforced after mapping/normalization.
+        // Allow decomposed inputs that expand past 63 codepoints but normalize
+        // to a valid U-label. The 63-octet normalized U-label/A-label bounds
+        // are enforced after mapping/normalization; only the public raw input
+        // bound applies before that work.
         if rlb_length < 1 or rlb_length > DUN_MAX_INPUT_CODEPOINTS then
             give back no
         end
@@ -17202,6 +17774,12 @@ module net_dns_name
     end
 
     to ndn_alabels_to_unilabels(aul_labels)
+        if not ndn_tables_intact() then
+            give back nothing
+        end
+        if not is_list(aul_labels) then
+            give back nothing
+        end
         set aul_out to []
         for each aul_label in aul_labels
             if starts_with(aul_label, "xn--") then
@@ -17218,12 +17796,15 @@ module net_dns_name
     end
 
     to ndn_label_to_ascii(lta_label)
+        if not ndn_tables_intact() then
+            give back nothing
+        end
         if not ndn_raw_label_bound_ok(lta_label) then
             give back nothing
         end
         if ndn_is_ascii_text(lta_label) then
             set lta_lower to text.lowercase(lta_label)
-            if length(lta_lower) > 63 then
+            if length(lta_lower) > DUN_MAX_LABEL_OCTETS then
                 give back nothing
             end
             if starts_with(lta_lower, "xn--") then
@@ -17245,7 +17826,7 @@ module net_dns_name
             give back nothing
         end
         if ndn_is_ascii_text(lta_mapped) then
-            if length(lta_mapped) > 63 then
+            if length(lta_mapped) > DUN_MAX_LABEL_OCTETS then
                 give back nothing
             end
             set lta_ascii_mapped to text.lowercase(lta_mapped)
@@ -17260,7 +17841,7 @@ module net_dns_name
             end
             give back lta_ascii_mapped
         end
-        if length(lta_mapped) > 59 then
+        if not ndn_label_octets_valid(lta_mapped) then
             give back nothing
         end
         if not ndn_unicode_label_valid(lta_mapped) then
@@ -17275,7 +17856,7 @@ module net_dns_name
             give back nothing
         end
         set lta_ascii to "xn--" + lta_encoded
-        if length(lta_ascii) > 63 then
+        if length(lta_ascii) > DUN_MAX_LABEL_OCTETS then
             give back nothing
         end
         give back lta_ascii
@@ -17285,9 +17866,10 @@ module net_dns_name
         if not is_text(sn_name) then
             give back {ok: no, body: "", trailing: no, labels: []}
         end
-        if length(sn_name) > 254 then
-            give back {ok: no, body: "", trailing: no, labels: []}
-        end
+        // No raw name-length cap belongs here: public entry points cap raw
+        // input before normalization, and name-level 253-octet/254-with-dot
+        // limits are enforced on post-normalization A-labels so decomposed
+        // inputs that normalize shorter are not falsely rejected.
         if length(sn_name) is 0 then
             give back {ok: no, body: "", trailing: no, labels: []}
         end
@@ -17379,7 +17961,7 @@ module net_dns_name
             end
             if ndn_is_ascii_text(tu_label) then
                 set tu_lower to text.lowercase(tu_label)
-                if length(tu_lower) > 63 then
+                if length(tu_lower) > DUN_MAX_LABEL_OCTETS then
                     give back nothing
                 end
                 if starts_with(tu_lower, "xn--") then
@@ -17401,6 +17983,9 @@ module net_dns_name
                 end
                 if ndn_is_ascii_text(tu_mapped) then
                     set tu_mapped_lower to text.lowercase(tu_mapped)
+                    if length(tu_mapped_lower) < 1 or length(tu_mapped_lower) > DUN_MAX_LABEL_OCTETS then
+                        give back nothing
+                    end
                     if starts_with(tu_mapped_lower, "xn--") then
                         set tu_decoded_mapped to ndn_decode_alabel(tu_mapped_lower)
                         if tu_decoded_mapped is nothing then
@@ -17414,7 +17999,7 @@ module net_dns_name
                         set tu_labels to push(tu_labels, tu_mapped_lower)
                     end
                 else
-                    if length(tu_mapped) < 1 or length(tu_mapped) > 59 then
+                    if not ndn_label_octets_valid(tu_mapped) then
                         give back nothing
                     end
                     if not ndn_unicode_label_valid(tu_mapped) then
