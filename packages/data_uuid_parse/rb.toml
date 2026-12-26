@@ -5,7 +5,8 @@ description = "Pure Redblue UUID parsing, formatting, variant and version detect
 license = "MIT"
 concept_id = 'data_data_uuid_parse'
 authors = ["authorss81"]
-entry = "src/data_uuid_parse.rb"
+entry = "src/data_uuid_parse.rbl"
+main = "src/data_uuid_parse.rbl"
 
 [package.metadata]
 domain = "data"

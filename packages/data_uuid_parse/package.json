@@ -4,7 +4,7 @@
   "description": "Pure Redblue UUID parsing, formatting, normalization, strict RFC validation, canonical constant-time byte comparison, variant and version detection, and nil/max checks per RFC 9562.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/data_uuid_parse.rb",
+  "main": "src/data_uuid_parse.rbl",
   "concept_id": "data_data_uuid_parse",
   "keywords": [
     "redblue",
