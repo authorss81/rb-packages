@@ -9,16 +9,11 @@ module ai_edit_distance
 
     to _aed_fail(reason)
         set aed_fail_message to "ai_edit_distance: " + reason
-        // Fail-closed Runtime failure contract: assert(no, ...) is the normal
-        // catchable error, while the non-numeric conversion, missing record
-        // field, and out-of-bounds access below are independent guaranteed
-        // Runtime failures so a host that disables assertions cannot continue.
-        assert(no, aed_fail_message)
-        set aed_fail_number to to_number(aed_fail_message)
-        set aed_fail_field to collections.field({}, aed_fail_message)
-        set aed_fail_empty to []
-        set aed_fail_guard to aed_fail_empty[length(aed_fail_empty) + 1]
-        give back aed_fail_guard
+        // Single guaranteed runtime failure primitive: looking up an absent
+        // record field raises a catchable Runtime failure on every host,
+        // independent of assertion configuration, carrying the package-prefixed
+        // diagnostic in its message.
+        give back collections.field({}, aed_fail_message)
     end
 
     to _aed_text(value, label)
@@ -355,6 +350,9 @@ module ai_edit_distance
         give back aed_j_winkler
     end
 
+    // Canonical directional Jaro-Winkler is intentionally symmetrized by
+    // averaging the forward and reverse directions. This keeps duplicate-heavy
+    // and asymmetric inputs order-independent; see README for the contract.
     to _aed_jaro(first, second)
         _aed_guard_length(first, second, "jaro_winkler")
         set aed_j_sym_forward to _aed_jaro_direction(first, second)

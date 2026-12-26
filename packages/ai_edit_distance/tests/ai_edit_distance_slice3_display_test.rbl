@@ -114,8 +114,8 @@ test "slice3 display: worst-case escaping expansion is bounded and exact"
         end
         expect aed_s3d_caught to be yes
         // 40 truncated chars each double to 2 chars, plus the "..." marker;
-        // the runtime wraps assertion text into failure.message (248 total).
-        expect length(aed_s3d_message) to be 248
+        // the runtime wraps the field-lookup failure into failure.message (154 total).
+        expect length(aed_s3d_message) to be 154
         expect length(aed_s3d_message) < 300 to be yes
         expect contains(aed_s3d_message, "...") to be yes
     end

@@ -47,6 +47,13 @@ Returns the Jaro-Winkler similarity in the range `0` to `1`, where `1` means the
 texts are identical. The score rewards a shared prefix of up to four characters.
 Both empty texts score `1`; one empty text scores `0`.
 
+This implementation intentionally exposes a **symmetrized** Jaro-Winkler metric:
+it averages the canonical directional Jaro-Winkler similarities for `(first,
+second)` and `(second, first)`, so `jaro_winkler(a, b) == jaro_winkler(b, a)`
+even for duplicate-heavy or otherwise greedy-matching-sensitive inputs. For
+inputs where directional matching does not diverge, this matches the standard
+Jaro-Winkler value.
+
 ```redblue
 expect D.jaro_winkler("DIXON", "DIXON") to be 1
 expect math.abs(D.jaro_winkler("MARTHA", "MARHTA") - 0.9611111111111111) < 0.000000001 to be yes
@@ -108,8 +115,9 @@ escaped, control characters and Unicode noncharacters replaced, over-long
 names truncated, and C1, line-separator, and bidi override characters
 neutralized so hostile names cannot forge or visually reorder log lines.
 Validation failures always raise catchable `Runtime failure` errors carrying
-the `ai_edit_distance:` prefix through independent fail-closed paths, not only
-through assertion checks. Text arguments are never rewritten
+the `ai_edit_distance:` prefix through a single assertion-independent
+`collections.field` failure primitive, so error behavior does not depend on
+assertion configuration. Text arguments are never rewritten
 or normalized: NUL, control, combining, and astral code points are compared
 as ordinary code points.
 
