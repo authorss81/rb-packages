@@ -5,7 +5,8 @@ description = "Pure Redblue Semantic Versioning 2.0.0 parser, comparator, range 
 license = "MIT"
 concept_id = 'sys_sys_semver_parse'
 authors = ["authorss81"]
-entry = "src/sys_semver_parse.rb"
+entry = "src/sys_semver_parse.rbl"
+main = "src/sys_semver_parse.rbl"
 
 [package.metadata]
 domain = "sys"

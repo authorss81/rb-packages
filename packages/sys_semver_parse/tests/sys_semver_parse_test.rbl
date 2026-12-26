@@ -632,7 +632,7 @@ test "semver_parse rejects oversized record text metadata"
     end
     expect rejected to be yes
 end
-test "semver_bump sanitizes and truncates unknown part errors"
+test "semver_bump rejects control bytes and truncates long unknown part errors"
     import sys_semver_parse to S
     set escape_byte to bytes.text([27])
     set part to "bad'part\\" + escape_byte + "nope"
@@ -648,7 +648,7 @@ test "semver_bump sanitizes and truncates unknown part errors"
     expect rejected to be yes
     expect text.index_of(message, escape_byte) to be nothing
     expect text.index_of(message, "bad'part") to be nothing
-    expect text.index_of(message, "bad?part") is not nothing to be yes
+    expect text.index_of(message, "bump part contains invalid control byte") is not nothing to be yes
     expect length(message) < 200 to be yes
     set long_part to "z"
     set index to 0

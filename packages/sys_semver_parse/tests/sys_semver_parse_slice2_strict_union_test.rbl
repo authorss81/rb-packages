@@ -69,11 +69,14 @@ test "public parse compare bump and fail-closed edge paths stay strict"
         expect text.index_of(message, "sys_semver_parse:") is not nothing to be yes
     end
     set primitive_caught to no
+    set primitive_message to ""
     try
         S._ssp_fail_closed()
     catch error of Runtime failure
         set primitive_caught to yes
-        expect text.index_of(failure.message, "Division by zero") is not nothing to be yes
+        set primitive_message to failure.message
     end
     expect primitive_caught to be yes
+    expect text.index_of(primitive_message, "Division by zero") is nothing to be yes
+    expect text.index_of(primitive_message, "sys_semver_parse:") is nothing to be yes
 end

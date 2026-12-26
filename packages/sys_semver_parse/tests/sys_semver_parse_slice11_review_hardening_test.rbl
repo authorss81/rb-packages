@@ -52,11 +52,9 @@ test "strict records reject contradictory empty and non-empty alias fields"
         {major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: ""},
         {major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: []},
         {major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: ["alpha"]},
-        {major: 1, minor: 2, patch: 3, prerelease_text: nothing, prerelease: ["alpha"]},
         {major: 1, minor: 2, patch: 3, build_text: "one", build: ""},
         {major: 1, minor: 2, patch: 3, build_text: "one", build: []},
-        {major: 1, minor: 2, patch: 3, build_text: "", build: ["one"]},
-        {major: 1, minor: 2, patch: 3, build_text: nothing, build: ["one"]}
+        {major: 1, minor: 2, patch: 3, build_text: "", build: ["one"]}
     ]
         set rejected to no
         try
@@ -78,6 +76,12 @@ test "strict records reject contradictory empty and non-empty alias fields"
     expect S.semver_parse_strict({major: 1, minor: 2, patch: 3, prerelease: ["alpha"]}).text to be "1.2.3-alpha"
     expect S.semver_parse_strict({major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: nothing}).text to be "1.2.3-alpha"
     expect S.semver_parse_strict({major: 1, minor: 2, patch: 3, build_text: "one", build: nothing}).text to be "1.2.3+one"
+    // Explicit null text aliases are absent even when the list alias is populated.
+    expect S.semver_parse_strict({major: 1, minor: 2, patch: 3, prerelease_text: nothing, prerelease: ["alpha"]}).text to be "1.2.3-alpha"
+    expect S.semver_parse_strict({major: 1, minor: 2, patch: 3, build_text: nothing, build: ["one"]}).text to be "1.2.3+one"
+    expect S.semver_parse_strict({major: 1, minor: 2, patch: 3, prerelease_text: nothing, prerelease: ["alpha"], build_text: nothing, build: ["one"]}).text to be "1.2.3-alpha+one"
+    expect S.semver_parse_strict({text: "1.2.3-alpha", prerelease_text: nothing, prerelease: ["alpha"]}).text to be "1.2.3-alpha"
+    expect S.semver_parse_strict({text: "1.2.3+one", build_text: nothing, build: ["one"]}).text to be "1.2.3+one"
     // Lax mode still lets explicit text win over contradictory aliases.
     expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, prerelease_text: "alpha", prerelease: "", build_text: "one", build: []}).text to be "1.2.3-alpha+one"
     expect S.semver_parse_lax({major: 1, minor: 2, patch: 3, prerelease_text: "", prerelease: ["alpha"], build_text: "", build: ["one"]}).text to be "1.2.3-alpha+one"

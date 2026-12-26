@@ -80,10 +80,15 @@ test "error token sanitizer is character-boundary safe for multibyte input"
     // 79 ASCII characters plus a two-byte character puts the old raw byte
     // truncation directly on the middle of the multibyte sequence.
     set boundary_text to boundary_prefix + bytes.text([195, 169])
-    set token to S._ssp_error_token(boundary_text)
-    expect length(token) to be 80
-    expect text.index_of(token, "?") is not nothing to be yes
-    expect text.index_of(token, bytes.text([195, 169])) to be nothing
+    // The token sanitizer is a private closure helper now; direct access must
+    // fail closed instead of exposing an internal entry point.
+    set token_private to no
+    try
+        set token to S._ssp_error_token(boundary_text)
+    catch error of Runtime failure
+        set token_private to yes
+    end
+    expect token_private to be yes
     // Multibyte semver_bump parts near and across the 80-character truncation
     // boundary must fail with a sanitized namespaced error, never a UTF-8
     // boundary crash or partial character.
@@ -101,7 +106,7 @@ test "error token sanitizer is character-boundary safe for multibyte input"
             set message to failure.message
         end
         expect caught to be yes
-        expect text.index_of(message, "sys_semver_parse: unknown bump part") is not nothing to be yes
+        expect text.index_of(message, "sys_semver_parse: bump part contains invalid byte") is not nothing to be yes
         expect text.index_of(message, "é") to be nothing
         expect length(message) < 300 to be yes
     end
@@ -170,7 +175,7 @@ test "byte guard rejects DEL and every high byte in ranges"
     end
 end
 
-test "caller-controlled error-forging helper is removed and the fail-closed primitive faults"
+test "caller-controlled error-forging helper is removed and internals are closure-private"
     import sys_semver_parse to S
     set caught to no
     set message to ""
@@ -181,16 +186,30 @@ test "caller-controlled error-forging helper is removed and the fail-closed prim
         set message to failure.message
     end
     expect caught to be yes
-    expect text.index_of(message, "has no function '_ssp_fail'") is not nothing to be yes
     expect text.index_of(message, "sys_semver_parse: probe") to be nothing
-    set direct_caught to no
-    set direct_message to ""
-    try
-        S._ssp_fail_closed()
-    catch error of Runtime failure
-        set direct_caught to yes
-        set direct_message to failure.message
+    for each private_probe in ["_ssp_fail_closed", "_ssp_error_token", "_ssp_precheck_bytes", "_ssp_validate_identifier", "_ssp_parse_partial", "_ssp_full_version"]
+        set direct_caught to no
+        set direct_message to ""
+        try
+            if private_probe is "_ssp_fail_closed" then
+                S._ssp_fail_closed()
+            else if private_probe is "_ssp_error_token" then
+                S._ssp_error_token("probe")
+            else if private_probe is "_ssp_precheck_bytes" then
+                S._ssp_precheck_bytes("probe", "forged", yes)
+            else if private_probe is "_ssp_validate_identifier" then
+                S._ssp_validate_identifier("probe", "forged")
+            else if private_probe is "_ssp_parse_partial" then
+                S._ssp_parse_partial("bad", "\nforged", no)
+            else
+                S._ssp_full_version(1, 2, 3, "")
+            end
+        catch error of Runtime failure
+            set direct_caught to yes
+            set direct_message to failure.message
+        end
+        expect direct_caught to be yes
+        expect text.index_of(direct_message, "Division by zero") is nothing to be yes
+        expect text.index_of(direct_message, "forged") is nothing to be yes
     end
-    expect direct_caught to be yes
-    expect text.index_of(direct_message, "Division by zero") is not nothing to be yes
 end

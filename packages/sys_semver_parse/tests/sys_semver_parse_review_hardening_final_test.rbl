@@ -137,7 +137,7 @@ test "original is canonical while source preserves raw input"
     expect strict_rejected to be yes
 end
 
-test "bump control bytes are intentionally sanitized rather than rejected early"
+test "bump control bytes are rejected before case folding"
     import sys_semver_parse to S
     set control to bytes.text([7])
     set caught to no
@@ -149,14 +149,14 @@ test "bump control bytes are intentionally sanitized rather than rejected early"
         set message to failure.message
     end
     expect caught to be yes
-    expect text.index_of(message, "sys_semver_parse: unknown bump part") is not nothing to be yes
+    expect text.index_of(message, "sys_semver_parse: bump part contains invalid control byte") is not nothing to be yes
     expect text.index_of(message, control) to be nothing
-    expect text.index_of(message, "unknown bump part 'par?t'") is not nothing to be yes
     set valid_with_control to no
     try
         S.semver_bump("1.2.3", "major" + control)
     catch error of Runtime failure
         set valid_with_control to yes
+        expect text.index_of(failure.message, "sys_semver_parse: bump part contains invalid control byte") is not nothing to be yes
     end
     expect valid_with_control to be yes
 end

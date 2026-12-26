@@ -31,6 +31,114 @@ test "record prerelease_ids and version fields enforce length caps"
         set cumulative_rejected to yes
     end
     expect cumulative_rejected to be yes
+    // Joined-length boundaries: N identifiers use exactly N-1 separators.
+    // 4095/4096-char joined list text must pass the list cap and only then hit
+    // the whole-version 4096-character cap; 4097 must fail the list cap itself.
+    set pre_list_4096 to {major: 1, minor: 2, patch: 3, prerelease: [ssp_s12_repeat("a", 4096)]}
+    set pre_list_4096_rejected to no
+    set pre_list_4096_message to ""
+    try
+        S.semver_parse(pre_list_4096)
+    catch error of Runtime failure
+        set pre_list_4096_rejected to yes
+        set pre_list_4096_message to failure.message
+    end
+    expect pre_list_4096_rejected to be yes
+    expect text.index_of(pre_list_4096_message, "version must not exceed 4096 characters") is not nothing to be yes
+    expect text.index_of(pre_list_4096_message, "prerelease must not exceed 4096 characters") is nothing to be yes
+    set pre_list_4095 to {major: 1, minor: 2, patch: 3, prerelease: [ssp_s12_repeat("a", 2000), ssp_s12_repeat("b", 2095)]}
+    set pre_list_4095_rejected to no
+    set pre_list_4095_message to ""
+    try
+        S.semver_parse(pre_list_4095)
+    catch error of Runtime failure
+        set pre_list_4095_rejected to yes
+        set pre_list_4095_message to failure.message
+    end
+    expect pre_list_4095_rejected to be yes
+    expect text.index_of(pre_list_4095_message, "version must not exceed 4096 characters") is not nothing to be yes
+    expect text.index_of(pre_list_4095_message, "prerelease must not exceed 4096 characters") is nothing to be yes
+    set pre_list_4097 to {major: 1, minor: 2, patch: 3, prerelease: [ssp_s12_repeat("a", 4097)]}
+    set pre_list_4097_rejected to no
+    set pre_list_4097_message to ""
+    try
+        S.semver_parse(pre_list_4097)
+    catch error of Runtime failure
+        set pre_list_4097_rejected to yes
+        set pre_list_4097_message to failure.message
+    end
+    expect pre_list_4097_rejected to be yes
+    expect text.index_of(pre_list_4097_message, "version prerelease must not exceed 4096 characters") is not nothing to be yes
+    set build_list_4096 to {major: 1, minor: 2, patch: 3, build: [ssp_s12_repeat("a", 4096)]}
+    set build_list_4096_rejected to no
+    set build_list_4096_message to ""
+    try
+        S.semver_parse(build_list_4096)
+    catch error of Runtime failure
+        set build_list_4096_rejected to yes
+        set build_list_4096_message to failure.message
+    end
+    expect build_list_4096_rejected to be yes
+    expect text.index_of(build_list_4096_message, "version must not exceed 4096 characters") is not nothing to be yes
+    expect text.index_of(build_list_4096_message, "version build must not exceed 4096 characters") is nothing to be yes
+    set build_list_4095 to {major: 1, minor: 2, patch: 3, build: [ssp_s12_repeat("a", 2000), ssp_s12_repeat("b", 2095)]}
+    set build_list_4095_rejected to no
+    set build_list_4095_message to ""
+    try
+        S.semver_parse(build_list_4095)
+    catch error of Runtime failure
+        set build_list_4095_rejected to yes
+        set build_list_4095_message to failure.message
+    end
+    expect build_list_4095_rejected to be yes
+    expect text.index_of(build_list_4095_message, "version must not exceed 4096 characters") is not nothing to be yes
+    expect text.index_of(build_list_4095_message, "version build must not exceed 4096 characters") is nothing to be yes
+    set build_list_4097 to {major: 1, minor: 2, patch: 3, build: [ssp_s12_repeat("a", 4097)]}
+    set build_list_4097_rejected to no
+    set build_list_4097_message to ""
+    try
+        S.semver_parse(build_list_4097)
+    catch error of Runtime failure
+        set build_list_4097_rejected to yes
+        set build_list_4097_message to failure.message
+    end
+    expect build_list_4097_rejected to be yes
+    expect text.index_of(build_list_4097_message, "version build must not exceed 4096 characters") is not nothing to be yes
+    // prerelease_ids joined text at the exact 4096 boundary passes its list cap
+    // and proceeds to agreement/version validation instead of the cap error.
+    set ids_list_4096 to {major: 1, minor: 2, patch: 3, prerelease_ids: [ssp_s12_repeat("a", 4096)]}
+    set ids_list_4096_rejected to no
+    set ids_list_4096_message to ""
+    try
+        S.semver_parse(ids_list_4096)
+    catch error of Runtime failure
+        set ids_list_4096_rejected to yes
+        set ids_list_4096_message to failure.message
+    end
+    expect ids_list_4096_rejected to be yes
+    expect text.index_of(ids_list_4096_message, "version prerelease_ids must not exceed 4096 characters") is nothing to be yes
+    set ids_list_4095 to {major: 1, minor: 2, patch: 3, prerelease_ids: [ssp_s12_repeat("a", 2000), ssp_s12_repeat("b", 2095)]}
+    set ids_list_4095_rejected to no
+    set ids_list_4095_message to ""
+    try
+        S.semver_parse(ids_list_4095)
+    catch error of Runtime failure
+        set ids_list_4095_rejected to yes
+        set ids_list_4095_message to failure.message
+    end
+    expect ids_list_4095_rejected to be yes
+    expect text.index_of(ids_list_4095_message, "version prerelease_ids must not exceed 4096 characters") is nothing to be yes
+    set ids_list_4097 to {major: 1, minor: 2, patch: 3, prerelease_ids: [ssp_s12_repeat("a", 4097)]}
+    set ids_list_4097_rejected to no
+    set ids_list_4097_message to ""
+    try
+        S.semver_parse(ids_list_4097)
+    catch error of Runtime failure
+        set ids_list_4097_rejected to yes
+        set ids_list_4097_message to failure.message
+    end
+    expect ids_list_4097_rejected to be yes
+    expect text.index_of(ids_list_4097_message, "version prerelease_ids must not exceed 4096 characters") is not nothing to be yes
     set huge_version to ssp_s12_repeat("x", 5000)
     set huge_version_rejected to no
     try

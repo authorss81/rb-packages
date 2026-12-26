@@ -1,6 +1,6 @@
 // Final review hardening proofs for sys_semver_parse. Every suite in this
 // directory uses the .rbl suffix and is executed by `rb test` / verify.sh.
-test "assertion-independent fail-closed primitive raises without assert"
+test "internal fail-closed primitive is private and public failures stay namespaced"
     import sys_semver_parse to S
     set primitive_caught to no
     set primitive_message to ""
@@ -11,7 +11,8 @@ test "assertion-independent fail-closed primitive raises without assert"
         set primitive_message to failure.message
     end
     expect primitive_caught to be yes
-    expect text.index_of(primitive_message, "Division by zero") is not nothing to be yes
+    expect text.index_of(primitive_message, "Division by zero") is nothing to be yes
+    expect text.index_of(primitive_message, "sys_semver_parse: direct") is nothing to be yes
     // The caller-controlled error-forging helper has been removed entirely.
     set forge_caught to no
     set forge_message to ""
@@ -22,7 +23,7 @@ test "assertion-independent fail-closed primitive raises without assert"
         set forge_message to failure.message
     end
     expect forge_caught to be yes
-    expect text.index_of(forge_message, "has no function '_ssp_fail'") is not nothing to be yes
+    expect text.index_of(forge_message, "sys_semver_parse: direct fail probe") is nothing to be yes
     set namespaced to no
     try
         S.semver_parse("bad version")

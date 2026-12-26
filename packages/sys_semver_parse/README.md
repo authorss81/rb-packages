@@ -13,7 +13,7 @@ Concept id: `sys_sys_semver_parse`
 import sys_semver_parse
 ```
 
-The module is resolved from `src/sys_semver_parse.rb` and exports
+The module is resolved from `src/sys_semver_parse.rbl` and exports
 `semver_parse`, `semver_parse_strict`, `semver_parse_lax`, `semver_compare`,
 `semver_satisfies`, `semver_satisfies_lax`, `semver_satisfies_strict`, and
 `semver_bump`. `semver_parse_strict` accepts only canonical SemVer 2.0.0 text

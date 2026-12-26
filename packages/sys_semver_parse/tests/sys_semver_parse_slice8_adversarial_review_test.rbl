@@ -42,9 +42,8 @@ end
 
 test "assertion-independent fallback carries namespaced reasons"
     import sys_semver_parse to S
-    // The caller-controlled error-forging helper has been removed. Prove the
-    // internal fail-closed helper still faults without relying on assert, and
-    // prove public rejection paths still carry namespaced reasons.
+    // The caller-controlled error-forging helper and all internal fail-closed
+    // helpers are private closure values, not reachable module properties.
     set closed_caught to no
     set closed_message to ""
     try
@@ -54,7 +53,7 @@ test "assertion-independent fallback carries namespaced reasons"
         set closed_message to failure.message
     end
     expect closed_caught to be yes
-    expect text.index_of(closed_message, "Division by zero") is not nothing to be yes
+    expect text.index_of(closed_message, "Division by zero") is nothing to be yes
     set fallback_caught to no
     set fallback_message to ""
     try

@@ -394,7 +394,7 @@ test "semver_bump enforces prerelease rules boundaries and sanitized failures"
         set rejected to yes
     end
     expect rejected to be yes
-    // Control bytes and non-ASCII in an unknown part are sanitized.
+    // Control bytes and non-ASCII in a bump part are rejected before folding.
     set noisy_part to "pa" + bytes.text([7]) + bytes.text([195, 169]) + "tch"
     set rejected to no
     set message to ""
@@ -405,7 +405,7 @@ test "semver_bump enforces prerelease rules boundaries and sanitized failures"
         set message to failure.message
     end
     expect rejected to be yes
-    expect text.index_of(message, "sys_semver_parse: unknown bump part") is not nothing to be yes
+    expect text.index_of(message, "sys_semver_parse: bump part contains invalid") is not nothing to be yes
     expect text.index_of(message, bytes.text([7])) to be nothing
     expect text.index_of(message, bytes.text([195, 169])) to be nothing
     set rejected to no
