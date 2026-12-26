@@ -329,3 +329,108 @@ test "find_orientation skips unrelated entries with unsupported types"
     end
     expect caught to be yes
 end
+test "all parsers reject non-byte list entries across every public entry point"
+    import media_exif_orient to E
+    set bad_inputs to [[256], [-1], [1.5], ["x"]]
+    for each bad in bad_inputs
+        set caught to no
+        try
+            E.parse_tiff_header(bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+        set caught to no
+        try
+            E.find_orientation(bad)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+        set caught to no
+        try
+            E.read_ifd_entry(bad, 8, 0)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+        set caught to no
+        try
+            E.apply_orientation(bad, 100, 200)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+test "read_ifd_entry rejects IFD offset zero sentinel and accepts explicit nothing"
+    import media_exif_orient to E
+    set data to [73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]
+    set caught to no
+    try
+        E.read_ifd_entry(data, 0, 0)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set zero_header to E.parse_tiff_header({tiff_start: 0, ifd_offset: 0, little_endian: yes})
+    set caught to no
+    try
+        E.read_ifd_entry(data, zero_header, 0)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set entry to E.read_ifd_entry(data, 8, 0, nothing)
+    expect entry.tag to be 274
+    expect entry.value to be 6
+end
+test "swap_dimensions handles orientation-like widths deterministically and rejects ambiguous two-argument form"
+    import media_exif_orient to E
+    set width_first to E.swap_dimensions(2, 600, 6)
+    expect width_first.orientation to be 6
+    expect width_first.source_width to be 2
+    expect width_first.source_height to be 600
+    expect width_first.width to be 600
+    expect width_first.height to be 2
+    set orientation_first to E.swap_dimensions(6, 800, 600)
+    expect orientation_first.orientation to be 6
+    expect orientation_first.source_width to be 800
+    expect orientation_first.width to be 600
+    set caught to no
+    try
+        E.swap_dimensions(6, 800)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+test "read_ifd_entry rejects external value offsets pointing inside the TIFF header"
+    import media_exif_orient to E
+    set offset to 0
+    while offset < 8
+        set data to [73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 3, 0, 0, 0, offset, 0, 0, 0, 0, 0, 0, 0, 6, 0, 4, 0, 5, 0]
+        set caught to no
+        try
+            E.read_ifd_entry(data, 8, 0)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+        set offset to offset + 1
+    end
+end
+test "find_orientation rejects duplicate and conflicting orientation tags"
+    import media_exif_orient to E
+    set duplicate_same to [73, 73, 42, 0, 8, 0, 0, 0, 2, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]
+    set duplicate_conflict to [73, 73, 42, 0, 8, 0, 0, 0, 2, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 18, 1, 3, 0, 1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0]
+    for each data in [duplicate_same, duplicate_conflict]
+        set caught to no
+        try
+            E.find_orientation(data)
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end

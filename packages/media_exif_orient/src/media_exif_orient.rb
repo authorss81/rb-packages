@@ -26,18 +26,48 @@ module media_exif_orient
     constant MEO_TYPE_SRATIONAL to 10
     constant MEO_TYPE_FLOAT to 11
     constant MEO_TYPE_DOUBLE to 12
+    constant MEO_MAX_SAFE_INTEGER to 9007199254740991
+    constant MEO_MAX_INPUT_BYTES to 16777216
     to _meo_fail(reason)
-        assert(no, "media_exif_orient: " + reason)
-        give back nothing
+        set meo_fail_message to "media_exif_orient: " + reason
+        // `assert(no, ...)` raises Redblue's catchable Runtime failure carrying
+        // the package-prefixed message. The trailing unconditional failures are
+        // defense in depth if a host compiles assertions out, so validation can
+        // never fall through with a sentinel value.
+        assert(no, meo_fail_message)
+        give back collections.field({}, meo_fail_message)
     end
-    to _meo_is_whole(value)
+    to _meo_is_finite_number(value)
         if not is_number(value) then
             give back no
         end
-        if value is not math.floor(value) then
+        try
+            if value is not value then
+                give back no
+            end
+            if value - value is not 0 then
+                give back no
+            end
+            give back yes
+        catch problem
             give back no
         end
-        give back yes
+    end
+    to _meo_is_whole(value)
+        if not _meo_is_finite_number(value) then
+            give back no
+        end
+        if value < 0 - MEO_MAX_SAFE_INTEGER or value > MEO_MAX_SAFE_INTEGER then
+            give back no
+        end
+        try
+            if value is not math.floor(value) then
+                give back no
+            end
+            give back yes
+        catch problem
+            give back no
+        end
     end
     to _meo_is_byte(value)
         if not _meo_is_whole(value) then
@@ -57,12 +87,39 @@ module media_exif_orient
         end
         give back yes
     end
+    to _meo_orientation_number(value)
+        if not _meo_is_whole(value) then
+            _meo_fail("orientation must be a finite whole number")
+        end
+        if value < 1 or value > 8 then
+            _meo_fail("invalid EXIF orientation value " + to_text(value) + "; expected 1 through 8")
+        end
+        give back value
+    end
     to _meo_bytes(value, label)
         if is_text(value) then
-            give back bytes.from_text(value)
+            if length(value) > MEO_MAX_INPUT_BYTES then
+                _meo_fail(label + " exceeds the maximum supported input size of " + to_text(MEO_MAX_INPUT_BYTES) + " bytes")
+            end
+            set meo_b_text_bytes to nothing
+            try
+                set meo_b_text_bytes to bytes.from_text(value)
+            catch problem
+                _meo_fail(label + " text could not be encoded as bytes")
+            end
+            if not is_list(meo_b_text_bytes) then
+                _meo_fail(label + " text could not be encoded as bytes")
+            end
+            if length(meo_b_text_bytes) is not length(value) then
+                _meo_fail(label + " text must contain only ASCII characters")
+            end
+            set value to meo_b_text_bytes
         end
         if not is_list(value) then
             _meo_fail(label + " must be text or a list of byte values")
+        end
+        if length(value) > MEO_MAX_INPUT_BYTES then
+            _meo_fail(label + " exceeds the maximum supported input size of " + to_text(MEO_MAX_INPUT_BYTES) + " bytes")
         end
         set meo_b_out to []
         set meo_b_index to 0
@@ -150,12 +207,6 @@ module media_exif_orient
             give back 4
         end
         if field_type is MEO_TYPE_SRATIONAL then
-            give back 8
-        end
-        if field_type is MEO_TYPE_FLOAT then
-            give back 4
-        end
-        if field_type is MEO_TYPE_DOUBLE then
             give back 8
         end
         give back 0
@@ -259,23 +310,6 @@ module media_exif_orient
             end
             give back meo_dv_out
         end
-        if field_type is MEO_TYPE_FLOAT or field_type is MEO_TYPE_DOUBLE then
-            set meo_dv_width to 4
-            if field_type is MEO_TYPE_DOUBLE then
-                set meo_dv_width to 8
-            end
-            while meo_dv_index < count
-                set meo_dv_chunk to []
-                set meo_dv_byte to 0
-                while meo_dv_byte < meo_dv_width
-                    set meo_dv_chunk to push(meo_dv_chunk, _meo_read_u8(data, start + meo_dv_index * meo_dv_width + meo_dv_byte, "IFD floating value"))
-                    set meo_dv_byte to meo_dv_byte + 1
-                end
-                set meo_dv_out to push(meo_dv_out, meo_dv_chunk)
-                set meo_dv_index to meo_dv_index + 1
-            end
-            give back meo_dv_out
-        end
         give back meo_dv_out
     end
     to _meo_has_exif_prefix(data)
@@ -293,22 +327,126 @@ module media_exif_orient
         end
         give back 0
     end
+    to _meo_header_record(value)
+        if not is_record(value) then
+            _meo_fail("header must be a record")
+        end
+        set meo_hr_keys to keys(value)
+        if not ("tiff_start" is in meo_hr_keys) then
+            _meo_fail("header record must contain tiff_start")
+        end
+        if not ("ifd_offset" is in meo_hr_keys) then
+            _meo_fail("header record must contain ifd_offset")
+        end
+        if not ("little_endian" is in meo_hr_keys) and not ("byte_order" is in meo_hr_keys) then
+            _meo_fail("header record must contain little_endian or byte_order")
+        end
+        set meo_hr_start to value.tiff_start
+        if not _meo_is_whole(meo_hr_start) then
+            _meo_fail("header record tiff_start must be a finite whole number")
+        end
+        if meo_hr_start < 0 then
+            _meo_fail("header record tiff_start must not be negative")
+        end
+        set meo_hr_ifd to value.ifd_offset
+        if not _meo_is_whole(meo_hr_ifd) then
+            _meo_fail("header record ifd_offset must be a finite whole number")
+        end
+        if meo_hr_ifd < 0 then
+            _meo_fail("header record ifd_offset must not be negative")
+        end
+        if meo_hr_ifd is not 0 and meo_hr_ifd < 8 then
+            _meo_fail("header record ifd_offset " + to_text(meo_hr_ifd) + " points inside the TIFF header")
+        end
+        set meo_hr_little to nothing
+        set meo_hr_order to nothing
+        if "little_endian" is in meo_hr_keys then
+            if value.little_endian is not yes and value.little_endian is not no then
+                _meo_fail("header record little_endian must be yes or no")
+            end
+            set meo_hr_little to value.little_endian
+        end
+        if "byte_order" is in meo_hr_keys then
+            if value.byte_order is not "little" and value.byte_order is not "big" then
+                _meo_fail("header record byte_order must be little or big")
+            end
+            if meo_hr_little is yes and value.byte_order is not "little" then
+                _meo_fail("header record little_endian conflicts with byte_order")
+            end
+            if meo_hr_little is no and value.byte_order is not "big" then
+                _meo_fail("header record little_endian conflicts with byte_order")
+            end
+            set meo_hr_little to value.byte_order is "little"
+        end
+        if meo_hr_little then
+            set meo_hr_order to "little"
+        else
+            set meo_hr_order to "big"
+        end
+        if "endian" is in meo_hr_keys then
+            if value.endian is not meo_hr_order then
+                _meo_fail("header record endian conflicts with byte order")
+            end
+        end
+        if "endianness" is in meo_hr_keys then
+            if value.endianness is not meo_hr_order then
+                _meo_fail("header record endianness conflicts with byte order")
+            end
+        end
+        set meo_hr_mark to "II"
+        if not meo_hr_little then
+            set meo_hr_mark to "MM"
+        end
+        if "byte_order_mark" is in meo_hr_keys then
+            if value.byte_order_mark is not meo_hr_mark then
+                _meo_fail("header record byte_order_mark conflicts with byte order")
+            end
+        end
+        if "magic" is in meo_hr_keys then
+            if value.magic is not MEO_TIFF_MAGIC then
+                _meo_fail("header record magic must be 42")
+            end
+        end
+        if "header_size" is in meo_hr_keys then
+            if value.header_size is not 8 then
+                _meo_fail("header record header_size must be 8")
+            end
+        end
+        set meo_hr_length to nothing
+        if "length" is in meo_hr_keys then
+            if value.length is not nothing then
+                if not _meo_is_whole(value.length) then
+                    _meo_fail("header record length must be a finite whole number")
+                end
+                if value.length < 0 then
+                    _meo_fail("header record length must not be negative")
+                end
+            end
+        end
+        set meo_hr_available to nothing
+        if "available" is in meo_hr_keys then
+            if value.available is not nothing then
+                if not _meo_is_whole(value.available) then
+                    _meo_fail("header record available must be a finite whole number")
+                end
+                if value.available < 0 then
+                    _meo_fail("header record available must not be negative")
+                end
+            end
+        end
+        set meo_hr_prefix to no
+        if meo_hr_start is 6 then
+            set meo_hr_prefix to yes
+        end
+        give back {byte_order: meo_hr_order, endian: meo_hr_order, endianness: meo_hr_order, byte_order_mark: meo_hr_mark, little_endian: meo_hr_little, magic: MEO_TIFF_MAGIC, ifd_offset: meo_hr_ifd, first_ifd_offset: meo_hr_ifd, ifd0_offset: meo_hr_ifd, tiff_start: meo_hr_start, tiff_offset: meo_hr_start, exif_start: meo_hr_start, header_size: 8, has_exif_prefix: meo_hr_prefix, exif_prefix: meo_hr_prefix, app1: meo_hr_prefix, length: meo_hr_length, available: meo_hr_available}
+    end
     to _meo_header(value)
         if is_record(value) then
-            if "tiff_start" is in keys(value) and ("little_endian" is in keys(value) or "byte_order" is in keys(value)) then
-                give back value
-            end
-            _meo_fail("header record must contain tiff_start and byte-order fields")
+            give back _meo_header_record(value)
         end
         give back parse_tiff_header(value)
     end
-    to parse_tiff_header(value)
-        if is_record(value) then
-            if "tiff_start" is in keys(value) and ("little_endian" is in keys(value) or "byte_order" is in keys(value)) then
-                give back value
-            end
-        end
-        set meo_h_data to _meo_bytes(value, "data")
+    to _meo_parse_tiff_header_data(meo_h_data)
         set meo_h_start to _meo_tiff_start(meo_h_data)
         if length(meo_h_data) < meo_h_start + 8 then
             _meo_fail("TIFF header is truncated; need at least " + to_text(meo_h_start + 8) + " bytes")
@@ -346,14 +484,27 @@ module media_exif_orient
         set meo_h_prefix to _meo_has_exif_prefix(meo_h_data)
         give back {byte_order: meo_h_order, endian: meo_h_order, endianness: meo_h_order, byte_order_mark: meo_h_mark, little_endian: meo_h_little, magic: meo_h_magic, ifd_offset: meo_h_ifd, first_ifd_offset: meo_h_ifd, ifd0_offset: meo_h_ifd, tiff_start: meo_h_start, tiff_offset: meo_h_start, exif_start: meo_h_start, header_size: 8, has_exif_prefix: meo_h_prefix, exif_prefix: meo_h_prefix, app1: meo_h_prefix, length: length(meo_h_data), available: meo_h_available}
     end
+    to parse_tiff_header(value)
+        if is_record(value) then
+            give back _meo_header_record(value)
+        end
+        set meo_h_data to _meo_bytes(value, "data")
+        give back _meo_parse_tiff_header_data(meo_h_data)
+    end
     to _meo_ifd_bounds(data, header, ifd_offset)
         if not _meo_is_whole(ifd_offset) then
-            _meo_fail("IFD offset must be a whole number")
+            _meo_fail("IFD offset must be a finite whole number")
         end
         if ifd_offset < 0 then
             _meo_fail("IFD offset must not be negative")
         end
         set meo_ib_start to header.tiff_start
+        if meo_ib_start < 0 or meo_ib_start > length(data) then
+            _meo_fail("header tiff_start is outside the data")
+        end
+        if ifd_offset < 8 then
+            _meo_fail("IFD offset " + to_text(ifd_offset) + " points inside the TIFF header")
+        end
         set meo_ib_available to length(data) - meo_ib_start
         if ifd_offset + 2 > meo_ib_available then
             _meo_fail("IFD offset " + to_text(ifd_offset) + " is outside the TIFF data")
@@ -365,34 +516,12 @@ module media_exif_orient
         end
         give back {start: meo_ib_start, available: meo_ib_available, count: meo_ib_count, table_end: meo_ib_end}
     end
-    to read_ifd_entry(value, ifd_offset, index, maybe_header)
-        set meo_e_data to _meo_bytes(value, "data")
-        set meo_e_header to nothing
-        set meo_e_offset to ifd_offset
-        set meo_e_index to index
-        if is_record(ifd_offset) then
-            set meo_e_header to ifd_offset
-            if maybe_header is nothing then
-                set meo_e_offset to meo_e_header.ifd_offset
-                set meo_e_index to index
-            else
-                set meo_e_offset to index
-                set meo_e_index to maybe_header
-            end
-        else if is_record(maybe_header) then
-            set meo_e_header to maybe_header
-        end
-        if meo_e_header is nothing then
-            set meo_e_header to parse_tiff_header(meo_e_data)
-        end
-        if meo_e_offset is nothing then
-            set meo_e_offset to meo_e_header.ifd_offset
-        end
+    to _meo_read_ifd_entry_data(meo_e_data, meo_e_header, meo_e_offset, meo_e_index)
         if not _meo_is_whole(meo_e_offset) then
-            _meo_fail("IFD offset must be a whole number")
+            _meo_fail("IFD offset must be a finite whole number")
         end
         if not _meo_is_whole(meo_e_index) then
-            _meo_fail("IFD entry index must be a whole number")
+            _meo_fail("IFD entry index must be a finite whole number")
         end
         if meo_e_index < 0 then
             _meo_fail("IFD entry index must not be negative")
@@ -418,6 +547,9 @@ module media_exif_orient
         if meo_e_total > 4 then
             set meo_e_inline to no
             set meo_e_value_offset to _meo_read_u32(meo_e_data, meo_e_field_abs, meo_e_header.little_endian, "IFD value offset")
+            if meo_e_value_offset < 8 then
+                _meo_fail("tag " + to_text(meo_e_tag) + " value offset " + to_text(meo_e_value_offset) + " points inside the TIFF header")
+            end
             if meo_e_value_offset + meo_e_total > meo_e_bounds.available then
                 _meo_fail("tag " + to_text(meo_e_tag) + " value at offset " + to_text(meo_e_value_offset) + " with " + to_text(meo_e_total) + " bytes exceeds the TIFF data")
             end
@@ -430,14 +562,29 @@ module media_exif_orient
         end
         give back {tag: meo_e_tag, tag_id: meo_e_tag, type: meo_e_type, type_id: meo_e_type, type_name: _meo_type_name(meo_e_type), count: meo_e_count, value_count: meo_e_count, value: meo_e_first, values: meo_e_values, inline: meo_e_inline, entry_offset: meo_e_entry_offset, entry_index: meo_e_index, field_offset: meo_e_field_abs - meo_e_header.tiff_start, value_offset: meo_e_value_offset, data_offset: meo_e_value_offset, byte_order: meo_e_header.byte_order}
     end
-    to find_orientation(value, fallback)
-        set meo_f_data to _meo_bytes(value, "data")
-        set meo_f_header to parse_tiff_header(meo_f_data)
-        if meo_f_header.ifd_offset is 0 then
-            if fallback is nothing then
-                give back 1
+    to read_ifd_entry(value, ifd_offset, index, maybe_header)
+        set meo_e_data to _meo_bytes(value, "data")
+        if is_record(ifd_offset) then
+            set meo_e_header to _meo_header_record(ifd_offset)
+            if maybe_header is nothing then
+                give back _meo_read_ifd_entry_data(meo_e_data, meo_e_header, meo_e_header.ifd_offset, index)
             end
-            give back fallback
+            give back _meo_read_ifd_entry_data(meo_e_data, meo_e_header, index, maybe_header)
+        end
+        if maybe_header is not nothing then
+            _meo_fail("four-argument read_ifd_entry requires a header record as the second argument")
+        end
+        set meo_e_header to _meo_parse_tiff_header_data(meo_e_data)
+        give back _meo_read_ifd_entry_data(meo_e_data, meo_e_header, ifd_offset, index)
+    end
+    to _meo_find_orientation_data(meo_f_data, fallback)
+        set meo_f_fallback to 1
+        if fallback is not nothing then
+            set meo_f_fallback to _meo_orientation_number(fallback)
+        end
+        set meo_f_header to _meo_parse_tiff_header_data(meo_f_data)
+        if meo_f_header.ifd_offset is 0 then
+            give back meo_f_fallback
         end
         set meo_f_bounds to _meo_ifd_bounds(meo_f_data, meo_f_header, meo_f_header.ifd_offset)
         if meo_f_bounds.table_end + 4 > meo_f_bounds.available then
@@ -449,50 +596,44 @@ module media_exif_orient
             set meo_f_tag_abs to meo_f_header.tiff_start + meo_f_header.ifd_offset + 2 + meo_f_index * 12
             set meo_f_tag to _meo_read_u16(meo_f_data, meo_f_tag_abs, meo_f_header.little_endian, "IFD entry tag")
             if meo_f_tag is MEO_TAG_ORIENTATION then
-                set meo_f_entry to read_ifd_entry(meo_f_data, meo_f_header, meo_f_header.ifd_offset, meo_f_index)
+                if meo_f_found is not nothing then
+                    _meo_fail("duplicate orientation tag 274 in IFD")
+                end
+                set meo_f_entry to _meo_read_ifd_entry_data(meo_f_data, meo_f_header, meo_f_header.ifd_offset, meo_f_index)
                 if meo_f_entry.type is not MEO_TYPE_SHORT and meo_f_entry.type is not MEO_TYPE_LONG then
                     _meo_fail("orientation tag must use SHORT or LONG type")
                 end
                 if meo_f_entry.count < 1 then
                     _meo_fail("orientation tag has no value")
                 end
+                if meo_f_entry.count > 1 then
+                    _meo_fail("orientation tag must contain exactly one value")
+                end
                 set meo_f_found to meo_f_entry.values[0]
-                break
             end
             set meo_f_index to meo_f_index + 1
         end
         if meo_f_found is nothing then
-            if fallback is nothing then
-                give back 1
-            end
-            give back fallback
+            give back meo_f_fallback
         end
         if not _meo_is_whole(meo_f_found) then
-            _meo_fail("orientation value must be a whole number")
+            _meo_fail("orientation value must be a finite whole number")
         end
         if meo_f_found < 1 or meo_f_found > 8 then
-            if fallback is not nothing then
-                give back fallback
-            end
             _meo_fail("invalid EXIF orientation value " + to_text(meo_f_found) + "; expected 1 through 8")
         end
         give back meo_f_found
     end
+    to find_orientation(value, fallback)
+        set meo_f_data to _meo_bytes(value, "data")
+        give back _meo_find_orientation_data(meo_f_data, fallback)
+    end
     to _meo_dimension(value, label)
         if not _meo_is_whole(value) then
-            _meo_fail(label + " must be a whole number")
+            _meo_fail(label + " must be a finite whole number")
         end
         if value < 0 then
             _meo_fail(label + " must not be negative")
-        end
-        give back value
-    end
-    to _meo_orientation_number(value)
-        if not _meo_is_whole(value) then
-            _meo_fail("orientation must be a whole number")
-        end
-        if value < 1 or value > 8 then
-            _meo_fail("invalid EXIF orientation value " + to_text(value) + "; expected 1 through 8")
         end
         give back value
     end
@@ -521,11 +662,13 @@ module media_exif_orient
         give back {name: "rotate_270_cw", description: "rotate 270 degrees clockwise", rotate_degrees: 270, flip_horizontal: no, flip_vertical: no, transpose: no, transverse: no, swap_dimensions: yes}
     end
     to swap_dimensions(first, second, third)
-        set meo_sd_width to first
-        set meo_sd_height to second
+        set meo_sd_width to nothing
+        set meo_sd_height to nothing
         set meo_sd_orientation to 1
-        set meo_sd_orientation_first to no
         if is_record(first) then
+            if third is not nothing then
+                _meo_fail("dimension record form accepts at most two arguments")
+            end
             if not ("width" is in keys(first)) or not ("height" is in keys(first)) then
                 _meo_fail("dimension record must contain width and height")
             end
@@ -535,37 +678,39 @@ module media_exif_orient
                 set meo_sd_orientation to second
             end
         else if is_record(second) then
+            if third is not nothing then
+                _meo_fail("orientation and dimension record form accepts exactly two arguments")
+            end
+            if not _meo_is_orientation_value(first) then
+                _meo_fail("orientation-first dimension record requires an orientation from 1 through 8")
+            end
+            set meo_sd_orientation to first
+            if not ("width" is in keys(second)) or not ("height" is in keys(second)) then
+                _meo_fail("dimension record must contain width and height")
+            end
+            set meo_sd_width to second.width
+            set meo_sd_height to second.height
+        else if third is nothing then
             if _meo_is_orientation_value(first) then
-                set meo_sd_orientation to first
-                if not ("width" is in keys(second)) or not ("height" is in keys(second)) then
-                    _meo_fail("dimension record must contain width and height")
-                end
-                set meo_sd_width to second.width
-                set meo_sd_height to second.height
-            else
-                set meo_sd_width to first
-                if not ("height" is in keys(second)) then
-                    _meo_fail("dimension record must contain height")
-                end
-                set meo_sd_height to second.height
-                if third is not nothing then
-                    set meo_sd_orientation to third
-                end
+                _meo_fail("ambiguous two-argument swap_dimensions: first value is an orientation; pass swap_dimensions(width, height, orientation) or a {width, height} record")
             end
+            set meo_sd_width to first
+            set meo_sd_height to second
         else
-            if third is not nothing and _meo_is_orientation_value(first) and _meo_is_orientation_value(third) is no then
-                set meo_sd_orientation_first to yes
-            end
-            if meo_sd_orientation_first then
+            set meo_sd_first_orientation to _meo_is_orientation_value(first)
+            set meo_sd_third_orientation to _meo_is_orientation_value(third)
+            if meo_sd_third_orientation then
+                set meo_sd_width to first
+                set meo_sd_height to second
+                set meo_sd_orientation to third
+            else if meo_sd_first_orientation then
                 set meo_sd_orientation to first
                 set meo_sd_width to second
                 set meo_sd_height to third
             else
                 set meo_sd_width to first
                 set meo_sd_height to second
-                if third is not nothing then
-                    set meo_sd_orientation to third
-                end
+                set meo_sd_orientation to third
             end
         end
         set meo_sd_width to _meo_dimension(meo_sd_width, "width")
@@ -584,20 +729,31 @@ module media_exif_orient
         give back {width: meo_sd_dest_width, height: meo_sd_dest_height, destination_width: meo_sd_dest_width, destination_height: meo_sd_dest_height, source_width: meo_sd_width, source_height: meo_sd_height, orientation: meo_sd_orientation, swapped: meo_sd_swapped, swap_dimensions: meo_sd_swapped, swap_width_height: meo_sd_swapped, dimensions: [meo_sd_dest_width, meo_sd_dest_height]}
     end
     to _meo_record_dimensions(second, third)
-        set meo_rd_width to nothing
-        set meo_rd_height to nothing
-        if is_record(second) then
-            if "width" is in keys(second) then
-                set meo_rd_width to second.width
+        if second is nothing then
+            if third is not nothing then
+                _meo_fail("width is required when height is provided")
             end
-            if "height" is in keys(second) then
-                set meo_rd_height to second.height
-            end
-        else
-            set meo_rd_width to second
-            set meo_rd_height to third
+            give back {width: nothing, height: nothing}
         end
-        give back {width: meo_rd_width, height: meo_rd_height}
+        if is_record(second) then
+            if third is not nothing then
+                _meo_fail("dimension record cannot be combined with a separate height")
+            end
+            if not ("width" is in keys(second)) or not ("height" is in keys(second)) then
+                _meo_fail("dimension record must contain width and height")
+            end
+            if second.width is nothing then
+                _meo_fail("dimension record width must not be nothing")
+            end
+            if second.height is nothing then
+                _meo_fail("dimension record height must not be nothing")
+            end
+            give back {width: second.width, height: second.height}
+        end
+        if third is nothing then
+            _meo_fail("height is required when width is provided")
+        end
+        give back {width: second, height: third}
     end
     to apply_orientation(first, second, third)
         set meo_ao_data to nothing
@@ -608,15 +764,15 @@ module media_exif_orient
         else
             set meo_ao_orientation to first
         end
+        set meo_ao_orientation to _meo_orientation_number(meo_ao_orientation)
         set meo_ao_dims to _meo_record_dimensions(second, third)
         set meo_ao_width to meo_ao_dims.width
         set meo_ao_height to meo_ao_dims.height
-        set meo_ao_orientation to _meo_orientation_number(meo_ao_orientation)
         set meo_ao_info to _meo_transform_info(meo_ao_orientation)
         set meo_ao_swapped to meo_ao_info.swap_dimensions
         set meo_ao_dest_width to meo_ao_width
         set meo_ao_dest_height to meo_ao_height
-        if meo_ao_width is not nothing and meo_ao_height is not nothing then
+        if meo_ao_width is not nothing or meo_ao_height is not nothing then
             set meo_ao_width to _meo_dimension(meo_ao_width, "width")
             set meo_ao_height to _meo_dimension(meo_ao_height, "height")
             set meo_ao_dest_width to meo_ao_width
@@ -628,5 +784,5 @@ module media_exif_orient
         end
         give back {orientation: meo_ao_orientation, name: meo_ao_info.name, transform: meo_ao_info.name, operation: meo_ao_info.name, orientation_name: meo_ao_info.name, description: meo_ao_info.description, rotation: meo_ao_info.rotate_degrees, rotate: meo_ao_info.rotate_degrees, rotate_degrees: meo_ao_info.rotate_degrees, degrees: meo_ao_info.rotate_degrees, flip_x: meo_ao_info.flip_horizontal, flip_y: meo_ao_info.flip_vertical, flip_horizontal: meo_ao_info.flip_horizontal, flip_vertical: meo_ao_info.flip_vertical, mirror_horizontal: meo_ao_info.flip_horizontal, mirror_vertical: meo_ao_info.flip_vertical, transpose: meo_ao_info.transpose, transverse: meo_ao_info.transverse, swap_dimensions: meo_ao_swapped, swap_width_height: meo_ao_swapped, swapped: meo_ao_swapped, width: meo_ao_dest_width, height: meo_ao_dest_height, destination_width: meo_ao_dest_width, destination_height: meo_ao_dest_height, source_width: meo_ao_width, source_height: meo_ao_height, dimensions: [meo_ao_dest_width, meo_ao_dest_height]}
     end
-    export all
+    export parse_tiff_header, read_ifd_entry, find_orientation, swap_dimensions, apply_orientation
 end

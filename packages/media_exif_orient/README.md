@@ -50,7 +50,9 @@ entry index. Accepts `read_ifd_entry(data, header, index)` and
 and related aliases.
 
 Values larger than four bytes are read from their offset relative to the TIFF
-header after verifying that the entire value lies inside the buffer.
+header after verifying that the offset is at least `8` and that the entire
+value lies inside the buffer. External offsets that point into the TIFF header
+are rejected.
 
 ## Orientation
 
@@ -74,8 +76,14 @@ contains `width`, `height`, `source_width`, `source_height`, `swapped`,
 `swap_dimensions`, `swap_width_height`, and `dimensions`.
 
 `swap_dimensions(orientation, width, height)` is also recognized when the third
-argument is clearly a dimension rather than an orientation. A
-`{width, height}` record may be passed instead of the two dimension arguments.
+argument is not an orientation from `1` through `8`, so the standard
+width-height-orientation order takes precedence when both scalar forms could
+match. Two unspecified-orientation arguments are treated as width and height;
+pass the orientation explicitly (or a `{width, height}` record) when the width
+is itself from `1` through `8`, because an ambiguous two-argument orientation
+call is rejected. A `{width, height}` record may be passed instead of the two
+dimension arguments. Dimensions must be finite whole numbers not above the
+safe-integer limit (`9007199254740991`) and must not be negative.
 
 ```redblue
 set dims to E.swap_dimensions(800, 600, 6)
@@ -116,7 +124,9 @@ expect transform.height to be 800
 
 The parser rejects truncated headers, invalid byte-order marks, wrong magic
 numbers, IFD offsets outside the buffer, entry counts that exceed the buffer,
-truncated entry tables and next-offset fields, external value ranges outside the
-buffer, unsupported field types, and orientation values outside `1` through `8`.
+truncated entry tables and next-offset fields, external value offsets inside the
+header or ranges outside the buffer, unsupported field types, duplicate
+orientation tags, inputs larger than 16 MiB, and orientation values outside `1`
+through `8`.
 All failures are catchable Redblue runtime errors prefixed with
 `media_exif_orient:`.
