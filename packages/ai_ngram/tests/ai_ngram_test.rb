@@ -90,12 +90,28 @@ test "word_ngrams rejects bad text, tokens, and window sizes"
     import ai_ngram to N
     set value_caught to no
     set token_caught to no
+    set empty_token_caught to no
     set size_caught to no
+    set fractional_caught to no
     try
         N.word_ngrams(7, 2)
     catch error of Runtime failure
         if contains(failure.message, "ai_ngram: InvalidInputError:") then
             set value_caught to yes
+        end
+    end
+    try
+        N.word_ngrams(["a", 7], 2)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: tokens must be text") then
+            set token_caught to yes
+        end
+    end
+    try
+        N.word_ngrams(["a", ""], 2)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: tokens must not be empty") then
+            set empty_token_caught to yes
         end
     end
     try
@@ -109,12 +125,14 @@ test "word_ngrams rejects bad text, tokens, and window sizes"
         N.word_ngrams("a b", 1.25)
     catch error of Runtime failure
         if contains(failure.message, "ai_ngram: InvalidInputError:") then
-            set token_caught to yes
+            set fractional_caught to yes
         end
     end
     expect value_caught to be yes
-    expect size_caught to be yes
     expect token_caught to be yes
+    expect empty_token_caught to be yes
+    expect size_caught to be yes
+    expect fractional_caught to be yes
 end
 
 test "ngram_frequencies counts word unigrams in first-appearance order"

@@ -299,6 +299,26 @@ test "ngram_frequencies sanitizes reserved, control, NUL, and tilde-prefixed key
     expect collections.field(nul_chars, "~e00") to be 1
 end
 
+test "ngram_frequencies sanitizes composed reserved keys and avoids intra-call collisions"
+    import ai_ngram to N
+    set recon_index to N.ngram_frequencies(["i", "dex"], 2, {separator: "n"})
+    expect keys(recon_index) to be ["~e696e646578"]
+    expect collections.field(recon_index, "~e696e646578") to be 1
+    set recon_count to N.ngram_frequencies(["co", "nt"], 2, {separator: "u"})
+    expect keys(recon_count) to be ["~e636f756e74"]
+    expect collections.field(recon_count, "~e636f756e74") to be 1
+    set recon_count_alt to N.ngram_frequencies(["cou", "t"], 2, {separator: "n"})
+    expect keys(recon_count_alt) to be ["~e636f756e74"]
+    expect collections.field(recon_count_alt, "~e636f756e74") to be 1
+    set mixed to N.ngram_frequencies(["i", "dex", "~e696e646578"], 2, {separator: "n"})
+    expect keys(mixed) to be ["~e696e646578", "dexn~e7e6536393665363436353738"]
+    expect collections.field(mixed, "~e696e646578") to be 1
+    expect collections.field(mixed, "dexn~e7e6536393665363436353738") to be 1
+    set reserved_part to N.ngram_frequencies(["index", "x"], 2, {separator: "g"})
+    expect keys(reserved_part) to be ["~e696e646578gx"]
+    expect collections.field(reserved_part, "~e696e646578gx") to be 1
+end
+
 test "large n, oversized inputs, and output budgets fail closed before allocation"
     import ai_ngram to N
     to ang_repeat(piece, count)
@@ -475,7 +495,7 @@ test "structural separator key amplification is rejected by encoded key budget"
     expect length(keys(small)) to be 2
 end
 
-test "malformed UTF-8 byte validation and construction paths reject with typed errors"
+test "malformed UTF-8 byte validation rejects all sequences and public paths reject byte lists"
     import ai_ngram to N
     set bad_sequences to [
         [128], [191], [194], [194, 65], [192, 175], [224, 128, 128],
@@ -499,48 +519,64 @@ test "malformed UTF-8 byte validation and construction paths reject with typed e
     end
     expect internal_rejected to be length(bad_sequences)
     set valid_ok to yes
-    try
-        N._ang_validate_utf8_bytes([97, 195, 169, 240, 159, 152, 128])
-    catch error of Runtime failure
-        set valid_ok to no
+    set valid_sequences to [
+        [], [0], [127], [97, 195, 169, 240, 159, 152, 128],
+        [244, 143, 191, 191]
+    ]
+    for each seq in valid_sequences
+        try
+            N._ang_validate_utf8_bytes(seq)
+        catch error of Runtime failure
+            set valid_ok to no
+        end
     end
     expect valid_ok to be yes
+    // The host runtime rejects malformed bytes before text can exist, so a
+    // malformed text value is unreachable at the public boundary. Assert that
+    // host invariant directly instead of conditionally skipping coverage.
+    set host_rejections to 0
     for each seq in bad_sequences
-        set malformed to nothing
-        set constructed to no
         try
-            set malformed to bytes.text(seq)
-            set constructed to yes
+            set ignored_text to bytes.text(seq)
         catch problem
-            set constructed to no
-        end
-        if constructed then
-            set messages to []
-            try
-                N.char_ngrams(malformed, 1)
-            catch error of Runtime failure
-                append("messages", to_text(failure.message))
-            end
-            try
-                N.word_ngrams(malformed, 1)
-            catch error of Runtime failure
-                append("messages", to_text(failure.message))
-            end
-            try
-                N.ngram_frequencies(malformed, 1)
-            catch error of Runtime failure
-                append("messages", to_text(failure.message))
-            end
-            expect length(messages) to be 3
-            for each message in messages
-                expect contains(message, "valid UTF-8") to be yes
-            end
+            set host_rejections to host_rejections + 1
         end
     end
+    expect host_rejections to be length(bad_sequences)
+    // Reachable public regression: byte-list misuse is still rejected with a
+    // typed InvalidInputError, while valid multibyte text remains accepted.
+    set public_rejected to 0
+    try
+        N.char_ngrams([128], 1)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set public_rejected to public_rejected + 1
+        end
+    end
+    try
+        N.word_ngrams([97, 255, 98], 1)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set public_rejected to public_rejected + 1
+        end
+    end
+    try
+        N.ngram_frequencies([128], 1)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set public_rejected to public_rejected + 1
+        end
+    end
+    expect public_rejected to be 3
+    expect N.char_ngrams("é😀", 1) to be ["é", "😀"]
+    expect N.word_ngrams("é 😀", 1) to be ["é", "😀"]
+    expect keys(N.ngram_frequencies("é 😀 é", 1)) to be ["é", "😀"]
 end
 
-test "non-finite and non-number values fail closed at host and predicate boundaries"
+test "non-finite-like values fail closed at reachable host, public, and predicate boundaries"
     import ai_ngram to N
+    // The host runtime cannot materialize IEEE NaN or Infinity: text conversion
+    // and arithmetic fail before any package call can occur.
     set host_rejected to 0
     try
         set ignored to to_number("NaN")
@@ -573,23 +609,54 @@ test "non-finite and non-number values fail closed at host and predicate boundar
         set host_rejected to host_rejected + 1
     end
     expect host_rejected to be 6
-    set export_rejections to 0
-    try
-        set ignored to N.char_ngrams("abc", to_number("NaN"))
-    catch problem
-        set export_rejections to export_rejections + 1
+    // Every reachable non-finite-like or out-of-safe-range value is rejected by
+    // each public export with the typed package error.
+    set bad_sizes to ["NaN", "Infinity", "-Infinity", 1.0e300, -1.0e300, 9007199254740992, yes, 1.5, {label: "NaN"}]
+    set char_rejected to 0
+    for each bad_size in bad_sizes
+        set rejected to no
+        try
+            N.char_ngrams("abc", bad_size)
+        catch error of Runtime failure
+            if contains(failure.message, "ai_ngram: InvalidInputError:") then
+                set rejected to yes
+            end
+        end
+        if rejected then
+            set char_rejected to char_rejected + 1
+        end
     end
-    try
-        set ignored to N.word_ngrams("a b", 1.0 / 0.0)
-    catch problem
-        set export_rejections to export_rejections + 1
+    expect char_rejected to be length(bad_sizes)
+    set word_rejected to 0
+    for each bad_size in ["NaN", "Infinity", 1.0e300, 9007199254740992]
+        set rejected to no
+        try
+            N.word_ngrams("a b", bad_size)
+        catch error of Runtime failure
+            if contains(failure.message, "ai_ngram: InvalidInputError:") then
+                set rejected to yes
+            end
+        end
+        if rejected then
+            set word_rejected to word_rejected + 1
+        end
     end
-    try
-        set ignored to N.ngram_frequencies("a b", -1.0 / 0.0)
-    catch problem
-        set export_rejections to export_rejections + 1
+    expect word_rejected to be 4
+    set freq_rejected to 0
+    for each bad_size in ["-Infinity", -1.0e300, -9007199254740992]
+        set rejected to no
+        try
+            N.ngram_frequencies("a b", bad_size)
+        catch error of Runtime failure
+            if contains(failure.message, "ai_ngram: InvalidInputError:") then
+                set rejected to yes
+            end
+        end
+        if rejected then
+            set freq_rejected to freq_rejected + 1
+        end
     end
-    expect export_rejections to be 3
+    expect freq_rejected to be 3
     expect N._ang_is_finite_number(0) to be yes
     expect N._ang_is_finite_number(1.7976931348623157e308) to be yes
     expect N._ang_is_finite_number(-1.7976931348623157e308) to be yes
@@ -814,4 +881,414 @@ test "Unicode grapheme segmentation covers ZWJ context, Prepend, and Indic conju
     expect N.char_ngrams("क्\u0937x", 1) to be ["क्\u0937", "x"]
     expect N.char_ngrams("क्\u200d\u0937x", 1) to be ["क्\u200d\u0937", "x"]
     expect N.char_ngrams("क्\u0937क्\u0937", 2) to be ["क्\u0937क्\u0937"]
+end
+
+test "Unicode grapheme segmentation enforces GB4 and GB5 control boundaries"
+    import ai_ngram to N
+    expect N.char_ngrams("\n\u0301x", 1) to be ["\n", "\u0301", "x"]
+    expect N.char_ngrams("\r\u0301x", 1) to be ["\r", "\u0301", "x"]
+    expect N.char_ngrams("\r\n\u0301x", 1) to be ["\r\n", "\u0301", "x"]
+    expect N.char_ngrams("a\u0301\n\u0301b", 1) to be ["a\u0301", "\n", "\u0301", "b"]
+    expect N.char_ngrams("a\u200bb", 1) to be ["a", "\u200b", "b"]
+    expect N.char_ngrams("a\u200cb", 1) to be ["a\u200c", "b"]
+    expect N.char_ngrams("a\u200eb", 1) to be ["a", "\u200e", "b"]
+    expect N.char_ngrams("a\u200fb", 1) to be ["a", "\u200f", "b"]
+    expect N.char_ngrams("a\u00adb", 1) to be ["a", "\u00ad", "b"]
+    expect N.char_ngrams("a\u180eb", 1) to be ["a", "\u180e", "b"]
+    expect N.char_ngrams("a\u061cb", 1) to be ["a", "\u061c", "b"]
+    expect N.char_ngrams("a\u202eb", 1) to be ["a", "\u202e", "b"]
+    expect N.char_ngrams("a\u2060b", 1) to be ["a", "\u2060", "b"]
+    expect N.char_ngrams("a\ufeffb", 1) to be ["a", "\ufeff", "b"]
+end
+
+test "Unicode grapheme segmentation applies GB9a SpacingMark attachment"
+    import ai_ngram to N
+    expect N.char_ngrams("\u0915\u0903x", 1) to be ["\u0915\u0903", "x"]
+    expect N.char_ngrams("\u0915\u093fx", 1) to be ["\u0915\u093f", "x"]
+    expect N.char_ngrams("\n\u0903x", 1) to be ["\n", "\u0903", "x"]
+end
+
+test "error escaping and key sanitization cover U+00AD and U+180E"
+    import ai_ngram to N
+    set injected to "sentence\u00ad\u180e"
+    set message_seen to no
+    try
+        N.ngram_frequencies("a b", 2, {mode: injected})
+    catch error of Runtime failure
+        set message_seen to yes
+        expect contains(failure.message, "ai_ngram: InvalidInputError: unknown ngram mode: sentence") to be yes
+        expect contains(failure.message, "\u00ad") to be no
+        expect contains(failure.message, "\u180e") to be no
+        expect contains(failure.message, "\\uc2ad") to be yes
+        expect contains(failure.message, "\\ue1a08e") to be yes
+    end
+    expect message_seen to be yes
+    set counts to N.ngram_frequencies(["a\u00adb", "c\u180ed"], 1)
+    expect keys(counts) to be ["~e61c2ad62", "~e63e1a08e64"]
+    expect collections.field(counts, "~e61c2ad62") to be 1
+    expect collections.field(counts, "~e63e1a08e64") to be 1
+end
+
+test "internal helpers validate types, sizes, and window bounds at entry"
+    import ai_ngram to N
+    set bad_sizes to [-1000000, 0, 1.5, 100001, "2", yes]
+    set char_rejected to 0
+    for each bad_size in bad_sizes
+        set rejected to no
+        try
+            N._ang_char_ngrams("abc", bad_size, nothing)
+        catch error of Runtime failure
+            if contains(failure.message, "ai_ngram: InvalidInputError:") then
+                set rejected to yes
+            end
+        end
+        if rejected then
+            set char_rejected to char_rejected + 1
+        end
+    end
+    expect char_rejected to be length(bad_sizes)
+    set char_bad_text to no
+    try
+        N._ang_char_ngrams(42, 2, nothing)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set char_bad_text to yes
+        end
+    end
+    expect char_bad_text to be yes
+    expect N._ang_char_ngrams("abc", 2, nothing) to be ["ab", "bc"]
+
+    set token_rejected to 0
+    for each bad_size in bad_sizes
+        set rejected to no
+        try
+            N._ang_token_ngrams(["a", "b"], bad_size, " ")
+        catch error of Runtime failure
+            if contains(failure.message, "ai_ngram: InvalidInputError:") then
+                set rejected to yes
+            end
+        end
+        if rejected then
+            set token_rejected to token_rejected + 1
+        end
+    end
+    expect token_rejected to be length(bad_sizes)
+    set token_bad_inputs to no
+    try
+        N._ang_token_ngrams("ab", 1, " ")
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set token_bad_inputs to yes
+        end
+    end
+    expect token_bad_inputs to be yes
+    set token_bad_joiner to no
+    try
+        N._ang_token_ngrams(["a"], 1, 7)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set token_bad_joiner to yes
+        end
+    end
+    expect token_bad_joiner to be yes
+    set token_empty to no
+    try
+        N._ang_token_ngrams([""], 1, " ")
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set token_empty to yes
+        end
+    end
+    expect token_empty to be yes
+    expect N._ang_token_ngrams(["a", "b"], 2, " ") to be ["a b"]
+
+    set key_rejected to 0
+    for each bad_size in bad_sizes
+        set rejected to no
+        try
+            N._ang_key_window(["a", "b"], 0, bad_size, " ", no)
+        catch error of Runtime failure
+            if contains(failure.message, "ai_ngram: InvalidInputError:") then
+                set rejected to yes
+            end
+        end
+        if rejected then
+            set key_rejected to key_rejected + 1
+        end
+    end
+    expect key_rejected to be length(bad_sizes)
+    set bad_starts to [-1, 0.5, 2, 3]
+    set start_rejected to 0
+    for each bad_start in bad_starts
+        set rejected to no
+        try
+            N._ang_key_window(["a", "b"], bad_start, 1, " ", no)
+        catch error of Runtime failure
+            if contains(failure.message, "ai_ngram: InvalidInputError:") then
+                set rejected to yes
+            end
+        end
+        if rejected then
+            set start_rejected to start_rejected + 1
+        end
+    end
+    expect start_rejected to be length(bad_starts)
+    set key_bad_flag to no
+    try
+        N._ang_key_window(["a"], 0, 1, " ", "maybe")
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set key_bad_flag to yes
+        end
+    end
+    expect key_bad_flag to be yes
+    set key_bad_separator to no
+    try
+        N._ang_key_window(["a"], 0, 1, 7, no)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set key_bad_separator to yes
+        end
+    end
+    expect key_bad_separator to be yes
+    expect N._ang_key_window(["a", "b"], 0, 2, " ", no) to be "a b"
+    expect N._ang_key_window(["a", "b"], 1, 1, " ", yes) to be "~m1:b"
+end
+
+
+test "direct internal helpers reject invalid tokens and inputs at entry"
+    import ai_ngram to N
+    set invalid_token_caught to no
+    try
+        N._ang_count_token_ngrams(["a", 7], 5, " ")
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: tokens must be text") then
+            set invalid_token_caught to yes
+        end
+    end
+    expect invalid_token_caught to be yes
+    set empty_token_caught to no
+    try
+        N._ang_count_token_ngrams(["a", ""], 5, " ")
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: tokens must not be empty") then
+            set empty_token_caught to yes
+        end
+    end
+    expect empty_token_caught to be yes
+    set budget_invalid_caught to no
+    try
+        N._ang_check_token_budget(["a", 7], 5, 1, "probe")
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: tokens must be text") then
+            set budget_invalid_caught to yes
+        end
+    end
+    expect budget_invalid_caught to be yes
+    set valid_counts to N._ang_count_token_ngrams(["a", "b", "a"], 2, " ")
+    set valid_result to N._ang_counter_result(valid_counts)
+    expect collections.field(valid_result, "a b") to be 1
+    expect collections.field(valid_result, "b a") to be 1
+end
+
+test "direct codepoint helper validates one scalar and computes astral values"
+    import ai_ngram to N
+    set bad_values to ["ab", "", 7, nothing, ["a"]]
+    set codepoint_rejected to 0
+    for each bad_value in bad_values
+        set rejected to no
+        try
+            N._ang_codepoint(bad_value)
+        catch error of Runtime failure
+            if contains(failure.message, "ai_ngram: InvalidInputError:") then
+                set rejected to yes
+            end
+        end
+        if rejected then
+            set codepoint_rejected to codepoint_rejected + 1
+        end
+    end
+    expect codepoint_rejected to be length(bad_values)
+    expect N._ang_codepoint("a") to be 97
+    expect N._ang_codepoint("é") to be 233
+    expect N._ang_codepoint("😀") to be 128512
+end
+
+test "direct text scanning helpers enforce input length caps and validation"
+    import ai_ngram to N
+    to ang_direct_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back join(parts, "")
+    end
+    set huge_text to ang_direct_repeat("a", 100001)
+    set safe_huge_caught to no
+    try
+        N._ang_safe_error_text(huge_text)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: error text is too long") then
+            set safe_huge_caught to yes
+        end
+    end
+    expect safe_huge_caught to be yes
+    set safe_type_caught to no
+    try
+        N._ang_safe_error_text(7)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: error text must be text") then
+            set safe_type_caught to yes
+        end
+    end
+    expect safe_type_caught to be yes
+    expect N._ang_safe_error_text("ab\u00ad") to be "ab\\uc2ad"
+    set unsafe_huge_caught to no
+    try
+        N._ang_has_unsafe_key_char(huge_text)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: key is too long") then
+            set unsafe_huge_caught to yes
+        end
+    end
+    expect unsafe_huge_caught to be yes
+    set unsafe_type_caught to no
+    try
+        N._ang_has_unsafe_key_char(7)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: key must be text") then
+            set unsafe_type_caught to yes
+        end
+    end
+    expect unsafe_type_caught to be yes
+    expect N._ang_has_unsafe_key_char("a") to be no
+    expect N._ang_has_unsafe_key_char("a\u00adb") to be yes
+end
+
+test "direct lower_tokens enforces pre-lower budgets and token validity"
+    import ai_ngram to N
+    to ang_lower_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back join(parts, "")
+    end
+    set huge_token to ang_lower_repeat("A", 100001)
+    set huge_caught to no
+    try
+        N._ang_lower_tokens([huge_token])
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: token is too long") then
+            set huge_caught to yes
+        end
+    end
+    expect huge_caught to be yes
+    set total_caught to no
+    set chunk to ang_lower_repeat("A", 100)
+    set many to []
+    set index to 0
+    while index < 1001
+        append("many", chunk)
+        set index to index + 1
+    end
+    try
+        N._ang_lower_tokens(many)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: tokens contain too many characters") then
+            set total_caught to yes
+        end
+    end
+    expect total_caught to be yes
+    set invalid_caught to no
+    try
+        N._ang_lower_tokens(["a", 7])
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: tokens must be text") then
+            set invalid_caught to yes
+        end
+    end
+    expect invalid_caught to be yes
+    set empty_caught to no
+    try
+        N._ang_lower_tokens(["a", ""])
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: tokens must not be empty") then
+            set empty_caught to yes
+        end
+    end
+    expect empty_caught to be yes
+    expect N._ang_lower_tokens(["A", "B"]) to be ["a", "b"]
+end
+
+test "direct token_key_parts bounds total token characters and encoded output"
+    import ai_ngram to N
+    to ang_key_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back join(parts, "")
+    end
+    set shared_token to ang_key_repeat("a", 60000)
+    set huge_total_caught to no
+    try
+        N._ang_token_key_parts([shared_token, shared_token], " ", yes)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set huge_total_caught to yes
+        end
+    end
+    expect huge_total_caught to be yes
+    set invalid_token_caught to no
+    try
+        N._ang_token_key_parts(["a", 7], " ", yes)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: tokens must be text") then
+            set invalid_token_caught to yes
+        end
+    end
+    expect invalid_token_caught to be yes
+    set empty_token_caught to no
+    try
+        N._ang_token_key_parts(["a", ""], " ", yes)
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: tokens must not be empty") then
+            set empty_token_caught to yes
+        end
+    end
+    expect empty_token_caught to be yes
+    expect N._ang_token_key_parts(["a", "b"], " ", yes) to be ["1:61", "1:62"]
+    expect N._ang_token_key_parts(["a", "b"], " ", no) to be ["a", "b"]
+end
+
+test "direct counter_result accepts counters and rejects invalid boundary inputs"
+    import ai_ngram to N
+    set bad_counters to [7, ["a"], "counter", {}]
+    set rejected_count to 0
+    for each bad_counter in bad_counters
+        set rejected to no
+        try
+            N._ang_counter_result(bad_counter)
+        catch error of Runtime failure
+            if contains(failure.message, "ai_ngram: InvalidInputError:") then
+                set rejected to yes
+            end
+        end
+        if rejected then
+            set rejected_count to rejected_count + 1
+        end
+    end
+    expect rejected_count to be length(bad_counters)
+    set counter to collections.defaultdict(0)
+    set counter to collections.put(counter, "a", 2)
+    set result to N._ang_counter_result(counter)
+    expect keys(result) to be ["a"]
+    expect collections.field(result, "a") to be 2
 end
