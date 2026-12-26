@@ -12,8 +12,9 @@ Copy the `media_svg_builder` package into a Redblue project and import it:
 import media_svg_builder to SVG
 ```
 
-The runtime module is available from `modules/media_svg_builder.rb`; the
-package source lives in `src/media_svg_builder.rb`.
+The primary runtime module is `modules/media_svg_builder.rbl`; the package
+source lives in `src/media_svg_builder.rbl`, with `src/media_svg_builder.rb`
+kept as an exact parity mirror for alternate loaders.
 
 ## API
 
@@ -89,6 +90,42 @@ Output:
 
 Invalid dimensions, coordinates, radii, view boxes, options, or canvases raise
 a Redblue error that callers can handle with `try` / `catch`.
+
+## Hardening and limits
+
+This module treats options and hand-built canvas records as untrusted input:
+
+- Attribute names are restricted to a safe SVG presentation/accessibility
+  allowlist (plus `aria-*` and `data-*`). Event handlers (`on*`), `style`,
+  `href`, `xlink:href`, and other URL-bearing attributes are rejected, and
+  duplicate attributes after underscore-to-hyphen normalization fail closed.
+- `fill`/`stroke`/etc. values reject dangerous URL schemes; only local
+  `url(#id)` paint references are permitted.
+- All geometry, view boxes, titles, and attributes are revalidated during
+  `to_svg`; non-finite numbers and invalid XML 1.0 control characters or
+  malformed UTF-8 are rejected. Text is XML-escaped, including tabs/newlines.
+  Positive canvas dimensions and viewBox dimensions that would round to `0`
+  are rejected instead of emitting invalid zero-sized root geometry.
+- Conflicting alias combinations are rejected, including hand-built canvas
+  `viewBox`/`view_box`/`viewbox` aliases, `viewBox` record aliases, and shape
+  record aliases (`width`/`w`, `cx`/`x`, `x1`/`from_x`, and their peers).
+- `shapes`/`elements`, root `attributes`, and shape `options` are independent
+  copy-on-write value views, so caller mutation cannot alter another canvas
+  branch or the serializer output, without quadratic record re-cloning on
+  repeated shape addition. When present, `elements` must mirror `shapes` in
+  type, bounded length, and contents; adding a shape always keeps them in sync.
+- Hand-built shapes must provide the same required geometry as constructors:
+  rect `width`/`height`, circle `r`, and line `x2`/`y2` are not defaulted to `0`.
+  Positional `new_canvas` options reject conflicting `width`/`height` keys.
+- Resource limits: at most 4096 shapes, 128 attributes per record, 64-byte
+  attribute names, 4096-byte attribute values, 8192-byte titles, 256-byte
+  viewBox text, 4,000,000 bytes of aggregate retained scene data (shapes,
+  shape options, root attributes, and title), and 2,000,000 bytes of rendered
+  SVG. Retained-scene and output byte ledgers are enforced at construction and
+  render preflight, with the output ledger exact across XML-escaped attributes,
+  title lines, newline separators, and the closing `</svg>` tag.
+- Only the named public API (`new_canvas`, `rect`, `circle`, `line`,
+  `to_svg`, `render`) is exported.
 
 ## Tests
 

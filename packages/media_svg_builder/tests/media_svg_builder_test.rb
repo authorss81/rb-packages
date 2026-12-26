@@ -237,3 +237,96 @@ test "edge_to_svg_refuses_a_value_that_is_not_a_canvas"
     end
     expect shape_caught to be yes
 end
+
+test "edge_hardening_blocks_attribute_injection_and_event_handlers"
+    import media_svg_builder to S
+    set canvas to S.new_canvas(10, 10)
+    set bad_keys to collections.namedtuple(["fill\" onload=\"x"], ["red"])
+    set key_caught to no
+    try
+        set bad to S.rect(canvas, 0, 0, 1, 1, bad_keys)
+    catch problem
+        set key_caught to yes
+    end
+    expect key_caught to be yes
+    set event_opts to collections.namedtuple(["onload"], ["alert(1)"])
+    set event_caught to no
+    try
+        set bad to S.rect(canvas, 0, 0, 1, 1, event_opts)
+    catch problem
+        set event_caught to yes
+    end
+    expect event_caught to be yes
+    set duplicate_opts to collections.namedtuple(["stroke_width", "stroke-width"], [1, 2])
+    set dup_caught to no
+    try
+        set bad to S.rect(canvas, 0, 0, 1, 1, duplicate_opts)
+    catch problem
+        set dup_caught to yes
+    end
+    expect dup_caught to be yes
+end
+test "edge_hardening_revalidates_hand_built_shapes_and_control_characters"
+    import media_svg_builder to S
+    set shape_caught to no
+    try
+        set bad to S.to_svg({width: 10, height: 10, shapes: [{kind: "rect", x: "\"/><script>", y: 0, width: 1, height: 1}]})
+    catch problem
+        set shape_caught to yes
+    end
+    expect shape_caught to be yes
+    set bad_title to "a" + bytes.text([0]) + "b"
+    set title_caught to no
+    try
+        set bad to S.new_canvas(10, 10, {title: bad_title})
+    catch problem
+        set title_caught to yes
+    end
+    expect title_caught to be yes
+end
+test "edge_hardening_validates_viewbox_overloads_and_limits"
+    import media_svg_builder to S
+    for each bad_box in ["0 0 -1 10", "0 0 0 10", "1 2 3"]
+        set caught to no
+        try
+            set bad to S.new_canvas(10, 10, {viewBox: bad_box})
+        catch problem
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    set overload_caught to no
+    try
+        set bad to S.new_canvas({width: 10, height: 10}, nothing, {title: "drop"})
+    catch problem
+        set overload_caught to yes
+    end
+    expect overload_caught to be yes
+    set option_caught to no
+    try
+        set bad to S.new_canvas(10, 10, "options")
+    catch problem
+        set option_caught to yes
+    end
+    expect option_caught to be yes
+    set unknown_caught to no
+    try
+        set bad to S.new_canvas(10, 10, {surprise: yes})
+    catch problem
+        set unknown_caught to yes
+    end
+    expect unknown_caught to be yes
+    set many_shapes to []
+    set index to 0
+    while index < 4097
+        append("many_shapes", {kind: "rect", x: 0, y: 0, width: 1, height: 1})
+        set index to index + 1
+    end
+    set limit_caught to no
+    try
+        set bad to S.to_svg({width: 10, height: 10, shapes: many_shapes})
+    catch problem
+        set limit_caught to yes
+    end
+    expect limit_caught to be yes
+end
