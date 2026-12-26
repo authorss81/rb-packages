@@ -29,14 +29,21 @@ test "secret bootstrap transitions retry after failure and preserve established 
     expect recovered.state.initialized to be yes
     expect recovered.state.hex to be digest
     expect recovered.state.failures to be 5
-    // An already established usable secret is preserved even if later
-    // bootstrap arguments are malformed.
-    set established to {ok: yes, initialized: yes, hex: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", failures: 3}
-    set preserved to C._cp_runtime_secret_ensure_transition(established, "bad", "bad", "bad", "bad")
+    // An already established usable secret is preserved only when it is
+    // initialized and bound to the supplied UUID/digest context.
+    set established to {ok: yes, initialized: yes, hex: digest, failures: 3}
+    set preserved to C._cp_runtime_secret_ensure_transition(established, u1, u2, u3, digest)
     expect preserved.ok to be yes
     expect preserved.initialized to be yes
-    expect preserved.state.hex to be established.hex
+    expect preserved.state.hex to be digest
     expect preserved.state.failures to be 3
+    // An unauthenticated caller-supplied state is never preserved.
+    set forged to {ok: yes, initialized: yes, hex: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", failures: 3}
+    set rejected_forged to C._cp_runtime_secret_ensure_transition(forged, "bad", "bad", "bad", "bad")
+    expect rejected_forged.ok to be no
+    expect rejected_forged.initialized to be no
+    expect rejected_forged.state.hex to be ""
+    expect rejected_forged.state.failures to be 4
 end
 
 test "result auth canonical shape rejects extras and never mutates caller records"

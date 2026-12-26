@@ -151,6 +151,9 @@ module crypto_chacha20_poly1305
     // fixed 11-limb product peaks below 2^30) while rejecting absurd values
     // before conversion arithmetic can lose integer precision.
     constant CP_MAX_LIMB_INPUT to 1099511627776
+    // Maximum exactly representable whole number accepted for durable
+    // trusted-store adapter versions before CAS increment arithmetic.
+    constant CP_MAX_SAFE_INT to 9007199254740991
     constant CP_BASE to 8192
     constant CP_LIMBS to 11
     // Fixed-width limb workspace used by Poly1305 reduction. Width 30 covers
@@ -185,6 +188,11 @@ module crypto_chacha20_poly1305
     // Reaching any ledger capacity bound fails closed with tracker_limit;
     // consumed identities are never evicted.
     set _cp_trusted_store_ledger to {initialized: yes, entries: [], contracts: []}
+    // Process-local registry binding each minted adapter-bound contract id to
+    // a private copy of the exact adapter instance (caller-held record fields
+    // can be mutated in Redblue, so the registry copy is authoritative and
+    // enforced APIs never execute contract.adapter supplied by the caller).
+    set _cp_trusted_store_adapter_registry to []
     set _cp_trusted_store_caps to ["atomic_compare_and_swap", "durable_monotonic_version", "trusted_process_bound_store"]
     set _cp_runtime_secret_uuid_pattern to "^[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-4[0-9a-f][0-9a-f][0-9a-f]-[89ab][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]$"
     set _cp_pow2 to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]
@@ -513,6 +521,186 @@ module crypto_chacha20_poly1305
             set cp_cp_i to cp_cp_i + 1
         end
         give back cp_cp_out
+    end
+
+    to _cp_copy_value_level0(value)
+        // Non-recursive shallow structural copy: lists and records are fresh
+        // containers; nested contents are returned unchanged.
+        if is_list(value) then
+            give back _cp_copy_list(value)
+        end
+        if is_record(value) then
+            set cp_cv0_keys to keys(value)
+            if not is_list(cp_cv0_keys) then
+                give back value
+            end
+            if length(cp_cv0_keys) > 64 then
+                give back value
+            end
+            set cp_cv0_values to []
+            set cp_cv0_i to 0
+            while cp_cv0_i < length(cp_cv0_keys)
+                set cp_cv0_values to push(cp_cv0_values, collections.field(value, cp_cv0_keys[cp_cv0_i]))
+                set cp_cv0_i to cp_cv0_i + 1
+            end
+            set cp_cv0_copy to value
+            set cp_cv0_failed to no
+            try
+                set cp_cv0_copy to collections.namedtuple(cp_cv0_keys, cp_cv0_values)
+            catch cp_cv0_problem
+                set cp_cv0_failed to yes
+            end
+            if cp_cv0_failed is not yes and is_record(cp_cv0_copy) then
+                give back cp_cv0_copy
+            end
+        end
+        give back value
+    end
+
+    to _cp_copy_value_level1(value)
+        if is_list(value) then
+            if length(value) > _CP_MAX_HELPER_LIST_LEN then
+                give back value
+            end
+            set cp_cv1_out to []
+            set cp_cv1_i to 0
+            while cp_cv1_i < length(value)
+                set cp_cv1_out to push(cp_cv1_out, _cp_copy_value_level0(value[cp_cv1_i]))
+                set cp_cv1_i to cp_cv1_i + 1
+            end
+            give back cp_cv1_out
+        end
+        if is_record(value) then
+            set cp_cv1_keys to keys(value)
+            if not is_list(cp_cv1_keys) then
+                give back value
+            end
+            if length(cp_cv1_keys) > 64 then
+                give back value
+            end
+            set cp_cv1_values to []
+            set cp_cv1_i to 0
+            while cp_cv1_i < length(cp_cv1_keys)
+                set cp_cv1_values to push(cp_cv1_values, _cp_copy_value_level0(collections.field(value, cp_cv1_keys[cp_cv1_i])))
+                set cp_cv1_i to cp_cv1_i + 1
+            end
+            set cp_cv1_copy to value
+            set cp_cv1_failed to no
+            try
+                set cp_cv1_copy to collections.namedtuple(cp_cv1_keys, cp_cv1_values)
+            catch cp_cv1_problem
+                set cp_cv1_failed to yes
+            end
+            if cp_cv1_failed is not yes and is_record(cp_cv1_copy) then
+                give back cp_cv1_copy
+            end
+        end
+        give back value
+    end
+
+    to _cp_copy_value_level2(value)
+        if is_list(value) then
+            if length(value) > _CP_MAX_HELPER_LIST_LEN then
+                give back value
+            end
+            set cp_cv2_out to []
+            set cp_cv2_i to 0
+            while cp_cv2_i < length(value)
+                set cp_cv2_out to push(cp_cv2_out, _cp_copy_value_level1(value[cp_cv2_i]))
+                set cp_cv2_i to cp_cv2_i + 1
+            end
+            give back cp_cv2_out
+        end
+        if is_record(value) then
+            set cp_cv2_keys to keys(value)
+            if not is_list(cp_cv2_keys) then
+                give back value
+            end
+            if length(cp_cv2_keys) > 64 then
+                give back value
+            end
+            set cp_cv2_values to []
+            set cp_cv2_i to 0
+            while cp_cv2_i < length(cp_cv2_keys)
+                set cp_cv2_values to push(cp_cv2_values, _cp_copy_value_level1(collections.field(value, cp_cv2_keys[cp_cv2_i])))
+                set cp_cv2_i to cp_cv2_i + 1
+            end
+            set cp_cv2_copy to value
+            set cp_cv2_failed to no
+            try
+                set cp_cv2_copy to collections.namedtuple(cp_cv2_keys, cp_cv2_values)
+            catch cp_cv2_problem
+                set cp_cv2_failed to yes
+            end
+            if cp_cv2_failed is not yes and is_record(cp_cv2_copy) then
+                give back cp_cv2_copy
+            end
+        end
+        give back value
+    end
+
+    to _cp_copy_value_level3(value)
+        if is_list(value) then
+            if length(value) > _CP_MAX_HELPER_LIST_LEN then
+                give back value
+            end
+            set cp_cv3_out to []
+            set cp_cv3_i to 0
+            while cp_cv3_i < length(value)
+                set cp_cv3_out to push(cp_cv3_out, _cp_copy_value_level2(value[cp_cv3_i]))
+                set cp_cv3_i to cp_cv3_i + 1
+            end
+            give back cp_cv3_out
+        end
+        if is_record(value) then
+            set cp_cv3_keys to keys(value)
+            if not is_list(cp_cv3_keys) then
+                give back value
+            end
+            if length(cp_cv3_keys) > 64 then
+                give back value
+            end
+            set cp_cv3_values to []
+            set cp_cv3_i to 0
+            while cp_cv3_i < length(cp_cv3_keys)
+                set cp_cv3_values to push(cp_cv3_values, _cp_copy_value_level2(collections.field(value, cp_cv3_keys[cp_cv3_i])))
+                set cp_cv3_i to cp_cv3_i + 1
+            end
+            set cp_cv3_copy to value
+            set cp_cv3_failed to no
+            try
+                set cp_cv3_copy to collections.namedtuple(cp_cv3_keys, cp_cv3_values)
+            catch cp_cv3_problem
+                set cp_cv3_failed to yes
+            end
+            if cp_cv3_failed is not yes and is_record(cp_cv3_copy) then
+                give back cp_cv3_copy
+            end
+        end
+        give back value
+    end
+
+    to _cp_copy_value_bounded(value, depth)
+        // Fresh bounded structural copy for caller-supplied record/list
+        // fallback values. Implemented with four non-recursive depth levels so
+        // redblue module functions never self-recurse; depth >= 4 returns the
+        // value unchanged as a conservative fail-closed bound.
+        if not _cp_is_whole(depth) then
+            give back value
+        end
+        if depth < 0 or depth >= 4 then
+            give back value
+        end
+        if depth is 0 then
+            give back _cp_copy_value_level3(value)
+        end
+        if depth is 1 then
+            give back _cp_copy_value_level2(value)
+        end
+        if depth is 2 then
+            give back _cp_copy_value_level1(value)
+        end
+        give back _cp_copy_value_level0(value)
     end
 
     // Non-erasure hygiene helper: returns a fresh zero-filled list. Redblue
@@ -2438,7 +2626,10 @@ module crypto_chacha20_poly1305
         if not _cp_is_byte_list(key_bytes, CP_KEY_BYTES) then
             give back _cp_error("invalid_key", "Poly1305 one-time key contains a non-byte value")
         end
-        if not is_list(aad) or not is_list(ciphertext) then
+        if not is_list(aad) then
+            give back _cp_error("invalid_data", "AEAD MAC inputs must be byte lists")
+        end
+        if not is_list(ciphertext) then
             give back _cp_error("invalid_data", "AEAD MAC inputs must be byte lists")
         end
         if length(aad) > CP_MAX_PLAINTEXT or length(ciphertext) > CP_MAX_PLAINTEXT then
@@ -2620,7 +2811,10 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_otkp_block) then
             give back cp_otkp_block
         end
-        if not is_list(cp_otkp_block) or length(cp_otkp_block) < 32 then
+        if not is_list(cp_otkp_block) then
+            give back _cp_error("internal_error", "ChaCha20 one-time key block derivation failed")
+        end
+        if length(cp_otkp_block) < 32 then
             give back _cp_error("internal_error", "ChaCha20 one-time key block derivation failed")
         end
         give back _cp_slice(cp_otkp_block, 0, 32)
@@ -3657,10 +3851,12 @@ module crypto_chacha20_poly1305
         try
             if is_text(raw) then
                 set cp_rsuv_lower to lowercase(raw)
-                if is_text(cp_rsuv_lower) and length(cp_rsuv_lower) is 36 then
-                    set cp_rsuv_match to regex.is_match(cp_rsuv_lower, _cp_runtime_secret_uuid_pattern)
-                    if cp_rsuv_match is yes then
-                        set cp_rsuv_value to cp_rsuv_lower
+                if is_text(cp_rsuv_lower) then
+                    if length(cp_rsuv_lower) is 36 then
+                        set cp_rsuv_match to regex.is_match(cp_rsuv_lower, _cp_runtime_secret_uuid_pattern)
+                        if cp_rsuv_match is yes then
+                            set cp_rsuv_value to cp_rsuv_lower
+                        end
                     end
                 end
             end
@@ -3686,8 +3882,12 @@ module crypto_chacha20_poly1305
     to _cp_runtime_secret_digest_value_guard(candidate)
         set cp_rsdv_value to "invalid"
         try
-            if is_text(candidate) and length(candidate) is 64 and _cp_is_canonical_hex(candidate, 64) is yes then
-                set cp_rsdv_value to candidate
+            if is_text(candidate) then
+                if length(candidate) is 64 then
+                    if _cp_is_canonical_hex(candidate, 64) is yes then
+                        set cp_rsdv_value to candidate
+                    end
+                end
             end
         catch cp_rsdv_problem
             set cp_rsdv_value to "invalid"
@@ -3752,8 +3952,10 @@ module crypto_chacha20_poly1305
         set cp_rsbs_ok to no
         set cp_rsbs_failures to 0
         if is_record(state) then
-            if _cp_is_whole(state.failures) and state.failures >= 0 then
-                set cp_rsbs_failures to state.failures
+            if _cp_is_whole(state.failures) then
+                if state.failures >= 0 then
+                    set cp_rsbs_failures to state.failures
+                end
             end
         end
         try
@@ -3785,10 +3987,12 @@ module crypto_chacha20_poly1305
         set cp_rset_state to {ok: no, initialized: no, hex: "", failures: 1}
         set cp_rset_failures to 0
         if is_record(state) then
-            if _cp_is_whole(state.failures) and state.failures >= 0 then
-                set cp_rset_failures to state.failures
+            if _cp_is_whole(state.failures) then
+                if state.failures >= 0 then
+                    set cp_rset_failures to state.failures
+                end
             end
-            if state.ok is yes and _cp_is_canonical_hex(state.hex, 64) is yes then
+            if state.ok is yes and state.initialized is yes and _cp_is_canonical_hex(state.hex, 64) is yes and _cp_hex_equal_ct(state.hex, _cp_runtime_secret_digest_guard(u1, u2, u3)) is yes then
                 set cp_rset_state to {ok: yes, initialized: yes, hex: state.hex, failures: cp_rset_failures}
             else
                 set cp_rset_result to _cp_runtime_secret_bootstrap_state(state, u1, u2, u3, digest)
@@ -3813,8 +4017,16 @@ module crypto_chacha20_poly1305
             set _cp_runtime_secret_state to {ok: no, initialized: no, hex: "", failures: 1}
             give back {ok: no, initialized: no, failures: 1}
         end
-        if _cp_runtime_secret_state.ok is yes and _cp_is_canonical_hex(_cp_runtime_secret_state.hex, 64) is yes then
-            give back {ok: yes, initialized: yes, failures: _cp_runtime_secret_state.failures}
+        if _cp_runtime_secret_state.ok is yes and _cp_runtime_secret_state.initialized is yes and _cp_is_canonical_hex(_cp_runtime_secret_state.hex, 64) is yes then
+            set cp_rse_fast_failures to 0
+            if _cp_is_whole(_cp_runtime_secret_state.failures) then
+                if _cp_runtime_secret_state.failures >= 0 then
+                    if _cp_runtime_secret_state.failures <= CP_MAX_SAFE_INT then
+                        set cp_rse_fast_failures to _cp_runtime_secret_state.failures
+                    end
+                end
+            end
+            give back {ok: yes, initialized: yes, failures: cp_rse_fast_failures}
         end
         set cp_rse_u1 to _cp_runtime_secret_uuid_guard()
         set cp_rse_u2 to _cp_runtime_secret_uuid_guard()
@@ -3830,8 +4042,16 @@ module crypto_chacha20_poly1305
         // never overwrite a usable process secret. No individual field of the
         // module binding is ever mutated; internal callers read the whole
         // record only after the atomic binding replacement completes.
-        if _cp_runtime_secret_state.ok is yes and _cp_is_canonical_hex(_cp_runtime_secret_state.hex, 64) is yes then
-            give back {ok: yes, initialized: yes, failures: _cp_runtime_secret_state.failures}
+        if _cp_runtime_secret_state.ok is yes and _cp_runtime_secret_state.initialized is yes and _cp_is_canonical_hex(_cp_runtime_secret_state.hex, 64) is yes then
+            set cp_rse_recheck_failures to 0
+            if _cp_is_whole(_cp_runtime_secret_state.failures) then
+                if _cp_runtime_secret_state.failures >= 0 then
+                    if _cp_runtime_secret_state.failures <= CP_MAX_SAFE_INT then
+                        set cp_rse_recheck_failures to _cp_runtime_secret_state.failures
+                    end
+                end
+            end
+            give back {ok: yes, initialized: yes, failures: cp_rse_recheck_failures}
         end
         set _cp_runtime_secret_state to {
             ok: cp_rse_transition.state.ok,
@@ -3851,10 +4071,13 @@ module crypto_chacha20_poly1305
         if not is_record(cp_rsp_status) then
             give back no
         end
-        if cp_rsp_status.ok is not yes then
+        if cp_rsp_status.ok is not yes or cp_rsp_status.initialized is not yes then
             give back no
         end
         if not is_record(_cp_runtime_secret_state) then
+            give back no
+        end
+        if _cp_runtime_secret_state.ok is not yes or _cp_runtime_secret_state.initialized is not yes then
             give back no
         end
         if _cp_is_canonical_hex(_cp_runtime_secret_state.hex, 64) is not yes then
@@ -4003,7 +4226,14 @@ module crypto_chacha20_poly1305
                         catch cp_nfr_key_problem
                             set cp_nfr_key_failed to yes
                         end
-                        if cp_nfr_key_failed is no and is_list(cp_nfr_key) and length(cp_nfr_key) is 32 then
+                        if not is_list(cp_nfr_key) then
+                            set cp_nfr_key_failed to yes
+                        else
+                            if length(cp_nfr_key) is not 32 then
+                                set cp_nfr_key_failed to yes
+                            end
+                        end
+                        if cp_nfr_key_failed is no then
                             set cp_nfr_message to []
                             set cp_nfr_message_failed to no
                             try
@@ -5044,6 +5274,8 @@ module crypto_chacha20_poly1305
     constant _CP_TRUSTED_STORE_LEDGER_MAX to 4096
     constant _CP_TRUSTED_STORE_LEDGER_GLOBAL_MAX to 4096
     constant _CP_TRUSTED_STORE_LEDGER_MAX_CONTRACTS to 64
+    constant _CP_TRUSTED_STORE_ADAPTER_MAX_ENTRIES to 4096
+    constant _CP_TRUSTED_STORE_REGISTRY_MAX_CONTRACTS to 1024
 
     to _cp_trusted_store_contract_mac(contract_id, capabilities)
         // Retired external process-secret MAC oracle seam. Never mint a MAC
@@ -5177,8 +5409,52 @@ module crypto_chacha20_poly1305
         give back {ok: yes, error_code: "", error: ""}
     end
 
+    to _cp_trusted_store_text_valid(value, max_bytes)
+        // Exact non-empty bounded text check: code-point pre-bound, bounded
+        // UTF-8 conversion, and clean round-trip. Used for ledger-token fields
+        // so multibyte text cannot evade byte limits or smuggle non-UTF8 data.
+        if not is_text(value) then
+            give back no
+        end
+        if not _cp_is_whole(max_bytes) then
+            give back no
+        end
+        if max_bytes < 1 or max_bytes > 4096 then
+            give back no
+        end
+        if length(value) < 1 or length(value) > max_bytes then
+            give back no
+        end
+        set cp_tstv_bytes to nothing
+        set cp_tstv_failed to no
+        try
+            set cp_tstv_bytes to bytes.from_text(value)
+        catch cp_tstv_problem
+            set cp_tstv_failed to yes
+        end
+        if cp_tstv_failed is yes or not is_list(cp_tstv_bytes) then
+            give back no
+        end
+        if length(cp_tstv_bytes) < 1 or length(cp_tstv_bytes) > max_bytes then
+            give back no
+        end
+        set cp_tstv_roundtrip to nothing
+        try
+            set cp_tstv_roundtrip to bytes.text(cp_tstv_bytes)
+        catch cp_tstv_problem2
+            set cp_tstv_failed to yes
+        end
+        if cp_tstv_failed is yes or not is_text(cp_tstv_roundtrip) or cp_tstv_roundtrip is not value then
+            give back no
+        end
+        give back yes
+    end
+
     to _cp_trusted_store_caps_match(capabilities)
-        if not is_list(capabilities) or length(capabilities) is not length(_cp_trusted_store_caps) then
+        if not is_list(capabilities) then
+            give back no
+        end
+        if length(capabilities) is not length(_cp_trusted_store_caps) then
             give back no
         end
         set cp_tscm_i to 0
@@ -5199,7 +5475,10 @@ module crypto_chacha20_poly1305
             give back ""
         end
         set cp_tsai_keys to keys(adapter)
-        if not is_list(cp_tsai_keys) or length(cp_tsai_keys) is not 7 then
+        if not is_list(cp_tsai_keys) then
+            give back ""
+        end
+        if length(cp_tsai_keys) is not 7 then
             give back ""
         end
         if contains(cp_tsai_keys, "kind") is not yes or contains(cp_tsai_keys, "version") is not yes or contains(cp_tsai_keys, "store_id") is not yes or contains(cp_tsai_keys, "capabilities") is not yes or contains(cp_tsai_keys, "identity") is not yes or contains(cp_tsai_keys, "read") is not yes or contains(cp_tsai_keys, "cas") is not yes then
@@ -5208,7 +5487,7 @@ module crypto_chacha20_poly1305
         if adapter.kind is not _CP_TRUSTED_STORE_ADAPTER_KIND or adapter.version is not _CP_TRUSTED_STORE_ADAPTER_VERSION then
             give back ""
         end
-        if not is_text(adapter.store_id) or adapter.store_id is "" or length(adapter.store_id) > 128 then
+        if _cp_trusted_store_text_valid(adapter.store_id, 128) is not yes then
             give back ""
         end
         if _cp_trusted_store_caps_match(adapter.capabilities) is not yes then
@@ -5222,24 +5501,70 @@ module crypto_chacha20_poly1305
         catch cp_tsai_problem
             set cp_tsai_failed to yes
         end
-        if cp_tsai_failed or not is_text(cp_tsai_value) or cp_tsai_value is "" or length(cp_tsai_value) > 128 then
+        if cp_tsai_failed or _cp_trusted_store_text_valid(cp_tsai_value, 128) is not yes then
             give back ""
         end
         give back cp_tsai_value
     end
 
     to _cp_trusted_store_adapter_state_valid(version, entries)
-        if not _cp_is_whole(version) or version < 0 then
+        if not _cp_is_whole(version) then
+            give back no
+        end
+        if version < 0 or version > CP_MAX_SAFE_INT then
             give back no
         end
         if not is_list(entries) then
+            give back no
+        end
+        // Hard entry-count cap is enforced BEFORE allocating the duplicate
+        // map or scanning any element so hostile adapters cannot force
+        // unbounded CPU/memory work.
+        if length(entries) > _CP_TRUSTED_STORE_ADAPTER_MAX_ENTRIES then
             give back no
         end
         set cp_tsasv_seen to collections.defaultdict(no)
         set cp_tsasv_i to 0
         while cp_tsasv_i < length(entries)
             set cp_tsasv_pair to entries[cp_tsasv_i]
-            if not is_text(cp_tsasv_pair) or cp_tsasv_pair is "" or length(cp_tsasv_pair) > 256 then
+            if not is_text(cp_tsasv_pair) then
+                give back no
+            end
+            if cp_tsasv_pair is "" or length(cp_tsasv_pair) > 256 then
+                give back no
+            end
+            // Bound exact UTF-8 bytes and require a clean conversion
+            // round-trip so malformed/non-UTF8 materialized text and
+            // multibyte entries that expand past 256 bytes fail closed.
+            set cp_tsasv_bytes to nothing
+            set cp_tsasv_roundtrip to nothing
+            set cp_tsasv_bad to no
+            try
+                set cp_tsasv_bytes to bytes.from_text(cp_tsasv_pair)
+            catch cp_tsasv_problem
+                set cp_tsasv_bad to yes
+            end
+            if cp_tsasv_bad then
+                give back no
+            end
+            if not is_list(cp_tsasv_bytes) then
+                give back no
+            end
+            if length(cp_tsasv_bytes) < 1 or length(cp_tsasv_bytes) > 256 then
+                give back no
+            end
+            try
+                set cp_tsasv_roundtrip to bytes.text(cp_tsasv_bytes)
+            catch cp_tsasv_problem2
+                set cp_tsasv_bad to yes
+            end
+            if cp_tsasv_bad then
+                give back no
+            end
+            if not is_text(cp_tsasv_roundtrip) then
+                give back no
+            end
+            if cp_tsasv_roundtrip is not cp_tsasv_pair then
                 give back no
             end
             if collections.get(cp_tsasv_seen, cp_tsasv_pair).value is yes then
@@ -5249,6 +5574,147 @@ module crypto_chacha20_poly1305
             set cp_tsasv_i to cp_tsasv_i + 1
         end
         give back yes
+    end
+
+    to _cp_trusted_store_adapter_copy(adapter)
+        // Capture an immutable private copy of the adapter record fields so
+        // post-mint mutation of the caller-held record cannot swap or alter
+        // the backend the contract uses.
+        if not is_record(adapter) then
+            give back nothing
+        end
+        set cp_tsacp_keys to keys(adapter)
+        if not is_list(cp_tsacp_keys) then
+            give back nothing
+        end
+        if length(cp_tsacp_keys) is not 7 then
+            give back nothing
+        end
+        if contains(cp_tsacp_keys, "kind") is not yes or contains(cp_tsacp_keys, "version") is not yes or contains(cp_tsacp_keys, "store_id") is not yes or contains(cp_tsacp_keys, "capabilities") is not yes or contains(cp_tsacp_keys, "identity") is not yes or contains(cp_tsacp_keys, "read") is not yes or contains(cp_tsacp_keys, "cas") is not yes then
+            give back nothing
+        end
+        give back {
+            kind: adapter.kind,
+            version: adapter.version,
+            store_id: adapter.store_id,
+            capabilities: _cp_copy_list(adapter.capabilities),
+            identity: adapter.identity,
+            read: adapter.read,
+            cas: adapter.cas
+        }
+    end
+
+    to _cp_trusted_store_registry_find(contract_id)
+        if not is_text(contract_id) or _cp_is_uuid_v4_text(contract_id) is not yes then
+            give back nothing
+        end
+        if not is_list(_cp_trusted_store_adapter_registry) then
+            give back nothing
+        end
+        set cp_tsarf_i to 0
+        while cp_tsarf_i < length(_cp_trusted_store_adapter_registry)
+            set cp_tsarf_entry to _cp_trusted_store_adapter_registry[cp_tsarf_i]
+            if is_record(cp_tsarf_entry) then
+                set cp_tsarf_keys to keys(cp_tsarf_entry)
+                if is_list(cp_tsarf_keys) then
+                    if length(cp_tsarf_keys) is 4 then
+                        if contains(cp_tsarf_keys, "contract_id") is yes and contains(cp_tsarf_keys, "adapter") is yes and contains(cp_tsarf_keys, "store_id") is yes and contains(cp_tsarf_keys, "adapter_id") is yes then
+                            if cp_tsarf_entry.contract_id is contract_id then
+                                if is_text(cp_tsarf_entry.store_id) and is_text(cp_tsarf_entry.adapter_id) then
+                                    if _cp_trusted_store_text_valid(cp_tsarf_entry.store_id, 128) is yes and _cp_trusted_store_text_valid(cp_tsarf_entry.adapter_id, 128) is yes then
+                                        if is_record(cp_tsarf_entry.adapter) then
+                                            set cp_tsarf_adapter to _cp_trusted_store_adapter_copy(cp_tsarf_entry.adapter)
+                                            if is_record(cp_tsarf_adapter) and cp_tsarf_adapter.store_id is cp_tsarf_entry.store_id and _cp_trusted_store_adapter_identity(cp_tsarf_adapter) is cp_tsarf_entry.adapter_id then
+                                                give back {
+                                                    contract_id: cp_tsarf_entry.contract_id,
+                                                    adapter: cp_tsarf_adapter,
+                                                    store_id: cp_tsarf_entry.store_id,
+                                                    adapter_id: cp_tsarf_entry.adapter_id
+                                                }
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            set cp_tsarf_i to cp_tsarf_i + 1
+        end
+        give back nothing
+    end
+
+    to _cp_trusted_store_registry_register(contract_id, adapter_copy, store_id, adapter_id)
+        if not is_text(contract_id) or _cp_is_uuid_v4_text(contract_id) is not yes then
+            give back no
+        end
+        if not is_record(adapter_copy) then
+            give back no
+        end
+        if not is_text(store_id) or _cp_trusted_store_text_valid(store_id, 128) is not yes then
+            give back no
+        end
+        if not is_text(adapter_id) or _cp_trusted_store_text_valid(adapter_id, 128) is not yes then
+            give back no
+        end
+        if _cp_trusted_store_adapter_identity(adapter_copy) is not adapter_id then
+            give back no
+        end
+        if adapter_copy.store_id is not store_id then
+            give back no
+        end
+        set cp_tsrr_private to _cp_trusted_store_adapter_copy(adapter_copy)
+        if not is_record(cp_tsrr_private) then
+            give back no
+        end
+        if not is_list(_cp_trusted_store_adapter_registry) then
+            set _cp_trusted_store_adapter_registry to []
+        end
+        if length(_cp_trusted_store_adapter_registry) >= _CP_TRUSTED_STORE_REGISTRY_MAX_CONTRACTS then
+            give back no
+        end
+        if _cp_trusted_store_registry_find(contract_id) is not nothing then
+            give back no
+        end
+        set _cp_trusted_store_adapter_registry to push(_cp_trusted_store_adapter_registry, {
+            contract_id: contract_id,
+            adapter: cp_tsrr_private,
+            store_id: store_id,
+            adapter_id: adapter_id
+        })
+        give back yes
+    end
+
+    to _cp_trusted_store_adapter_for_contract(contract)
+        if not is_record(contract) then
+            give back nothing
+        end
+        set cp_tsafc_keys to keys(contract)
+        if not is_list(cp_tsafc_keys) then
+            give back nothing
+        end
+        if contains(cp_tsafc_keys, "contract_id") is not yes or contains(cp_tsafc_keys, "store_id") is not yes or contains(cp_tsafc_keys, "adapter_id") is not yes then
+            give back nothing
+        end
+        set cp_tsafc_entry to _cp_trusted_store_registry_find(contract.contract_id)
+        if not is_record(cp_tsafc_entry) then
+            give back nothing
+        end
+        if not is_record(cp_tsafc_entry.adapter) then
+            give back nothing
+        end
+        if cp_tsafc_entry.store_id is not contract.store_id then
+            give back nothing
+        end
+        if cp_tsafc_entry.adapter_id is not contract.adapter_id then
+            give back nothing
+        end
+        set cp_tsafc_copy to _cp_trusted_store_adapter_copy(cp_tsafc_entry.adapter)
+        if not is_record(cp_tsafc_copy) then
+            give back nothing
+        end
+        give back cp_tsafc_copy
     end
 
     to _cp_trusted_store_adapter_read(adapter)
@@ -5267,7 +5733,10 @@ module crypto_chacha20_poly1305
             give back {ok: no, version: -1, entries: [], error_code: "trusted_store_adapter_required", error: "trusted-store adapter read failed"}
         end
         set cp_tsar_keys to keys(cp_tsar_snapshot)
-        if not is_list(cp_tsar_keys) or contains(cp_tsar_keys, "ok") is not yes or contains(cp_tsar_keys, "version") is not yes or contains(cp_tsar_keys, "entries") is not yes then
+        if not is_list(cp_tsar_keys) then
+            give back {ok: no, version: -1, entries: [], error_code: "trusted_store_adapter_required", error: "trusted-store adapter read returned a malformed snapshot"}
+        end
+        if length(cp_tsar_keys) is not 3 or contains(cp_tsar_keys, "ok") is not yes or contains(cp_tsar_keys, "version") is not yes or contains(cp_tsar_keys, "entries") is not yes then
             give back {ok: no, version: -1, entries: [], error_code: "trusted_store_adapter_required", error: "trusted-store adapter read returned a malformed snapshot"}
         end
         if cp_tsar_snapshot.ok is not yes then
@@ -5276,7 +5745,14 @@ module crypto_chacha20_poly1305
         if _cp_trusted_store_adapter_state_valid(cp_tsar_snapshot.version, cp_tsar_snapshot.entries) is not yes then
             give back {ok: no, version: -1, entries: [], error_code: "tracker_limit", error: "trusted-store adapter snapshot failed validation"}
         end
-        give back {ok: yes, version: cp_tsar_snapshot.version, entries: cp_tsar_snapshot.entries, error_code: "", error: ""}
+        set cp_tsar_entries to _cp_copy_list(cp_tsar_snapshot.entries)
+        if not is_list(cp_tsar_entries) then
+            give back {ok: no, version: -1, entries: [], error_code: "tracker_limit", error: "trusted-store adapter snapshot copy failed validation"}
+        end
+        if length(cp_tsar_entries) is not length(cp_tsar_snapshot.entries) then
+            give back {ok: no, version: -1, entries: [], error_code: "tracker_limit", error: "trusted-store adapter snapshot copy failed validation"}
+        end
+        give back {ok: yes, version: cp_tsar_snapshot.version, entries: cp_tsar_entries, error_code: "", error: ""}
     end
 
     to _cp_trusted_store_adapter_cas_valid(response, expected_version, expected_entries, pair)
@@ -5284,13 +5760,51 @@ module crypto_chacha20_poly1305
             give back no
         end
         set cp_tsacv_keys to keys(response)
-        if not is_list(cp_tsacv_keys) or contains(cp_tsacv_keys, "ok") is not yes or contains(cp_tsacv_keys, "version") is not yes or contains(cp_tsacv_keys, "entries") is not yes then
+        if not is_list(cp_tsacv_keys) then
+            give back no
+        end
+        if contains(cp_tsacv_keys, "ok") is not yes or contains(cp_tsacv_keys, "version") is not yes or contains(cp_tsacv_keys, "entries") is not yes then
+            give back no
+        end
+        // Accept either the exact 3-key adapter CAS response or the internal
+        // 5-key validated snapshot (which carries empty error_code/error
+        // fields) used for post-write readback verification. Any other key is
+        // rejected as a malformed/forged response.
+        if length(cp_tsacv_keys) is 3 then
+            set cp_tsacv_snapshot_shape to yes
+        else if length(cp_tsacv_keys) is 5 and contains(cp_tsacv_keys, "error_code") is yes and contains(cp_tsacv_keys, "error") is yes then
+            set cp_tsacv_snapshot_shape to yes
+        else
             give back no
         end
         if response.ok is not yes then
             give back no
         end
-        if not _cp_is_whole(response.version) or response.version is not expected_version + 1 then
+        // Reject non-whole, negative, or unsafe expected versions before any
+        // increment arithmetic can lose precision and collapse expected+1
+        // back onto expected near 2^53.
+        if not _cp_is_whole(expected_version) then
+            give back no
+        end
+        if expected_version < 0 or expected_version >= CP_MAX_SAFE_INT then
+            give back no
+        end
+        if not _cp_is_whole(response.version) then
+            give back no
+        end
+        if response.version < 0 or response.version > CP_MAX_SAFE_INT then
+            give back no
+        end
+        if response.version is not expected_version + 1 then
+            give back no
+        end
+        if not is_list(expected_entries) then
+            give back no
+        end
+        if length(expected_entries) > _CP_TRUSTED_STORE_ADAPTER_MAX_ENTRIES then
+            give back no
+        end
+        if _cp_trusted_store_text_valid(pair, 256) is not yes then
             give back no
         end
         if _cp_trusted_store_adapter_state_valid(response.version, response.entries) is not yes then
@@ -5316,11 +5830,29 @@ module crypto_chacha20_poly1305
         if _cp_trusted_store_adapter_identity(adapter) is "" then
             give back {ok: no, error_code: "trusted_store_adapter_required", error: "trusted-store adapter is missing or malformed"}
         end
+        if not is_list(expected_entries) then
+            give back {ok: no, error_code: "trusted_store_conflict", error: "trusted-store adapter CAS expected entries are malformed"}
+        end
+        if length(expected_entries) > _CP_TRUSTED_STORE_ADAPTER_MAX_ENTRIES then
+            give back {ok: no, error_code: "trusted_store_conflict", error: "trusted-store adapter CAS expected entries are malformed"}
+        end
+        if not is_text(pair) or _cp_trusted_store_text_valid(pair, 256) is not yes then
+            give back {ok: no, error_code: "trusted_store_conflict", error: "trusted-store adapter CAS pair is malformed"}
+        end
+        // Pass a private copy of the expected entries into the adapter so a
+        // hostile adapter cannot mutate the package snapshot it was given.
+        set cp_tsac_expected to _cp_copy_list(expected_entries)
+        if not is_list(cp_tsac_expected) then
+            give back {ok: no, error_code: "trusted_store_conflict", error: "trusted-store adapter CAS expected entries copy failed"}
+        end
+        if length(cp_tsac_expected) is not length(expected_entries) then
+            give back {ok: no, error_code: "trusted_store_conflict", error: "trusted-store adapter CAS expected entries copy failed"}
+        end
         set cp_tsac_fn to adapter.cas
         set cp_tsac_response to nothing
         set cp_tsac_failed to no
         try
-            set cp_tsac_response to cp_tsac_fn({expected_version: expected_version, expected_entries: expected_entries, pair: pair, contract_id: contract_id})
+            set cp_tsac_response to cp_tsac_fn({expected_version: expected_version, expected_entries: cp_tsac_expected, pair: pair, contract_id: contract_id})
         catch cp_tsac_problem
             set cp_tsac_failed to yes
         end
@@ -5354,10 +5886,10 @@ module crypto_chacha20_poly1305
         if _cp_trusted_store_caps_match(capabilities) is not yes then
             give back ""
         end
-        if not is_text(store_id) or store_id is "" or length(store_id) > 128 then
+        if _cp_trusted_store_text_valid(store_id, 128) is not yes then
             give back ""
         end
-        if not is_text(adapter_id) or adapter_id is "" or length(adapter_id) > 128 then
+        if _cp_trusted_store_text_valid(adapter_id, 128) is not yes then
             give back ""
         end
         set cp_tscmb_joined to ""
@@ -5376,7 +5908,13 @@ module crypto_chacha20_poly1305
         catch cp_tscmb_problem
             set cp_tscmb_failed to yes
         end
-        if cp_tscmb_failed or not is_list(cp_tscmb_key) or length(cp_tscmb_key) is not 32 then
+        if cp_tscmb_failed then
+            give back ""
+        end
+        if not is_list(cp_tscmb_key) then
+            give back ""
+        end
+        if length(cp_tscmb_key) is not 32 then
             give back ""
         end
         set cp_tscmb_message to []
@@ -5416,15 +5954,26 @@ module crypto_chacha20_poly1305
     to chacha20_poly1305_trusted_store_contract_with_adapter(adapter)
         // Bind a process capability token to a caller-supplied durable store
         // adapter implementing the verified CAS + monotonic version interface.
-        // The package reads and CAS-updates this adapter for every enforced
-        // operation; the process-local ledger is never trusted as a durable
-        // replay barrier.
-        if _cp_trusted_store_adapter_valid(adapter) is not yes then
-            give back _cp_fail("trusted_store_adapter_required", "a caller-supplied trusted-store adapter implementing CAS and monotonic versioning is required")
-        end
+        // The registry captures a private copy of the minted adapter and all
+        // enforced operations use that bound copy, never a caller-swappable
+        // contract.adapter field.
         set cp_tsca_adapter_id to _cp_trusted_store_adapter_identity(adapter)
         if cp_tsca_adapter_id is "" then
-            give back _cp_fail("trusted_store_adapter_required", "trusted-store adapter identity is unavailable")
+            give back _cp_fail("trusted_store_adapter_required", "a caller-supplied trusted-store adapter implementing CAS and monotonic versioning is required")
+        end
+        // Snapshot the caller adapter into a private copy before validating
+        // initial state, registering it, or returning the contract view; no
+        // returned or stored field aliases the caller-held adapter record.
+        set cp_tsca_private to _cp_trusted_store_adapter_copy(adapter)
+        if not is_record(cp_tsca_private) or _cp_trusted_store_adapter_identity(cp_tsca_private) is not cp_tsca_adapter_id or cp_tsca_private.store_id is not adapter.store_id then
+            give back _cp_fail("trusted_store_adapter_required", "a caller-supplied trusted-store adapter implementing CAS and monotonic versioning is required")
+        end
+        set cp_tsca_initial to _cp_trusted_store_adapter_read(cp_tsca_private)
+        if not is_record(cp_tsca_initial) then
+            give back _cp_fail("trusted_store_adapter_required", "trusted-store adapter snapshot failed bounded validation")
+        end
+        if cp_tsca_initial.ok is not yes then
+            give back _cp_fail("trusted_store_adapter_required", "trusted-store adapter snapshot failed bounded validation")
         end
         set cp_tsca_id to _cp_runtime_secret_uuid_guard()
         if _cp_is_uuid_v4_text(cp_tsca_id) is not yes then
@@ -5433,11 +5982,22 @@ module crypto_chacha20_poly1305
         if _cp_runtime_secret_prepare() is not yes then
             give back _cp_fail("internal_error", "trusted-store contract authentication failed")
         end
-        set cp_tsca_mac to _cp_trusted_store_contract_mac_bound(_cp_runtime_secret_state.hex, cp_tsca_id, _cp_trusted_store_caps, adapter.store_id, cp_tsca_adapter_id)
+        set cp_tsca_mac to _cp_trusted_store_contract_mac_bound(_cp_runtime_secret_state.hex, cp_tsca_id, _cp_trusted_store_caps, cp_tsca_private.store_id, cp_tsca_adapter_id)
         if _cp_is_canonical_hex(cp_tsca_mac, 64) is not yes then
             give back _cp_fail("internal_error", "trusted-store contract authentication failed")
         end
-        give back {kind: _CP_TRUSTED_STORE_CONTRACT_KIND, version: _CP_TRUSTED_STORE_CONTRACT_VERSION, contract_id: cp_tsca_id, capabilities: _cp_copy_list(_cp_trusted_store_caps), store_id: adapter.store_id, adapter_id: cp_tsca_adapter_id, adapter: adapter, adapter_bound: yes, mac: cp_tsca_mac}
+        set cp_tsca_copy to _cp_trusted_store_adapter_copy(cp_tsca_private)
+        if not is_record(cp_tsca_copy) then
+            give back _cp_fail("trusted_store_adapter_required", "a caller-supplied trusted-store adapter implementing CAS and monotonic versioning is required")
+        end
+        if _cp_trusted_store_registry_register(cp_tsca_id, cp_tsca_copy, cp_tsca_private.store_id, cp_tsca_adapter_id) is not yes then
+            give back _cp_fail("tracker_limit", "trusted-store adapter registry is full")
+        end
+        set cp_tsca_return_adapter to _cp_trusted_store_adapter_copy(cp_tsca_private)
+        if not is_record(cp_tsca_return_adapter) then
+            give back _cp_fail("trusted_store_adapter_required", "a caller-supplied trusted-store adapter implementing CAS and monotonic versioning is required")
+        end
+        give back {kind: _CP_TRUSTED_STORE_CONTRACT_KIND, version: _CP_TRUSTED_STORE_CONTRACT_VERSION, contract_id: cp_tsca_id, capabilities: _cp_copy_list(_cp_trusted_store_caps), store_id: cp_tsca_private.store_id, adapter_id: cp_tsca_adapter_id, adapter: cp_tsca_return_adapter, adapter_bound: yes, mac: cp_tsca_mac}
     end
 
     to _cp_trusted_store_contract_valid(contract)
@@ -5445,7 +6005,10 @@ module crypto_chacha20_poly1305
             give back no
         end
         set cp_tscv_keys to keys(contract)
-        if not is_list(cp_tscv_keys) or length(cp_tscv_keys) is not 9 then
+        if not is_list(cp_tscv_keys) then
+            give back no
+        end
+        if length(cp_tscv_keys) is not 9 then
             give back no
         end
         if contains(cp_tscv_keys, "kind") is not yes or contains(cp_tscv_keys, "version") is not yes or contains(cp_tscv_keys, "contract_id") is not yes or contains(cp_tscv_keys, "capabilities") is not yes or contains(cp_tscv_keys, "store_id") is not yes or contains(cp_tscv_keys, "adapter_id") is not yes or contains(cp_tscv_keys, "adapter") is not yes or contains(cp_tscv_keys, "adapter_bound") is not yes or contains(cp_tscv_keys, "mac") is not yes then
@@ -5463,10 +6026,10 @@ module crypto_chacha20_poly1305
         if _cp_trusted_store_caps_match(contract.capabilities) is not yes then
             give back no
         end
-        if not is_text(contract.store_id) or contract.store_id is "" or length(contract.store_id) > 128 then
+        if _cp_trusted_store_text_valid(contract.store_id, 128) is not yes then
             give back no
         end
-        if not is_text(contract.adapter_id) or contract.adapter_id is "" or length(contract.adapter_id) > 128 then
+        if _cp_trusted_store_text_valid(contract.adapter_id, 128) is not yes then
             give back no
         end
         if not is_record(contract.adapter) then
@@ -5478,7 +6041,17 @@ module crypto_chacha20_poly1305
         if _cp_trusted_store_adapter_identity(contract.adapter) is not contract.adapter_id then
             give back no
         end
-        if _cp_trusted_store_adapter_valid(contract.adapter) is not yes then
+        set cp_tscv_registry to _cp_trusted_store_registry_find(contract.contract_id)
+        if not is_record(cp_tscv_registry) then
+            give back no
+        end
+        if cp_tscv_registry.store_id is not contract.store_id then
+            give back no
+        end
+        if cp_tscv_registry.adapter_id is not contract.adapter_id then
+            give back no
+        end
+        if _cp_trusted_store_adapter_for_contract(contract) is nothing then
             give back no
         end
         if _cp_is_canonical_hex(contract.mac, 64) is not yes then
@@ -5522,8 +6095,13 @@ module crypto_chacha20_poly1305
             give back entry
         end
         if is_record(entry) then
-            if contains(keys(entry), "pair") and is_text(entry.pair) then
-                give back entry.pair
+            set cp_tslep_keys to keys(entry)
+            if is_list(cp_tslep_keys) then
+                if contains(cp_tslep_keys, "pair") is yes then
+                    if is_text(entry.pair) then
+                        give back entry.pair
+                    end
+                end
             end
         end
         give back ""
@@ -5531,8 +6109,13 @@ module crypto_chacha20_poly1305
 
     to _cp_trusted_store_ledger_entry_contract(entry)
         if is_record(entry) then
-            if contains(keys(entry), "contract_id") and is_text(entry.contract_id) then
-                give back entry.contract_id
+            set cp_tslec_keys to keys(entry)
+            if is_list(cp_tslec_keys) then
+                if contains(cp_tslec_keys, "contract_id") is yes then
+                    if is_text(entry.contract_id) then
+                        give back entry.contract_id
+                    end
+                end
             end
         end
         give back ""
@@ -5551,7 +6134,13 @@ module crypto_chacha20_poly1305
             if not contains(keys(cp_tscci_entry), "id") or not contains(keys(cp_tscci_entry), "count") then
                 give back -1
             end
-            if not is_text(cp_tscci_entry.id) or not _cp_is_whole(cp_tscci_entry.count) or cp_tscci_entry.count < 0 then
+            if not is_text(cp_tscci_entry.id) then
+                give back -1
+            end
+            if not _cp_is_whole(cp_tscci_entry.count) then
+                give back -1
+            end
+            if cp_tscci_entry.count < 0 then
                 give back -1
             end
             if cp_tscci_entry.id is contract_id then
@@ -5575,7 +6164,13 @@ module crypto_chacha20_poly1305
             if not is_record(cp_tscc_entry) then
                 give back -1
             end
-            if not is_text(cp_tscc_entry.id) or not _cp_is_whole(cp_tscc_entry.count) or cp_tscc_entry.count < 0 then
+            if not is_text(cp_tscc_entry.id) then
+                give back -1
+            end
+            if not _cp_is_whole(cp_tscc_entry.count) then
+                give back -1
+            end
+            if cp_tscc_entry.count < 0 then
                 give back -1
             end
             if cp_tscc_entry.id is contract_id then
@@ -5590,7 +6185,9 @@ module crypto_chacha20_poly1305
         // Structural fail-closed validator for the complete immutable ledger
         // snapshot. Every transition validates the whole record before one
         // atomic binding replacement; malformed state can never partially
-        // mutate or grow the window.
+        // mutate or grow the window. Validates exact UTF-8 byte bounds,
+        // duplicate identities, contract metadata, and exact entries-vs-
+        // contracts accounting consistency.
         if not is_record(state) then
             give back no
         end
@@ -5600,6 +6197,14 @@ module crypto_chacha20_poly1305
         end
         if contains(cp_tslsv_keys, "initialized") is not yes or contains(cp_tslsv_keys, "entries") is not yes or contains(cp_tslsv_keys, "contracts") is not yes then
             give back no
+        end
+        set cp_tslsv_i to 0
+        while cp_tslsv_i < length(cp_tslsv_keys)
+            set cp_tslsv_key to cp_tslsv_keys[cp_tslsv_i]
+            if cp_tslsv_key is not "initialized" and cp_tslsv_key is not "entries" and cp_tslsv_key is not "contracts" and cp_tslsv_key is not "rotations" and cp_tslsv_key is not "evicted" then
+                give back no
+            end
+            set cp_tslsv_i to cp_tslsv_i + 1
         end
         if state.initialized is not yes then
             give back no
@@ -5614,31 +6219,44 @@ module crypto_chacha20_poly1305
             give back no
         end
         if contains(cp_tslsv_keys, "rotations") then
-            if not _cp_is_whole(state.rotations) or state.rotations < 0 then
+            if not _cp_is_whole(state.rotations) then
+                give back no
+            end
+            if state.rotations < 0 or state.rotations > CP_MAX_SAFE_INT then
                 give back no
             end
         end
         if contains(cp_tslsv_keys, "evicted") then
-            if not _cp_is_whole(state.evicted) or state.evicted < 0 then
+            if not _cp_is_whole(state.evicted) then
+                give back no
+            end
+            if state.evicted < 0 or state.evicted > CP_MAX_SAFE_INT then
                 give back no
             end
         end
+        set cp_tslsv_seen to collections.defaultdict(no)
+        set cp_tslsv_entry_counts to collections.defaultdict(0)
         set cp_tslsv_i to 0
         while cp_tslsv_i < length(state.entries)
             set cp_tslsv_entry to state.entries[cp_tslsv_i]
+            set cp_tslsv_pair to ""
             if is_text(cp_tslsv_entry) then
-                if length(cp_tslsv_entry) < 1 or length(cp_tslsv_entry) > 256 then
+                if _cp_trusted_store_text_valid(cp_tslsv_entry, 256) is not yes then
                     give back no
                 end
+                set cp_tslsv_pair to cp_tslsv_entry
             else if is_record(cp_tslsv_entry) then
                 set cp_tslsv_ekeys to keys(cp_tslsv_entry)
-                if not is_list(cp_tslsv_ekeys) or length(cp_tslsv_ekeys) is not 2 then
+                if not is_list(cp_tslsv_ekeys) then
+                    give back no
+                end
+                if length(cp_tslsv_ekeys) is not 2 then
                     give back no
                 end
                 if contains(cp_tslsv_ekeys, "pair") is not yes or contains(cp_tslsv_ekeys, "contract_id") is not yes then
                     give back no
                 end
-                if not is_text(cp_tslsv_entry.pair) or length(cp_tslsv_entry.pair) < 1 or length(cp_tslsv_entry.pair) > 256 then
+                if not is_text(cp_tslsv_entry.pair) or _cp_trusted_store_text_valid(cp_tslsv_entry.pair, 256) is not yes then
                     give back no
                 end
                 if not is_text(cp_tslsv_entry.contract_id) then
@@ -5647,11 +6265,21 @@ module crypto_chacha20_poly1305
                 if cp_tslsv_entry.contract_id is not "" and _cp_is_uuid_v4_text(cp_tslsv_entry.contract_id) is not yes then
                     give back no
                 end
+                set cp_tslsv_pair to cp_tslsv_entry.pair
+                if cp_tslsv_entry.contract_id is not "" then
+                    set cp_tslsv_prev_count to collections.get(cp_tslsv_entry_counts, cp_tslsv_entry.contract_id).value
+                    set cp_tslsv_entry_counts to collections.put(cp_tslsv_entry_counts, cp_tslsv_entry.contract_id, cp_tslsv_prev_count + 1)
+                end
             else
                 give back no
             end
+            if collections.get(cp_tslsv_seen, cp_tslsv_pair).value is yes then
+                give back no
+            end
+            set cp_tslsv_seen to collections.put(cp_tslsv_seen, cp_tslsv_pair, yes)
             set cp_tslsv_i to cp_tslsv_i + 1
         end
+        set cp_tslsv_contracts_seen to collections.defaultdict(no)
         set cp_tslsv_i to 0
         while cp_tslsv_i < length(state.contracts)
             set cp_tslsv_contract to state.contracts[cp_tslsv_i]
@@ -5659,7 +6287,10 @@ module crypto_chacha20_poly1305
                 give back no
             end
             set cp_tslsv_ckeys to keys(cp_tslsv_contract)
-            if not is_list(cp_tslsv_ckeys) or length(cp_tslsv_ckeys) is not 2 then
+            if not is_list(cp_tslsv_ckeys) then
+                give back no
+            end
+            if length(cp_tslsv_ckeys) is not 2 then
                 give back no
             end
             if contains(cp_tslsv_ckeys, "id") is not yes or contains(cp_tslsv_ckeys, "count") is not yes then
@@ -5668,16 +6299,36 @@ module crypto_chacha20_poly1305
             if _cp_is_uuid_v4_text(cp_tslsv_contract.id) is not yes then
                 give back no
             end
-            if not _cp_is_whole(cp_tslsv_contract.count) or cp_tslsv_contract.count < 0 or cp_tslsv_contract.count > _CP_TRUSTED_STORE_LEDGER_MAX then
+            if not _cp_is_whole(cp_tslsv_contract.count) then
                 give back no
             end
-            set cp_tslsv_j to cp_tslsv_i + 1
-            while cp_tslsv_j < length(state.contracts)
-                set cp_tslsv_other to state.contracts[cp_tslsv_j]
-                if is_record(cp_tslsv_other) and contains(keys(cp_tslsv_other), "id") and cp_tslsv_other.id is cp_tslsv_contract.id then
+            if cp_tslsv_contract.count < 0 or cp_tslsv_contract.count > _CP_TRUSTED_STORE_LEDGER_MAX then
+                give back no
+            end
+            if collections.get(cp_tslsv_contracts_seen, cp_tslsv_contract.id).value is yes then
+                give back no
+            end
+            set cp_tslsv_contracts_seen to collections.put(cp_tslsv_contracts_seen, cp_tslsv_contract.id, yes)
+            // Accounting consistency: recorded contract charge may cover
+            // reserved contract accounting (increment_plan) but may never
+            // undercount entries already present for that contract. This
+            // stops count resets from bypassing the per-contract cap while
+            // preserving conservative pre-charged accounting.
+            set cp_tslsv_actual to collections.get(cp_tslsv_entry_counts, cp_tslsv_contract.id).value
+            if cp_tslsv_contract.count < cp_tslsv_actual then
+                give back no
+            end
+            set cp_tslsv_i to cp_tslsv_i + 1
+        end
+        // Every entry contract id with recorded entries must have matching
+        // contract accounting metadata.
+        set cp_tslsv_i to 0
+        while cp_tslsv_i < length(state.entries)
+            set cp_tslsv_entry_cid to _cp_trusted_store_ledger_entry_contract(state.entries[cp_tslsv_i])
+            if cp_tslsv_entry_cid is not "" then
+                if collections.get(cp_tslsv_contracts_seen, cp_tslsv_entry_cid).value is not yes then
                     give back no
                 end
-                set cp_tslsv_j to cp_tslsv_j + 1
             end
             set cp_tslsv_i to cp_tslsv_i + 1
         end
@@ -5705,6 +6356,18 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_trusted_store_ledger_entry_contains(entries, pair)
+        // Defensive fail-closed predicate for directly reachable calls:
+        // malformed containers/pairs are treated as already containing the
+        // identity so security callers reject rather than raising or allowing.
+        if not is_list(entries) then
+            give back yes
+        end
+        if length(entries) > _CP_TRUSTED_STORE_LEDGER_GLOBAL_MAX then
+            give back yes
+        end
+        if not is_text(pair) or _cp_trusted_store_text_valid(pair, 256) is not yes then
+            give back yes
+        end
         set cp_tslec_i to 0
         while cp_tslec_i < length(entries)
             if _cp_trusted_store_ledger_entry_pair(entries[cp_tslec_i]) is pair then
@@ -5724,7 +6387,7 @@ module crypto_chacha20_poly1305
         if not _cp_trusted_store_ledger_state_valid(ledger) then
             give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger is unavailable", ledger: ledger}
         end
-        if not is_text(pair) or pair is "" or length(pair) > 256 then
+        if not is_text(pair) or _cp_trusted_store_text_valid(pair, 256) is not yes then
             give back {ok: no, error_code: "invalid_result", error: "trusted-store replay identity is malformed", ledger: ledger}
         end
         if record_contract is yes and _cp_is_uuid_v4_text(contract_id) is not yes then
@@ -5923,7 +6586,7 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_trusted_store_ledger_contains(pair)
-        if not is_text(pair) or pair is "" then
+        if not is_text(pair) or _cp_trusted_store_text_valid(pair, 256) is not yes then
             give back yes
         end
         if not is_record(_cp_trusted_store_ledger) or not is_list(_cp_trusted_store_ledger.entries) then
@@ -5940,7 +6603,10 @@ module crypto_chacha20_poly1305
             give back no
         end
         set cp_tsci_req_keys to keys(request)
-        if not is_list(cp_tsci_req_keys) or length(cp_tsci_req_keys) is not 2 then
+        if not is_list(cp_tsci_req_keys) then
+            give back no
+        end
+        if length(cp_tsci_req_keys) is not 2 then
             give back no
         end
         if contains(cp_tsci_req_keys, "contract_id") is not yes or contains(cp_tsci_req_keys, "auth") is not yes then
@@ -5967,7 +6633,10 @@ module crypto_chacha20_poly1305
             give back no
         end
         set cp_tslr_req_keys to keys(request)
-        if not is_list(cp_tslr_req_keys) or length(cp_tslr_req_keys) is not 2 then
+        if not is_list(cp_tslr_req_keys) then
+            give back no
+        end
+        if length(cp_tslr_req_keys) is not 2 then
             give back no
         end
         if contains(cp_tslr_req_keys, "pair") is not yes or contains(cp_tslr_req_keys, "auth") is not yes then
@@ -5976,10 +6645,7 @@ module crypto_chacha20_poly1305
         if not is_text(request.pair) then
             give back no
         end
-        if request.pair is "" then
-            give back no
-        end
-        if length(request.pair) > 256 then
+        if _cp_trusted_store_text_valid(request.pair, 256) is not yes then
             give back no
         end
         set cp_tslr_applied to _cp_trusted_store_ledger_apply_detail(request.pair, "", request.auth, no)
@@ -5989,45 +6655,70 @@ module crypto_chacha20_poly1305
         give back no
     end
 
-    to _cp_trusted_store_enforced_guard(tracker, key, nonce, contract, non_production_ack)
-        // Returns "" when allowed, otherwise a typed error record. Validates
-        // the adapter-bound contract and checks the caller-supplied durable
-        // adapter snapshot using the tracker-independent key+nonce replay
-        // identity, so a fresh tracker or contract cannot reset replay state.
+    to _cp_trusted_store_enforced_guard_detail(tracker, key, nonce, contract, non_production_ack)
+        // Returns {ok: yes, snapshot: ...} when allowed (snapshot is the one
+        // validated bounded adapter snapshot reused by the result recorder),
+        // otherwise {ok: no, error_code, error}. Validates the registry-bound
+        // contract and checks the adapter snapshot using the tracker-
+        // independent key+nonce replay identity.
         if _cp_trusted_store_contract_valid(contract) is not yes then
-            give back _cp_error("trusted_store_contract_required", "a valid adapter-bound trusted-store contract token is required; supply chacha20_poly1305_trusted_store_contract_with_adapter(adapter) with a real atomic durable CAS store")
+            give back {ok: no, snapshot: nothing, error_code: "trusted_store_contract_required", error: "a valid adapter-bound trusted-store contract token is required; supply chacha20_poly1305_trusted_store_contract_with_adapter(adapter) with a real atomic durable CAS store"}
         end
         if _cp_non_production_ack_ok(non_production_ack) is not yes then
             // Let the delegated API emit its standard acknowledgment error.
-            give back ""
+            give back {ok: yes, snapshot: nothing, error_code: "", error: ""}
         end
         if not is_record(tracker) then
-            give back _cp_error("invalid_tracker", "trusted-store tracker must be an authenticated tracker record")
+            give back {ok: no, snapshot: nothing, error_code: "invalid_tracker", error: "trusted-store tracker must be an authenticated tracker record"}
         end
         if _cp_tracker_header_valid(tracker) is not yes then
-            give back _cp_error("invalid_tracker", "trusted-store tracker authentication failed")
+            give back {ok: no, snapshot: nothing, error_code: "invalid_tracker", error: "trusted-store tracker authentication failed"}
         end
         set cp_tseg_key to _cp_key(key)
         set cp_tseg_nonce to _cp_nonce(nonce)
         if _cp_is_error(cp_tseg_key) is yes or _cp_is_error(cp_tseg_nonce) is yes then
             // Let delegated tracked APIs report their typed key/nonce error.
-            give back ""
+            give back {ok: yes, snapshot: nothing, error_code: "", error: ""}
         end
         set cp_tseg_key_id to _cp_tracker_key_id(cp_tseg_key, non_production_ack)
         if _cp_is_canonical_hex(cp_tseg_key_id, 64) is not yes then
-            give back ""
+            give back {ok: yes, snapshot: nothing, error_code: "", error: ""}
         end
         set cp_tseg_nonce_id to hex.encode(cp_tseg_nonce)
         set cp_tseg_pair to _cp_trusted_store_pair(contract, tracker, cp_tseg_key_id, cp_tseg_nonce_id)
         if cp_tseg_pair is "" then
-            give back _cp_error("invalid_tracker", "trusted-store replay identity could not be derived")
+            give back {ok: no, snapshot: nothing, error_code: "invalid_tracker", error: "trusted-store replay identity could not be derived"}
         end
-        set cp_tseg_snapshot to _cp_trusted_store_adapter_read(contract.adapter)
-        if not is_record(cp_tseg_snapshot) or cp_tseg_snapshot.ok is not yes then
-            give back _cp_error("trusted_store_adapter_required", "trusted-store adapter snapshot is unavailable")
+        set cp_tseg_adapter to _cp_trusted_store_adapter_for_contract(contract)
+        if not is_record(cp_tseg_adapter) then
+            give back {ok: no, snapshot: nothing, error_code: "trusted_store_contract_required", error: "trusted-store bound adapter registration is unavailable"}
+        end
+        set cp_tseg_snapshot to _cp_trusted_store_adapter_read(cp_tseg_adapter)
+        set cp_tseg_snapshot_ok to no
+        if is_record(cp_tseg_snapshot) then
+            if cp_tseg_snapshot.ok is yes then
+                set cp_tseg_snapshot_ok to yes
+            end
+        end
+        if cp_tseg_snapshot_ok is not yes then
+            set cp_tseg_error_code to "trusted_store_adapter_required"
+            if is_record(cp_tseg_snapshot) then
+                if is_text(cp_tseg_snapshot.error_code) and cp_tseg_snapshot.error_code is not "" then
+                    set cp_tseg_error_code to cp_tseg_snapshot.error_code
+                end
+            end
+            give back {ok: no, snapshot: nothing, error_code: cp_tseg_error_code, error: "trusted-store adapter snapshot is unavailable"}
         end
         if _cp_trusted_store_ledger_entry_contains(cp_tseg_snapshot.entries, cp_tseg_pair) is yes then
-            give back _cp_error("nonce_reuse", "nonce reuse rejected: trusted-store rollback adapter already recorded this key/nonce pair")
+            give back {ok: no, snapshot: nothing, error_code: "nonce_reuse", error: "nonce reuse rejected: trusted-store rollback adapter already recorded this key/nonce pair"}
+        end
+        give back {ok: yes, snapshot: cp_tseg_snapshot, error_code: "", error: ""}
+    end
+
+    to _cp_trusted_store_enforced_guard(tracker, key, nonce, contract, non_production_ack)
+        set cp_tseg_detail to _cp_trusted_store_enforced_guard_detail(tracker, key, nonce, contract, non_production_ack)
+        if cp_tseg_detail.ok is not yes then
+            give back _cp_error(cp_tseg_detail.error_code, cp_tseg_detail.error)
         end
         give back ""
     end
@@ -6134,7 +6825,10 @@ module crypto_chacha20_poly1305
             give back no
         end
         set cp_ttsv_keys to keys(tracker)
-        if not is_list(cp_ttsv_keys) or length(cp_ttsv_keys) is not 5 then
+        if not is_list(cp_ttsv_keys) then
+            give back no
+        end
+        if length(cp_ttsv_keys) is not 5 then
             give back no
         end
         if contains(cp_ttsv_keys, "kind") is not yes or contains(cp_ttsv_keys, "version") is not yes or contains(cp_ttsv_keys, "secret") is not yes or contains(cp_ttsv_keys, "entries") is not yes or contains(cp_ttsv_keys, "mac") is not yes then
@@ -6146,7 +6840,10 @@ module crypto_chacha20_poly1305
         if _cp_is_canonical_hex(tracker.secret, 64) is not yes or _cp_is_canonical_hex(tracker.mac, 64) is not yes then
             give back no
         end
-        if not is_list(tracker.entries) or length(tracker.entries) > _CP_MAX_TRACKER_ENTRIES then
+        if not is_list(tracker.entries) then
+            give back no
+        end
+        if length(tracker.entries) > _CP_MAX_TRACKER_ENTRIES then
             give back no
         end
         set cp_ttsv_i to 0
@@ -6160,31 +6857,10 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_tracker_copy_for_result(tracker)
-        if not is_record(tracker) then
-            give back tracker
-        end
-        set cp_tcfr_keys to keys(tracker)
-        if not is_list(cp_tcfr_keys) or length(cp_tcfr_keys) is not 5 then
-            give back tracker
-        end
-        if contains(cp_tcfr_keys, "kind") is not yes or contains(cp_tcfr_keys, "version") is not yes or contains(cp_tcfr_keys, "secret") is not yes or contains(cp_tcfr_keys, "entries") is not yes or contains(cp_tcfr_keys, "mac") is not yes then
-            give back tracker
-        end
-        if not is_list(tracker.entries) then
-            give back tracker
-        end
-        set cp_tcfr_entries to []
-        set cp_tcfr_i to 0
-        while cp_tcfr_i < length(tracker.entries)
-            set cp_tcfr_entry to tracker.entries[cp_tcfr_i]
-            if _cp_tracker_entry_valid(cp_tcfr_entry) is yes then
-                set cp_tcfr_entries to push(cp_tcfr_entries, {key_id: cp_tcfr_entry.key_id, nonce: cp_tcfr_entry.nonce, mac: cp_tcfr_entry.mac})
-            else
-                set cp_tcfr_entries to push(cp_tcfr_entries, cp_tcfr_entry)
-            end
-            set cp_tcfr_i to cp_tcfr_i + 1
-        end
-        give back {kind: tracker.kind, version: tracker.version, secret: tracker.secret, entries: cp_tcfr_entries, mac: tracker.mac}
+        // Fresh bounded structural copy for every result/error fallback,
+        // including malformed tracker shapes. Preserves value equality for
+        // existing diagnostics while guaranteeing no container aliasing.
+        give back _cp_copy_value_bounded(tracker, 0)
     end
 
     to _cp_tracked_result_shape_exact(result, require_mac)
@@ -6393,7 +7069,10 @@ module crypto_chacha20_poly1305
             give back ""
         end
         set cp_trmw_canonical to _cp_tracked_result_canonical(result, cp_trmw_shape)
-        if not is_text(cp_trmw_canonical) or cp_trmw_canonical is "" or length(cp_trmw_canonical) > 200000 then
+        if not is_text(cp_trmw_canonical) then
+            give back ""
+        end
+        if cp_trmw_canonical is "" or length(cp_trmw_canonical) > 200000 then
             give back ""
         end
         set cp_trmw_key to []
@@ -6436,13 +7115,14 @@ module crypto_chacha20_poly1305
         // Returns a FRESH canonical record carrying result_mac without ever
         // mutating or writing into the caller-supplied record. Unknown/extra
         // fields are dropped during canonical rebuild; malformed results with
-        // insufficient shape are returned untouched (no mutation, no signing).
+        // insufficient shape are returned as fresh bounded copies (no mutation,
+        // no signing, no container aliasing).
         if not is_record(result) then
-            give back result
+            give back _cp_tracker_copy_for_result(result)
         end
         set cp_tram_keys to keys(result)
         if not is_list(cp_tram_keys) then
-            give back result
+            give back _cp_tracker_copy_for_result(result)
         end
         set cp_tram_shape to ""
         if contains(cp_tram_keys, "ok") is yes and contains(cp_tram_keys, "tracker") is yes and contains(cp_tram_keys, "error_code") is yes and contains(cp_tram_keys, "error") is yes and contains(cp_tram_keys, "ciphertext") is yes and contains(cp_tram_keys, "tag") is yes then
@@ -6455,7 +7135,7 @@ module crypto_chacha20_poly1305
             end
         end
         if cp_tram_shape is "" then
-            give back result
+            give back _cp_tracker_copy_for_result(result)
         end
         set cp_tram_unsigned to _cp_tracked_result_rebuild(result, cp_tram_shape, no, "")
         set cp_tram_mac to ""
@@ -6473,19 +7153,23 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_trusted_store_result_error(code, detail, tracker)
-        give back {ok: no, sealed: [], ciphertext: [], tag: [], tracker: tracker, error_code: code, error: detail}
+        give back {ok: no, sealed: [], ciphertext: [], tag: [], tracker: _cp_tracker_copy_for_result(tracker), error_code: code, error: detail}
     end
 
-    to _cp_trusted_store_record_result(result, contract)
+    to _cp_trusted_store_record_result_with_snapshot(result, contract, cached_snapshot)
         // Validate contract and complete canonical result/tracker authenticity
         // inside this seam. Malformed/unauthenticated/extra-field results fail
         // closed without mutating the adapter and without returning aliases of
         // caller-supplied records. Consumed entries are CAS-recorded in the
-        // caller-supplied durable adapter for both successful results and
+        // registry-bound durable adapter for both successful results and
         // post-registration failure results so rollback replay is blocked even
         // when the tracked API returned an error after consuming a nonce.
         if _cp_trusted_store_contract_valid(contract) is not yes then
             give back _cp_trusted_store_result_error("trusted_store_contract_required", "a valid adapter-bound trusted-store contract token is required", [])
+        end
+        set cp_tsrr_adapter to _cp_trusted_store_adapter_for_contract(contract)
+        if not is_record(cp_tsrr_adapter) then
+            give back _cp_trusted_store_result_error("trusted_store_contract_required", "trusted-store bound adapter registration is unavailable", [])
         end
         if not is_record(result) then
             give back _cp_trusted_store_result_error("invalid_result", "trusted-store result must be a record", [])
@@ -6553,14 +7237,33 @@ module crypto_chacha20_poly1305
         if cp_tsrr_pair is "" then
             give back _cp_trusted_store_result_error("invalid_tracker", "trusted-store result replay identity is malformed", [])
         end
-        set cp_tsrr_snapshot to _cp_trusted_store_adapter_read(contract.adapter)
-        if not is_record(cp_tsrr_snapshot) or cp_tsrr_snapshot.ok is not yes then
+        set cp_tsrr_snapshot to cached_snapshot
+        set cp_tsrr_cached_ok to no
+        if is_record(cp_tsrr_snapshot) then
+            if cp_tsrr_snapshot.ok is yes then
+                if is_list(cp_tsrr_snapshot.entries) then
+                    if length(cp_tsrr_snapshot.entries) <= _CP_TRUSTED_STORE_ADAPTER_MAX_ENTRIES then
+                        set cp_tsrr_cached_ok to yes
+                    end
+                end
+            end
+        end
+        if cp_tsrr_cached_ok is not yes then
+            set cp_tsrr_snapshot to _cp_trusted_store_adapter_read(cp_tsrr_adapter)
+        end
+        set cp_tsrr_snapshot_ok to no
+        if is_record(cp_tsrr_snapshot) then
+            if cp_tsrr_snapshot.ok is yes then
+                set cp_tsrr_snapshot_ok to yes
+            end
+        end
+        if cp_tsrr_snapshot_ok is not yes then
             give back _cp_trusted_store_result_error("trusted_store_adapter_required", "trusted-store adapter snapshot is unavailable", result.tracker)
         end
         if _cp_trusted_store_ledger_entry_contains(cp_tsrr_snapshot.entries, cp_tsrr_pair) is yes then
             give back _cp_trusted_store_result_error("nonce_reuse", "nonce reuse rejected: trusted-store rollback adapter already recorded this key/nonce pair", result.tracker)
         end
-        set cp_tsrr_applied to _cp_trusted_store_adapter_cas(contract.adapter, cp_tsrr_snapshot.version, cp_tsrr_snapshot.entries, cp_tsrr_pair, contract.contract_id)
+        set cp_tsrr_applied to _cp_trusted_store_adapter_cas(cp_tsrr_adapter, cp_tsrr_snapshot.version, cp_tsrr_snapshot.entries, cp_tsrr_pair, contract.contract_id)
         if not is_record(cp_tsrr_applied) or cp_tsrr_applied.ok is not yes then
             set cp_tsrr_code to "tracker_limit"
             set cp_tsrr_detail to "trusted-store adapter CAS could not record consumed nonce"
@@ -6572,7 +7275,26 @@ module crypto_chacha20_poly1305
             end
             give back _cp_trusted_store_result_error(cp_tsrr_code, cp_tsrr_detail, result.tracker)
         end
+        // Read back the durable store once after CAS: a lying/stateless fake
+        // adapter that acknowledges writes without persisting the exact new
+        // monotonic version and prefix must fail closed.
+        set cp_tsrr_post to _cp_trusted_store_adapter_read(cp_tsrr_adapter)
+        set cp_tsrr_post_ok to no
+        if is_record(cp_tsrr_post) then
+            if cp_tsrr_post.ok is yes then
+                if _cp_trusted_store_adapter_cas_valid(cp_tsrr_post, cp_tsrr_snapshot.version, cp_tsrr_snapshot.entries, cp_tsrr_pair) is yes then
+                    set cp_tsrr_post_ok to yes
+                end
+            end
+        end
+        if cp_tsrr_post_ok is not yes then
+            give back _cp_trusted_store_result_error("trusted_store_conflict", "trusted-store adapter CAS was not durably visible on post-write readback", result.tracker)
+        end
         give back _cp_tracked_result_rebuild(result, cp_tsrr_shape, yes, result.result_mac)
+    end
+
+    to _cp_trusted_store_record_result(result, contract)
+        give back _cp_trusted_store_record_result_with_snapshot(result, contract, nothing)
     end
 
     to _cp_tracked_encrypt_error(error)
@@ -6659,7 +7381,9 @@ module crypto_chacha20_poly1305
     to _cp_tracked_result_tracker(result, fallback_tracker)
         // Never trust an unauthenticated caller-supplied result.tracker:
         // only accept records whose shape and process-keyed header MAC verify.
-        // Malformed/non-record results and forged trackers fall back safely.
+        // Malformed/non-record results and forged trackers fall back safely to
+        // a fresh bounded copy of the fallback so no result aliases caller
+        // supplied containers.
         set cp_trt_return to fallback_tracker
         try
             if is_record(result) then
@@ -6676,7 +7400,7 @@ module crypto_chacha20_poly1305
         catch cp_trt_problem
             set cp_trt_return to fallback_tracker
         end
-        give back cp_trt_return
+        give back _cp_tracker_copy_for_result(cp_trt_return)
     end
 
     to _cp_tracked_finalize_seal(result, fallback_tracker)
@@ -6935,25 +7659,25 @@ module crypto_chacha20_poly1305
 
     to chacha20_poly1305_enforced_tracked_seal(tracker, key, nonce, plaintext, aad, non_production_ack, contract)
         // Enforced trusted-store contract wrapper: requires a valid
-        // adapter-bound contract token, verifies the caller-supplied durable
-        // adapter snapshot, and CAS-records the consumed key+nonce identity so
-        // replay fails closed across trackers/contracts/processes sharing it.
-        set cp_etse_guard to _cp_trusted_store_enforced_guard(tracker, key, nonce, contract, non_production_ack)
-        if is_record(cp_etse_guard) then
-            give back {ok: no, sealed: [], ciphertext: [], tag: [], tracker: tracker, error_code: cp_etse_guard.error_code, error: cp_etse_guard.error}
+        // registry-bound contract token, validates one bounded durable adapter
+        // snapshot, and CAS-records the consumed key+nonce identity so replay
+        // fails closed across trackers/contracts/processes sharing it.
+        set cp_etse_guard to _cp_trusted_store_enforced_guard_detail(tracker, key, nonce, contract, non_production_ack)
+        if cp_etse_guard.ok is not yes then
+            give back {ok: no, sealed: [], ciphertext: [], tag: [], tracker: _cp_tracker_copy_for_result(tracker), error_code: cp_etse_guard.error_code, error: cp_etse_guard.error}
         end
         set cp_etse_result to chacha20_poly1305_tracked_seal(tracker, key, nonce, plaintext, aad, non_production_ack)
-        give back _cp_trusted_store_record_result(cp_etse_result, contract)
+        give back _cp_trusted_store_record_result_with_snapshot(cp_etse_result, contract, cp_etse_guard.snapshot)
     end
 
     to chacha20_poly1305_enforced_tracked_encrypt(tracker, key, nonce, plaintext, aad, non_production_ack, contract)
         // Adapter-bound enforced wrapper matching enforced_tracked_seal.
-        set cp_etee_guard to _cp_trusted_store_enforced_guard(tracker, key, nonce, contract, non_production_ack)
-        if is_record(cp_etee_guard) then
-            give back {ok: no, ciphertext: [], tag: [], tracker: tracker, error_code: cp_etee_guard.error_code, error: cp_etee_guard.error}
+        set cp_etee_guard to _cp_trusted_store_enforced_guard_detail(tracker, key, nonce, contract, non_production_ack)
+        if cp_etee_guard.ok is not yes then
+            give back {ok: no, ciphertext: [], tag: [], tracker: _cp_tracker_copy_for_result(tracker), error_code: cp_etee_guard.error_code, error: cp_etee_guard.error}
         end
         set cp_etee_result to chacha20_poly1305_tracked_encrypt(tracker, key, nonce, plaintext, aad, non_production_ack)
-        give back _cp_trusted_store_record_result(cp_etee_result, contract)
+        give back _cp_trusted_store_record_result_with_snapshot(cp_etee_result, contract, cp_etee_guard.snapshot)
     end
 
     to chacha20_poly1305_encrypt_unique(key, plaintext, aad, non_production_ack)
@@ -7117,6 +7841,7 @@ module crypto_chacha20_poly1305
                 module_secret_init_fail_closed: yes,
                 module_secret_requires_distinct_valid_uuid_v4_samples: yes,
                 module_secret_digest_validated_before_acceptance: yes,
+                module_secret_transition_requires_bound_initialized_state: yes,
                 unique_nonce_apis_require_and_return_generator_state: no,
                 unique_nonce_apis_stateless: yes,
                 unique_nonce_apis_mint_os_csprng_nonce_and_return_it: yes,
@@ -7166,6 +7891,16 @@ module crypto_chacha20_poly1305
                 trusted_store_contract_enforced: yes,
                 trusted_store_contract_process_bound: yes,
                 trusted_store_contract_capabilities: _cp_copy_list(_cp_trusted_store_caps),
+                trusted_store_adapter_registry_process_bound: yes,
+                trusted_store_adapter_registry_max_contracts: _CP_TRUSTED_STORE_REGISTRY_MAX_CONTRACTS,
+                trusted_store_adapter_registry_bound_instance: yes,
+                trusted_store_adapter_swap_ignored_or_rejected: yes,
+                trusted_store_adapter_snapshot_max_entries: _CP_TRUSTED_STORE_ADAPTER_MAX_ENTRIES,
+                trusted_store_adapter_snapshot_bounded: yes,
+                trusted_store_adapter_version_max_safe_integer: CP_MAX_SAFE_INT,
+                trusted_store_adapter_version_bounded_to_safe_integer: yes,
+                trusted_store_adapter_snapshot_cached_per_operation: yes,
+                trusted_store_adapter_cas_postwrite_readback_verified: yes,
                 enforced_apis_adapter_backed_rollback_ledger: yes,
                 enforced_apis_process_local_rollback_ledger: no,
                 enforced_apis_process_local_rollback_ledger_max: _CP_TRUSTED_STORE_LEDGER_MAX,
