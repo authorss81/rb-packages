@@ -92,6 +92,34 @@ test "sys_syslog_parse: unterminated structured data is bounded and low confiden
     expect parsed.severity_name to be nothing
 end
 
+test "sys_syslog_parse: malformed structured-data diagnostics cap unquoted runs"
+    import sys_syslog_parse to S
+    set long_sd_token to "a"
+    while length(long_sd_token) < 40
+        set long_sd_token to long_sd_token + long_sd_token
+    end
+    set long_sd_token to text.slice(long_sd_token, 0, 40)
+    set cases to [
+        "<34>1 2024-01-02T03:04:05Z host app - - [" + long_sd_token + "SECRET",
+        "<34>1 2024-01-02T03:04:05Z host app - - [" + long_sd_token + "SECRET TAIL",
+        "<34>1 2024-01-02T03:04:05Z host app - - [a k=\"SECRET TAIL",
+        "<34>1 2024-01-02T03:04:05Z host app - - [SECRET" + long_sd_token
+    ]
+    for each candidate in cases
+        set parsed to S.parse_rfc5424(candidate)
+        expect parsed.ok to be no
+        expect is_text(parsed.structured_data_diagnostic) to be yes
+        expect text.starts_with(parsed.structured_data_diagnostic, "[") to be yes
+        expect length(parsed.structured_data_diagnostic) <= 33 to be yes
+        expect contains(parsed.structured_data_diagnostic, "SECRET") to be no
+        expect contains(to_text(parsed.structured_data_diagnostic_safe), "SECRET") to be no
+        expect length(to_text(parsed.structured_data_diagnostic_safe)) <= 33 to be yes
+        expect parsed.structured_data to be nothing
+        expect parsed.structured_data_raw to be nothing
+        expect parsed.message to be nothing
+    end
+end
+
 test "sys_syslog_parse: Egyptian Hieroglyph Format Controls U+13430-U+13455 fail closed"
     import sys_syslog_parse to S
     set controls to ["𓐰", "𓐿", "𓑀", "𓑕"]

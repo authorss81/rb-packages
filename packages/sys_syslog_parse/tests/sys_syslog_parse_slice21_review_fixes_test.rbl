@@ -67,6 +67,13 @@ test "slice21: severity_of/facility_of validate canonical headers without full p
     expect S.facility_of("<34>1 bad-timestamp host app - - - " + body) is nothing to be yes
     expect S.severity_of("<34>Oct 11 22:14:15host app: " + body) is nothing to be yes
     expect S.facility_of("<34>Oct 11 22:14:15host app: " + body) is nothing to be yes
+    // Short malformed headers must fail closed identically to full parsing.
+    set short_bad to ["<34> garbage", "<34> XYZ 31 23:59:59 host app: SECRET", "<34>1 bad-timestamp host app - - - SECRET"]
+    for each candidate in short_bad
+        expect S.parse_syslog(candidate).ok to be no
+        expect S.severity_of(candidate) is nothing to be yes
+        expect S.facility_of(candidate) is nothing to be yes
+    end
 end
 test "slice21: oversized byte-list scan cost is bounded regardless of tail length"
     import sys_syslog_parse to S

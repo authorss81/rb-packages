@@ -2152,7 +2152,14 @@ module sys_syslog_parse
                 set ssp_ps_chars to ssp_ps_chars + 1
                 if not ssp_ps_safe_locked then
                     if ssp_ps_b >= 33 and ssp_ps_b <= 126 and ssp_ps_b is not 34 and ssp_ps_b is not 61 and ssp_ps_b is not 93 then
-                        set ssp_ps_safe_chars to ssp_ps_chars
+                        if ssp_ps_chars <= 1 + SSP_MAX_SD_NAME then
+                            set ssp_ps_safe_chars to ssp_ps_chars
+                        else
+                            // Unquoted SD-ID run exceeds the 32-character cap:
+                            // fail closed to the leading '[' structural prefix.
+                            set ssp_ps_safe_chars to 1
+                            set ssp_ps_safe_locked to yes
+                        end
                     else
                         set ssp_ps_safe_locked to yes
                     end
@@ -3414,15 +3421,8 @@ module sys_syslog_parse
                 end
                 give back ssp_ppi_out
             end
-            if _ssp_utf8_bytes_exceed(value, SSP_MAX_PRIORITY_TEXT) then
-                give back ssp_ppi_out
-            end
-            set ssp_ppi_rest to text.trim(text.slice(value, ssp_ppi_probe.next + 1, length(value) - ssp_ppi_probe.next - 1))
-            if length(ssp_ppi_rest) is 0 then
-                give back ssp_ppi_out
-            end
-            set ssp_ppi_out.ok to yes
-            set ssp_ppi_out.value to ssp_ppi_probe.value
+            // A space after '>' requires a valid timestamp/canonical header;
+            // never accept arbitrary short malformed tails.
             give back ssp_ppi_out
         end
         if ssp_ppi_sep is "1" and ssp_ppi_probe.next + 1 < length(value) then

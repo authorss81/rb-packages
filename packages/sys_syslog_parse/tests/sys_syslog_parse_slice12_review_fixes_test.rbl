@@ -10,9 +10,11 @@ test "slice12: priority helper caps count UTF-8 bytes, not characters"
     set over_cap to S.parse_priority("<34>" + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji)
     expect over_cap.ok to be no
     expect contains(to_text(over_cap.error), "priority input is too long") to be yes
+    // Non-canonical short tails after "<pri> " must fail closed regardless
+    // of the 64-byte helper budget.
     set prefix_exact_64 to "<34> " + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + "abc"
-    expect S.severity_of(prefix_exact_64) to be 2
-    expect S.facility_of(prefix_exact_64) to be 4
+    expect S.severity_of(prefix_exact_64) to be nothing
+    expect S.facility_of(prefix_exact_64) to be nothing
     set prefix_65 to "<34> " + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji + emoji
     expect S.severity_of(prefix_65) to be nothing
     expect S.facility_of(prefix_65) to be nothing
