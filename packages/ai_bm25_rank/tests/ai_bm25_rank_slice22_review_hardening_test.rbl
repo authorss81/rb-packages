@@ -46,6 +46,7 @@ test "slice22: malformed UTF-8 list tokens fail closed before normalization"
     catch problem
         set bad_constructible to no
     end
+    set branch_checked to no
     if bad_constructible then
         set caught_query to no
         set msg_query to ""
@@ -79,6 +80,7 @@ test "slice22: malformed UTF-8 list tokens fail closed before normalization"
         end
         expect caught_stop to be yes
         expect contains(msg_stop, "valid UTF-8") to be yes
+        set branch_checked to yes
     else
         // Runtime boundary rejects invalid UTF-8 bytes; fail-closed is enforced.
         set runtime_rejected to no
@@ -88,7 +90,9 @@ test "slice22: malformed UTF-8 list tokens fail closed before normalization"
             set runtime_rejected to yes
         end
         expect runtime_rejected to be yes
+        set branch_checked to yes
     end
+    expect branch_checked to be yes
 end
 
 test "slice22: combining marks in table normalize without false unsupported-mark rejection"

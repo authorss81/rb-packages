@@ -1628,17 +1628,22 @@ module ai_bm25_rank
                         set bm25_ntw_canonical_len to BM25_MAX_NORMALIZED_TOKEN_CHARS
                     end
                 end
+                // Simple lowercase expansion (U+0130 -> i + combining dot)
+                // yields already-decomposed output code points, so it expands
+                // the mark-sorting length but does not contribute new code
+                // points to the worst-case NFD expansion ceiling above.
+                set bm25_ntw_mark_len to bm25_ntw_canonical_len
                 if bm25_ntw_lower_expands then
-                    set bm25_ntw_canonical_len to bm25_ntw_canonical_len * BM25_MAX_LOWERCASE_EXPANSION
-                    if bm25_ntw_canonical_len > BM25_MAX_NORMALIZED_TOKEN_CHARS then
-                        set bm25_ntw_canonical_len to BM25_MAX_NORMALIZED_TOKEN_CHARS
+                    set bm25_ntw_mark_len to bm25_ntw_mark_len * BM25_MAX_LOWERCASE_EXPANSION
+                    if bm25_ntw_mark_len > BM25_MAX_NORMALIZED_TOKEN_CHARS then
+                        set bm25_ntw_mark_len to BM25_MAX_NORMALIZED_TOKEN_CHARS
                     end
                 end
                 // The raw code point is already charged by the base/table
                 // rates; NFD expands at most BM25_MAX_NFD_EXPANSION code
                 // points, so charge only the additional expansion slots.
                 set bm25_ntw_work to bm25_ntw_work + bm25_ntw_canonical_len * (BM25_MAX_NFD_EXPANSION - 1) * BM25_NORMALIZE_EXPANDED_OPS_PER_CHAR
-                set bm25_ntw_work to bm25_ntw_work + bm25_ntw_canonical_len * BM25_MARK_SORT_OPS_PER_CHAR
+                set bm25_ntw_work to bm25_ntw_work + bm25_ntw_mark_len * BM25_MARK_SORT_OPS_PER_CHAR
             end
         end
         give back bm25_ntw_work
@@ -1674,12 +1679,13 @@ module ai_bm25_rank
     // document cannot perform up to a full document of extra comparisons
     // before the end-of-document check rejects it.
     set _bm25_guard_stop_budget to to(checks, chars, cost)
-        set bm25_gsb_cells to _bm25_stop_lookup_cells(cost)
-        if checks * bm25_gsb_cells > BM25_MAX_WORK_CELLS then
-            _bm25_fail("stopword filtering requires more than " + to_text(BM25_MAX_WORK_CELLS) + " comparisons")
-        end
-        if chars > BM25_MAX_COMPARE_CHARS then
-            _bm25_fail("stopword filtering requires more than " + to_text(BM25_MAX_COMPARE_CHARS) + " byte comparisons")
+        if cost > 0 then
+            if checks * (cost + 4) > BM25_MAX_WORK_CELLS then
+                _bm25_fail("stopword filtering requires more than " + to_text(BM25_MAX_WORK_CELLS) + " comparisons")
+            end
+            if chars > BM25_MAX_COMPARE_CHARS then
+                _bm25_fail("stopword filtering requires more than " + to_text(BM25_MAX_COMPARE_CHARS) + " byte comparisons")
+            end
         end
         give back nothing
     end
@@ -1897,6 +1903,77 @@ module ai_bm25_rank
         give back regex.is_match(value, "[^\\pL\\pN\\pM]")
     end
 
+    // Extract the ordered delimiter subsequence of a string. Comparing the
+    // delimiter subsequences of the raw and normalized forms detects any
+    // delimiter synthesized or transformed by compatibility folding (for
+    // example U+037A expanding to a space) while leaving raw-delimiter list
+    // tokens atomic under the default policy.
+    set _bm25_split_delimiter_signature to to(value)
+        give back regex.replace(value, "[\\pL\\pN\\pM]", "")
+    end
+
+    set _bm25_has_synthesized_split_delimiter to to(raw_item, clean)
+        if not _bm25_has_split_delimiter(clean) then
+            give back no
+        end
+        if not _bm25_has_split_delimiter(raw_item) then
+            give back yes
+        end
+        give back _bm25_split_delimiter_signature(raw_item) is not _bm25_split_delimiter_signature(clean)
+    end
+
+    set _bm25_should_split_delimiters to to(raw_item, clean, prepared)
+        if not _bm25_has_split_delimiter(clean) then
+            give back no
+        end
+        if prepared.split_delimiters is yes then
+            give back yes
+        end
+        if _bm25_has_synthesized_split_delimiter(raw_item, clean) then
+            give back yes
+        end
+        give back no
+    end
+
+    // Upper bound on post-normalization stopword checks for one token before
+    // the policy path runs. A token expanded into delimiter pieces checks at
+    // most one stopword per piece (and no more than the eight-piece cap).
+    set _bm25_policy_stop_check_count to to(raw_item, clean, prepared)
+        if prepared.stop_count is 0 or clean is "" then
+            give back 0
+        end
+        if _bm25_should_split_delimiters(raw_item, clean, prepared) then
+            set bm25_pscc_collapsed to text.trim(regex.replace(clean, SPLIT_PATTERN, " "))
+            if bm25_pscc_collapsed is "" then
+                give back 0
+            end
+            set bm25_pscc_count to text.count(bm25_pscc_collapsed, " ") + 1
+            if bm25_pscc_count > 8 then
+                give back 8
+            end
+            give back bm25_pscc_count
+        end
+        give back 1
+    end
+
+    // Precompute the actual post-normalization stopword charge for one raw
+    // token. The raw token's normalized byte bound safely covers every
+    // expanded piece; callers cache this record per distinct raw token so
+    // repeated occurrences avoid repeating regex/byte-bound work.
+    set _bm25_policy_stop_charge to to(raw_item, clean, prepared)
+        if prepared.stop_count is 0 then
+            give back {checks: 0, chars: 0}
+        end
+        set bm25_psc_checks to _bm25_policy_stop_check_count(raw_item, clean, prepared)
+        if bm25_psc_checks is 0 then
+            give back {checks: 0, chars: 0}
+        end
+        give back {
+            checks: bm25_psc_checks,
+            chars: _bm25_stop_raw_token_work_k(raw_item, prepared, bm25_psc_checks)
+        }
+    end
+
     set _bm25_expand_list_stop_parts to to(clean, prepared, force)
         set bm25_elp_result to {split: no, terms: []}
         if prepared.split_delimiters is no and force is no then
@@ -1971,18 +2048,10 @@ module ai_bm25_rank
         if clean is "" then
             give back bm25_npt_terms
         end
-        if _bm25_has_split_delimiter(clean) then
-            set bm25_npt_force_split to no
-            if prepared.split_delimiters is yes then
-                set bm25_npt_force_split to yes
-            else if not _bm25_has_split_delimiter(raw_item) then
-                set bm25_npt_force_split to yes
-            end
-            if bm25_npt_force_split then
-                set bm25_npt_expanded to _bm25_expand_list_stop_parts(clean, prepared, yes)
-                if bm25_npt_expanded.split then
-                    give back bm25_npt_expanded.terms
-                end
+        if _bm25_should_split_delimiters(raw_item, clean, prepared) then
+            set bm25_npt_expanded to _bm25_expand_list_stop_parts(clean, prepared, yes)
+            if bm25_npt_expanded.split then
+                give back bm25_npt_expanded.terms
             end
         end
         set bm25_npt_keep to no
@@ -2019,12 +2088,14 @@ module ai_bm25_rank
         give back bm25_npt_terms
     end
 
-    set _bm25_terms_from_raw to to(raw, prepared)
+    set _bm25_terms_from_raw to to(raw, prepared, budget)
         set bm25_tp_out to []
         set bm25_tp_cache to collections.defaultdict(no)
         set bm25_tp_cache_size to 0
         set bm25_tp_last_raw to nothing
         set bm25_tp_last_result to nothing
+        set bm25_tp_checks to budget.stop_checks
+        set bm25_tp_chars to budget.stop_chars
         for each bm25_tp_item in raw
             _bm25_guard_token_chars(bm25_tp_item, "text token")
             if bm25_tp_item is bm25_tp_last_raw then
@@ -2043,8 +2114,14 @@ module ai_bm25_rank
                     if bm25_tp_token is not "" then
                         _bm25_guard_normalized_token_chars(bm25_tp_token, "text token")
                     end
+                    set bm25_tp_charge to _bm25_policy_stop_charge(bm25_tp_item, bm25_tp_token, prepared)
                     set bm25_tp_terms to _bm25_normalized_policy_terms(bm25_tp_item, bm25_tp_token, prepared)
-                    set bm25_tp_cached_result to {terms: bm25_tp_terms}
+                    set bm25_tp_cached_result to {
+                        terms: bm25_tp_terms,
+                        token: bm25_tp_token,
+                        stop_checks: bm25_tp_charge.checks,
+                        stop_chars: bm25_tp_charge.chars
+                    }
                     if bm25_tp_cache_size < 4096 then
                         set bm25_tp_cache to collections.put(bm25_tp_cache, _bm25_cache_key(bm25_tp_item), bm25_tp_cached_result)
                         set bm25_tp_cache_size to bm25_tp_cache_size + 1
@@ -2053,11 +2130,24 @@ module ai_bm25_rank
                 set bm25_tp_last_raw to bm25_tp_item
                 set bm25_tp_last_result to bm25_tp_cached_result
             end
+            if bm25_tp_cached_result.stop_checks > 0 then
+                set bm25_tp_checks to bm25_tp_checks + bm25_tp_cached_result.stop_checks
+                set bm25_tp_chars to bm25_tp_chars + bm25_tp_cached_result.stop_chars
+                _bm25_guard_stop_budget(bm25_tp_checks, bm25_tp_chars, prepared.stop_cost)
+            end
             for each bm25_tp_term in bm25_tp_cached_result.terms
                 append("bm25_tp_out", bm25_tp_term)
             end
         end
-        give back bm25_tp_out
+        give back {
+            terms: bm25_tp_out,
+            budget: {
+                norm: budget.norm,
+                stop_checks: bm25_tp_checks,
+                stop_chars: bm25_tp_chars,
+                compare: budget.compare
+            }
+        }
     end
 
     set _bm25_terms_prepared_budgeted to to(value, prepared, budget)
@@ -2072,8 +2162,11 @@ module ai_bm25_rank
                 end
             end
         end
-        set bm25_tprep_checks to budget.stop_checks
-        set bm25_tprep_chars to budget.stop_chars
+        // Preflight rejects an upper-bound overrun before normalization, then
+        // the actual post-normalization policy path charges and guards every
+        // stopword lookup against the same cumulative budget.
+        set bm25_tprep_pre_checks to budget.stop_checks
+        set bm25_tprep_pre_chars to budget.stop_chars
         if prepared.stop_count > 0 then
             set bm25_tprep_last_raw to nothing
             set bm25_tprep_last_k to 0
@@ -2085,29 +2178,30 @@ module ai_bm25_rank
                     set bm25_tprep_last_raw to bm25_tprep_token
                     set bm25_tprep_last_k to bm25_tprep_k
                 end
-                set bm25_tprep_checks to bm25_tprep_checks + bm25_tprep_k
-                set bm25_tprep_chars to bm25_tprep_chars + _bm25_stop_raw_token_work_k(bm25_tprep_token, prepared, bm25_tprep_k)
+                set bm25_tprep_pre_checks to bm25_tprep_pre_checks + bm25_tprep_k
+                set bm25_tprep_pre_chars to bm25_tprep_pre_chars + _bm25_stop_raw_token_work_k(bm25_tprep_token, prepared, bm25_tprep_k)
             end
         end
         set bm25_tprep_cells to _bm25_stop_lookup_cells(prepared.stop_cost)
-        if bm25_tprep_checks * bm25_tprep_cells > BM25_MAX_WORK_CELLS then
+        if bm25_tprep_pre_checks * bm25_tprep_cells > BM25_MAX_WORK_CELLS then
             _bm25_fail("stopword filtering requires more than " + to_text(BM25_MAX_WORK_CELLS) + " comparisons")
         end
-        if bm25_tprep_chars > BM25_MAX_COMPARE_CHARS then
+        if bm25_tprep_pre_chars > BM25_MAX_COMPARE_CHARS then
             _bm25_fail("stopword filtering requires more than " + to_text(BM25_MAX_COMPARE_CHARS) + " byte comparisons")
         end
-        set bm25_tprep_terms to _bm25_terms_from_raw(bm25_tprep_raw, prepared)
+        set bm25_tprep_res to _bm25_terms_from_raw(bm25_tprep_raw, prepared, {
+            norm: bm25_tprep_norm,
+            stop_checks: budget.stop_checks,
+            stop_chars: budget.stop_chars,
+            compare: budget.compare
+        })
+        set bm25_tprep_terms to bm25_tprep_res.terms
         if length(bm25_tprep_terms) > BM25_MAX_TOKENS then
             _bm25_fail("text must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
         end
         give back {
             terms: bm25_tprep_terms,
-            budget: {
-                norm: bm25_tprep_norm,
-                stop_checks: bm25_tprep_checks,
-                stop_chars: bm25_tprep_chars,
-                compare: budget.compare
-            }
+            budget: bm25_tprep_res.budget
         }
     end
 
@@ -2440,6 +2534,11 @@ module ai_bm25_rank
                     set bm25_d_norm_chars to bm25_d_norm_chars + _bm25_normalize_work(bm25_d_raw, prepared.lower)
                     _bm25_guard_normalize_work(bm25_d_norm_chars)
                     if prepared.stop_count > 0 then
+                        // Early upper-bound preflight; actual post-normalization
+                        // stopword work is charged and guarded incrementally by
+                        // _bm25_terms_from_raw below.
+                        set bm25_d_pre_stop_checks to bm25_d_stop_checks
+                        set bm25_d_pre_stop_chars to bm25_d_stop_chars
                         for each bm25_d_raw_token in bm25_d_raw
                             if bm25_d_raw_token is bm25_d_stop_last_raw then
                                 set bm25_d_raw_k to bm25_d_stop_last_k
@@ -2448,10 +2547,10 @@ module ai_bm25_rank
                                 set bm25_d_stop_last_raw to bm25_d_raw_token
                                 set bm25_d_stop_last_k to bm25_d_raw_k
                             end
-                            set bm25_d_stop_checks to bm25_d_stop_checks + bm25_d_raw_k
-                            set bm25_d_stop_chars to bm25_d_stop_chars + _bm25_stop_raw_token_work_k(bm25_d_raw_token, prepared, bm25_d_raw_k)
+                            set bm25_d_pre_stop_checks to bm25_d_pre_stop_checks + bm25_d_raw_k
+                            set bm25_d_pre_stop_chars to bm25_d_pre_stop_chars + _bm25_stop_raw_token_work_k(bm25_d_raw_token, prepared, bm25_d_raw_k)
                         end
-                        _bm25_guard_stop_budget(bm25_d_stop_checks, bm25_d_stop_chars, prepared.stop_cost)
+                        _bm25_guard_stop_budget(bm25_d_pre_stop_checks, bm25_d_pre_stop_chars, prepared.stop_cost)
                     end
                     set bm25_d_empty_doc to no
                 end
@@ -2494,18 +2593,6 @@ module ai_bm25_rank
                     if bm25_d_item_chars > BM25_MAX_INPUT_CHARS then
                         _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
                     end
-                    if prepared.stop_count > 0 then
-                        if bm25_d_token is bm25_d_stop_last_raw then
-                            set bm25_d_stop_k to bm25_d_stop_last_k
-                        else
-                            set bm25_d_stop_k to _bm25_stop_token_check_count(prepared, bm25_d_token)
-                            set bm25_d_stop_last_raw to bm25_d_token
-                            set bm25_d_stop_last_k to bm25_d_stop_k
-                        end
-                        set bm25_d_stop_checks to bm25_d_stop_checks + bm25_d_stop_k
-                        set bm25_d_stop_chars to bm25_d_stop_chars + _bm25_stop_raw_token_work_k(bm25_d_token, prepared, bm25_d_stop_k)
-                        _bm25_guard_stop_budget(bm25_d_stop_checks, bm25_d_stop_chars, prepared.stop_cost)
-                    end
                     // An empty raw token is valid UTF-8 and can never yield a
                     // kept term; skip normalization calls so large empty-token
                     // documents stay linear without per-token allocation.
@@ -2524,13 +2611,34 @@ module ai_bm25_rank
                             if bm25_d_cached_found.value is not no then
                                 set bm25_d_cached_result to bm25_d_cached_found.value
                             else
+                                // Early raw upper-bound preflight before any
+                                // normalization work on a new distinct token.
+                                // Repeated cached tokens charge their cached
+                                // post-normalization charge below exactly once
+                                // per occurrence.
+                                if prepared.stop_count > 0 then
+                                    if bm25_d_token is bm25_d_stop_last_raw then
+                                        set bm25_d_stop_k to bm25_d_stop_last_k
+                                    else
+                                        set bm25_d_stop_k to _bm25_stop_token_check_count(prepared, bm25_d_token)
+                                        set bm25_d_stop_last_raw to bm25_d_token
+                                        set bm25_d_stop_last_k to bm25_d_stop_k
+                                    end
+                                    _bm25_guard_stop_budget(bm25_d_stop_checks + bm25_d_stop_k, bm25_d_stop_chars + _bm25_stop_raw_token_work_k(bm25_d_token, prepared, bm25_d_stop_k), prepared.stop_cost)
+                                end
                                 set bm25_d_token_clean to _bm25_normalize_token(bm25_d_token, prepared.lower)
                                 set bm25_d_token_len to length(bm25_d_token_clean)
                                 if bm25_d_token_len > BM25_MAX_NORMALIZED_TOKEN_CHARS then
                                     _bm25_fail("corpus token must contain at most " + to_text(BM25_MAX_NORMALIZED_TOKEN_CHARS) + " characters")
                                 end
+                                set bm25_d_charge to _bm25_policy_stop_charge(bm25_d_token, bm25_d_token_clean, prepared)
                                 set bm25_d_terms_list to _bm25_normalized_policy_terms(bm25_d_token, bm25_d_token_clean, prepared)
-                                set bm25_d_cached_result to {terms: bm25_d_terms_list}
+                                set bm25_d_cached_result to {
+                                    terms: bm25_d_terms_list,
+                                    token: bm25_d_token_clean,
+                                    stop_checks: bm25_d_charge.checks,
+                                    stop_chars: bm25_d_charge.chars
+                                }
                                 if bm25_d_cache_size < 4096 then
                                     set bm25_d_cache to collections.put(bm25_d_cache, _bm25_cache_key(bm25_d_token), bm25_d_cached_result)
                                     set bm25_d_cache_size to bm25_d_cache_size + 1
@@ -2538,6 +2646,11 @@ module ai_bm25_rank
                             end
                             set bm25_d_last_raw to bm25_d_token
                             set bm25_d_last_result to bm25_d_cached_result
+                        end
+                        if bm25_d_cached_result.stop_checks > 0 then
+                            set bm25_d_stop_checks to bm25_d_stop_checks + bm25_d_cached_result.stop_checks
+                            set bm25_d_stop_chars to bm25_d_stop_chars + bm25_d_cached_result.stop_chars
+                            _bm25_guard_stop_budget(bm25_d_stop_checks, bm25_d_stop_chars, prepared.stop_cost)
                         end
                         for each bm25_d_term in bm25_d_cached_result.terms
                             append("bm25_d_terms", bm25_d_term)
@@ -2563,7 +2676,15 @@ module ai_bm25_rank
                     if bm25_d_raw_total > BM25_MAX_CORPUS_RAW_TOKENS then
                         _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_RAW_TOKENS) + " raw tokens")
                     end
-                    set bm25_d_terms to _bm25_terms_from_raw(bm25_d_raw, prepared)
+                    set bm25_d_terms_res to _bm25_terms_from_raw(bm25_d_raw, prepared, {
+                        norm: bm25_d_norm_chars,
+                        stop_checks: bm25_d_stop_checks,
+                        stop_chars: bm25_d_stop_chars,
+                        compare: budget.compare
+                    })
+                    set bm25_d_terms to bm25_d_terms_res.terms
+                    set bm25_d_stop_checks to bm25_d_terms_res.budget.stop_checks
+                    set bm25_d_stop_chars to bm25_d_terms_res.budget.stop_chars
                     if length(bm25_d_terms) > BM25_MAX_TOKENS then
                         _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                     end
@@ -3356,13 +3477,16 @@ module ai_bm25_rank
         if length(bm25_i_terms) > BM25_MAX_QUERY_TOKENS then
             _bm25_fail("idf term must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
         end
-        if not is_list(documents) then
-            _bm25_fail("documents must be a list of documents")
-        end
+        // Validate the term cardinality before the documents argument so an
+        // invalid first argument always wins precedence over a malformed
+        // second argument, matching score_doc/rank_corpus query-first order.
         if length(bm25_i_terms) is not 0 then
             if length(bm25_i_terms) is not 1 then
                 _bm25_fail("idf term must contain exactly one token")
             end
+        end
+        if not is_list(documents) then
+            _bm25_fail("documents must be a list of documents")
         end
         set bm25_i_docs_res to _bm25_documents_budgeted(documents, bm25_i_prepared, bm25_i_term_res.budget)
         set bm25_i_docs to bm25_i_docs_res.documents
@@ -3408,11 +3532,12 @@ module ai_bm25_rank
         set bm25_r_use_idf to _bm25_use_idf(bm25_r_opts)
         set bm25_r_limit to _bm25_limit(bm25_r_opts)
         set bm25_r_prepared to _bm25_prepare(bm25_r_opts)
-        // Validate every option before any corpus snapshot/size work so invalid
-        // option records fail closed with the same precedence as score_doc.
-        set bm25_r_corpus to _bm25_snapshot_corpus(corpus)
+        // Validate every option and the query before any corpus snapshot/size
+        // work so malformed inputs fail closed in argument order (options,
+        // query, corpus), matching score_doc's query/document/corpus order.
         set bm25_r_qres to _bm25_query_unique_budgeted(query, bm25_r_prepared, {norm: 0, stop_checks: 0, stop_chars: 0, compare: 0})
         set bm25_r_query to bm25_r_qres.terms
+        set bm25_r_corpus to _bm25_snapshot_corpus(corpus)
         // Retain a bounded non-ASCII mark-normalization allowance so an
         // existing large combining-mark query plus its corpus stays within the
         // shared request budget while ASCII workloads share it exactly. Apply

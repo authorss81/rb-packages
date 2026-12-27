@@ -182,6 +182,7 @@ test "slice10 review: package APIs reject malformed UTF-8 inputs when constructi
         [255]
     ]
     set checked to 0
+    set rejected_at_construction to 0
     for each seq in bad_sequences
         set invalid to nothing
         set can_make to no
@@ -190,6 +191,7 @@ test "slice10 review: package APIs reject malformed UTF-8 inputs when constructi
             set can_make to yes
         catch problem
             set can_make to no
+            set rejected_at_construction to rejected_at_construction + 1
         end
         if can_make then
             set caught to 0
@@ -222,9 +224,10 @@ test "slice10 review: package APIs reject malformed UTF-8 inputs when constructi
             set checked to checked + 1
         end
     end
-    // Runtime may reject malformed construction; in that case package-level
-    // validation is still exercised by the explicit guard paths below.
-    expect checked >= 0 to be yes
+    // Every malformed sequence must either be refused at construction or be
+    // caught by all five package routes; no sequence may silently skip both.
+    expect checked + rejected_at_construction to be length(bad_sequences)
+    expect length(bad_sequences) to be 13
 
     // Package-level rejection on malformed text-shaped inputs that survive as
     // strings in this runtime is exercised through full-input validation before

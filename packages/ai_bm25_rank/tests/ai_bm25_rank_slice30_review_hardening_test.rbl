@@ -124,6 +124,7 @@ test "slice30: corpus list-token UTF-8 validation precedes normalization work"
     catch problem
         set constructed to no
     end
+    set branch_checked to no
     if constructed then
         set caught to no
         set message to ""
@@ -162,6 +163,7 @@ test "slice30: corpus list-token UTF-8 validation precedes normalization work"
         expect caught_budget to be yes
         expect contains(msg_budget, "valid UTF-8") to be yes
         expect contains(msg_budget, "normalization requires more than") to be no
+        set branch_checked to yes
     else
         // The runtime refuses to construct malformed text. Still pin the
         // package preflight ordering using valid non-ASCII tokens near the
@@ -198,5 +200,7 @@ test "slice30: corpus list-token UTF-8 validation precedes normalization work"
             set runtime_rejected to yes
         end
         expect runtime_rejected to be yes
+        set branch_checked to yes
     end
+    expect branch_checked to be yes
 end

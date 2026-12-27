@@ -7,6 +7,7 @@ test "slice38: reserved field-name set is snapshotted per call"
     // injective escaped fallback, including repeated calls with normal calls
     // interleaved between them.
     set round to 0
+    set completed_rounds to 0
     while round < 3
         set counts to B.term_freq(["constructor", "constructor", "__proto__", "toString", "_hidden", "Cat"], {lowercase: no})
         set actual_keys to keys(counts)
@@ -32,8 +33,10 @@ test "slice38: reserved field-name set is snapshotted per call"
             expect text.slice(export_key, 0, 1) to be "x"
             expect collections.field(export_counts, export_key) to be 1
         end
+        set completed_rounds to completed_rounds + 1
         set round to round + 1
     end
+    expect completed_rounds to be 3
 end
 
 test "slice38: malformed host-string conversion fails closed on every route"
