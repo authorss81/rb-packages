@@ -58,3 +58,23 @@ test "evaluate handles nested function calls"
     import math_expr_ast as ex
     expect ex.evaluate("abs(min(-9, -3))", {}).value to be 9
 end
+test "adversarial: modulo by zero fails closed"
+    import math_expr_ast as ex
+    expect ex.evaluate("5 % 0", {}).ok to be no
+end
+test "adversarial: malformed multiple-dot number literal fails compile"
+    import math_expr_ast as ex
+    expect ex.compile("1.2.3").ok to be no
+end
+test "adversarial: misplaced comma outside function call fails compile"
+    import math_expr_ast as ex
+    expect ex.compile("1, 2").ok to be no
+end
+test "adversarial: unary minus after operator works: 4 * -3"
+    import math_expr_ast as ex
+    expect ex.evaluate("4 * -3", {}).value to be -12
+end
+test "adversarial: sin(0) evaluates to 0"
+    import math_expr_ast as ex
+    expect abs(ex.evaluate("sin(0)", {}).value) < 0.0001 to be yes
+end

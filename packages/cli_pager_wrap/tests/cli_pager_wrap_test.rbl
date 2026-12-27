@@ -66,3 +66,27 @@ test "width=1 wraps every character onto its own line"
     import cli_pager_wrap as pw
     expect pw.wrap_line("abc", 1).lines to be ["a", "b", "c"]
 end
+test "adversarial: wrap_line handles leading/multiple spaces cleanly"
+    import cli_pager_wrap as pw
+    set r to pw.wrap_line("a  b  c", 5)
+    expect r.ok to be yes
+end
+test "adversarial: slice_page with viewport_height larger than total_lines shows all lines"
+    import cli_pager_wrap as pw
+    set p to pw.slice_page(["1", "2"], 0, 20, no)
+    expect p.visible to be ["1", "2"]
+    expect p.max_scroll to be 0
+end
+test "adversarial: wrap_text handles CRLF newlines"
+    import cli_pager_wrap as pw
+    set r to pw.wrap_text("a\r\nb", 10)
+    expect r.lines to be ["a", "b"]
+end
+test "adversarial: slice_page rejects non-numeric scroll_top"
+    import cli_pager_wrap as pw
+    expect pw.slice_page(["a"], "0", 5, no).ok to be no
+end
+test "adversarial: wrap_line rejects negative width"
+    import cli_pager_wrap as pw
+    expect pw.wrap_line("abc", -5).ok to be no
+end

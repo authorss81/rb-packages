@@ -67,3 +67,28 @@ test "is_allowed rejects non-record robots"
     import web_robots_txt as rb
     expect rb.is_allowed("bad", "Bot", "/").ok to be no
 end
+test "adversarial: Disallow / blocks entire site"
+    import web_robots_txt as rb
+    set doc to rb.parse("User-agent: *\nDisallow: /\n")
+    expect rb.is_allowed(doc, "AnyBot", "/").allowed to be no
+    expect rb.is_allowed(doc, "AnyBot", "/index.html").allowed to be no
+end
+test "adversarial: unmatched User-agent defaults to allowed=yes"
+    import web_robots_txt as rb
+    set doc to rb.parse("User-agent: SecretBot\nDisallow: /\n")
+    expect rb.is_allowed(doc, "OtherBot", "/admin").allowed to be yes
+end
+test "adversarial: CRLF line endings parse cleanly"
+    import web_robots_txt as rb
+    set doc to rb.parse("User-agent: *\r\nDisallow: /priv\r\n")
+    expect rb.is_allowed(doc, "Bot", "/priv/1").allowed to be no
+end
+test "adversarial: empty robots.txt allows all paths"
+    import web_robots_txt as rb
+    set doc to rb.parse("")
+    expect rb.is_allowed(doc, "Bot", "/any").allowed to be yes
+end
+test "adversarial: is_allowed rejects nothing path"
+    import web_robots_txt as rb
+    expect rb.is_allowed(rb.parse(""), "Bot", nothing).ok to be no
+end

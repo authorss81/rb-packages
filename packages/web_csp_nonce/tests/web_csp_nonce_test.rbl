@@ -64,3 +64,27 @@ test "empty CSP header parses to empty directive map"
     import web_csp_nonce as csp
     expect csp.parse("   ;  ").directives to be {}
 end
+test "adversarial: add_nonce creates new directive if absent"
+    import web_csp_nonce as csp
+    set r to csp.add_nonce({}, "style-src", "xyz")
+    expect r.ok to be yes
+    expect collections.field(r.directives, "style-src") to be ["'nonce-xyz'"]
+end
+test "adversarial: audit_unsafe rejects non-record directives"
+    import web_csp_nonce as csp
+    expect csp.audit_unsafe("bad").ok to be no
+end
+test "adversarial: add_nonce rejects non-record directives"
+    import web_csp_nonce as csp
+    expect csp.add_nonce("bad", "script-src", "abc").ok to be no
+end
+test "adversarial: directive names normalize to lowercase"
+    import web_csp_nonce as csp
+    set d to csp.parse("SCRIPT-SRC 'self'").directives
+    expect contains(keys(d), "script-src") to be yes
+end
+test "adversarial: trailing semicolon does not create empty directive"
+    import web_csp_nonce as csp
+    set d to csp.parse("default-src 'self';").directives
+    expect length(keys(d)) to be 1
+end

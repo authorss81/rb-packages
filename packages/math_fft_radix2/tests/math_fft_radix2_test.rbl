@@ -89,3 +89,31 @@ test "ifft of impulse in bin 0 reconstructs constant time signal"
     expect abs(inv.bins[0].re - 1.0) < 0.0001 to be yes
     expect abs(inv.bins[3].re - 1.0) < 0.0001 to be yes
 end
+test "adversarial: complex input samples {re, im} transform and invert cleanly"
+    import math_fft_radix2 as fft
+    set sig to [{re: 1.0, im: 2.0}, {re: -1.0, im: 0.5}]
+    set f to fft.fft(sig)
+    set inv to fft.ifft(f.bins)
+    expect abs(inv.bins[0].re - 1.0) < 0.0001 to be yes
+    expect abs(inv.bins[0].im - 2.0) < 0.0001 to be yes
+end
+test "adversarial: fft rejects nothing"
+    import math_fft_radix2 as fft
+    expect fft.fft(nothing).ok to be no
+end
+test "adversarial: all-zero signal transforms to all-zero bins"
+    import math_fft_radix2 as fft
+    set mags to fft.magnitudes(fft.fft([0.0, 0.0, 0.0, 0.0]).bins).magnitudes
+    expect mags to be [0.0, 0.0, 0.0, 0.0]
+end
+test "adversarial: 16-point signal round-trips accurately"
+    import math_fft_radix2 as fft
+    set sig to [1,2,3,4,5,6,7,8,8,7,6,5,4,3,2,1]
+    set inv to fft.ifft(fft.fft(sig).bins)
+    expect abs(inv.bins[5].re - 6.0) < 0.0001 to be yes
+    expect abs(inv.bins[15].re - 1.0) < 0.0001 to be yes
+end
+test "adversarial: magnitudes handles empty list cleanly"
+    import math_fft_radix2 as fft
+    expect fft.magnitudes([]).magnitudes to be []
+end

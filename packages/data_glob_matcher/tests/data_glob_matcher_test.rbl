@@ -60,3 +60,25 @@ test "exact literal path matches only itself"
     expect gm.is_match("Cargo.toml", "Cargo.toml").matched to be yes
     expect gm.is_match("Cargo.toml", "Cargo.lock").matched to be no
 end
+test "adversarial: multiple ** segments in one pattern match cleanly"
+    import data_glob_matcher as gm
+    expect gm.is_match("**/src/**/*.rbl", "repo/src/mod/a.rbl").matched to be yes
+end
+test "adversarial: consecutive stars *** behave like *"
+    import data_glob_matcher as gm
+    expect gm.is_match("a***z", "abcz").matched to be yes
+    expect gm.is_match("a***z", "abc/z").matched to be no
+end
+test "adversarial: empty pattern matches only empty path"
+    import data_glob_matcher as gm
+    expect gm.is_match("", "").matched to be yes
+    expect gm.is_match("", "a").matched to be no
+end
+test "adversarial: ? does not match empty string"
+    import data_glob_matcher as gm
+    expect gm.is_match("a?", "a").matched to be no
+end
+test "adversarial: filter_paths returns empty list when nothing matches"
+    import data_glob_matcher as gm
+    expect gm.filter_paths("*.rs", ["a.rbl", "b.txt"]).matches to be []
+end

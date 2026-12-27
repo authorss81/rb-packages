@@ -66,3 +66,26 @@ test "check mode detects invalid check symbol"
     import data_base32_crockford as b32
     expect b32.decode_crockford("0000!", yes).ok to be no
 end
+test "adversarial: decode_crockford ignores spaces and hyphens"
+    import data_base32_crockford as b32
+    set enc to b32.encode_crockford([10, 20, 30], no).text
+    expect b32.decode_crockford(" " + enc + " - ", no).bytes to be [10, 20, 30]
+end
+test "adversarial: decode_crockford rejects lowercase invalid char"
+    import data_base32_crockford as b32
+    expect b32.decode_crockford("abcu", no).ok to be no
+end
+test "adversarial: 10-byte payload round-trips with check symbol"
+    import data_base32_crockford as b32
+    set payload to [0, 1, 2, 127, 128, 200, 250, 251, 254, 255]
+    set enc to b32.encode_crockford(payload, yes)
+    expect b32.decode_crockford(enc.text, yes).bytes to be payload
+end
+test "adversarial: encode_crockford rejects nothing"
+    import data_base32_crockford as b32
+    expect b32.encode_crockford(nothing, no).ok to be no
+end
+test "adversarial: decode_crockford rejects nothing"
+    import data_base32_crockford as b32
+    expect b32.decode_crockford(nothing, no).ok to be no
+end

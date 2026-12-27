@@ -67,3 +67,26 @@ test "single-value sparkline renders single mid block"
     import cli_sparkline_chart as sc
     expect sc.sparkline([42]).text to be "▄"
 end
+test "adversarial: sparkline rejects nothing"
+    import cli_sparkline_chart as sc
+    expect sc.sparkline(nothing).ok to be no
+end
+test "adversarial: bar_chart rejects non-list items"
+    import cli_sparkline_chart as sc
+    expect sc.bar_chart("bad", 10).ok to be no
+end
+test "adversarial: bar_chart rejects item missing numeric value"
+    import cli_sparkline_chart as sc
+    expect sc.bar_chart([{label: "x", value: "bad"}], 10).ok to be no
+end
+test "adversarial: sparkline handles large range 0..1000000"
+    import cli_sparkline_chart as sc
+    set r to sc.sparkline([0, 500000, 1000000])
+    expect r.ok to be yes
+    expect length(r.text) to be 3
+end
+test "adversarial: bar_chart handles single item"
+    import cli_sparkline_chart as sc
+    set r to sc.bar_chart([{label: "only", value: 10}], 5)
+    expect length(r.lines) to be 1
+end

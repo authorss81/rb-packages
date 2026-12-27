@@ -81,3 +81,31 @@ test "freeing never-allocated slot fails closed"
     import sys_slab_alloc as sa
     expect sa.free(sa.create(2, 8).slab, 1).ok to be no
 end
+test "adversarial: alloc rejects nothing slab"
+    import sys_slab_alloc as sa
+    expect sa.alloc(nothing, "t").ok to be no
+end
+test "adversarial: freeing all slots restores 0% utilization"
+    import sys_slab_alloc as sa
+    set s to sa.create(2, 16).slab
+    set a0 to sa.alloc(s, "0")
+    set a1 to sa.alloc(a0.slab, "1")
+    set s to sa.free(a1.slab, a0.slot).slab
+    set s to sa.free(s, a1.slot).slab
+    expect sa.stats(s).utilization to be 0.0
+    expect sa.stats(s).free_slots to be 2
+end
+test "adversarial: create rejects negative slots or size"
+    import sys_slab_alloc as sa
+    expect sa.create(-1, 8).ok to be no
+    expect sa.create(4, -8).ok to be no
+end
+test "adversarial: stats rejects nothing slab"
+    import sys_slab_alloc as sa
+    expect sa.stats(nothing).ok to be no
+end
+test "adversarial: alloc with nothing tag succeeds cleanly"
+    import sys_slab_alloc as sa
+    set a to sa.alloc(sa.create(1, 8).slab, nothing)
+    expect a.ok to be yes
+end

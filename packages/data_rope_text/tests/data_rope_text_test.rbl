@@ -76,3 +76,31 @@ test "to_string handles non-record safely"
     import data_rope_text as rp
     expect rp.to_string("bad") to be ""
 end
+test "adversarial: delete_range spanning 3+ chunks joins remaining ends cleanly"
+    import data_rope_text as rp
+    set r to rp.create("0123456789abcdef", 4).rope
+    set r to rp.delete_range(r, 2, 12).rope
+    expect rp.to_string(r) to be "01ef"
+end
+test "adversarial: slice_range spanning multiple chunks returns exact substring"
+    import data_rope_text as rp
+    set r to rp.create("abcdefghijklmnop", 4).rope
+    expect rp.slice_range(r, 3, 9).text to be "defghijkl"
+end
+test "adversarial: line_col_at handles end-of-rope offset"
+    import data_rope_text as rp
+    set r to rp.create("ab\ncd", 4).rope
+    set lc to rp.line_col_at(r, 5)
+    expect lc.line to be 2
+    expect lc.col to be 3
+end
+test "adversarial: invalid rope rejected by insert_at, delete_range, slice_range"
+    import data_rope_text as rp
+    expect rp.insert_at("bad", 0, "a").ok to be no
+    expect rp.delete_range("bad", 0, 1).ok to be no
+    expect rp.slice_range("bad", 0, 1).ok to be no
+end
+test "adversarial: insert_at with non-text fails closed"
+    import data_rope_text as rp
+    expect rp.insert_at(rp.create("a", 4).rope, 0, 123).ok to be no
+end

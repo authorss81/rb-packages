@@ -68,3 +68,31 @@ test "expand handles empty template string"
     import web_uri_template as ut
     expect ut.expand("", {}).uri to be ""
 end
+test "adversarial: expand encodes special query characters = and ?"
+    import web_uri_template as ut
+    set L to "{"
+    set R to "}"
+    expect ut.expand("/p" + L + "?q" + R, {q: "a=1?2"}).uri to be "/p?q=a%3D1%3F2"
+end
+test "adversarial: expand skips empty-value variable in query? wait empty string is emitted"
+    import web_uri_template as ut
+    set L to "{"
+    set R to "}"
+    expect ut.expand("/p" + L + "?q" + R, {q: ""}).uri to be "/p?q="
+end
+test "adversarial: expand handles path operator {/a,b}"
+    import web_uri_template as ut
+    set L to "{"
+    set R to "}"
+    expect ut.expand("/api" + L + "/a,b" + R, {a: "v1", b: "users"}).uri to be "/api/v1/users"
+end
+test "adversarial: expand rejects nothing template"
+    import web_uri_template as ut
+    expect ut.expand(nothing, {}).ok to be no
+end
+test "adversarial: expand converts numeric and boolean vars cleanly"
+    import web_uri_template as ut
+    set L to "{"
+    set R to "}"
+    expect ut.expand("/v/" + L + "n" + R + "/" + L + "b" + R, {n: 42, b: yes}).uri to be "/v/42/yes"
+end

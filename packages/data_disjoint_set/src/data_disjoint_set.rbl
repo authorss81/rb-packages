@@ -15,7 +15,10 @@ module data_disjoint_set
     end
 
     to create(n)
-        if not is_number(n) or n < 1 then
+        if not is_number(n) then
+            give back {ok: no, error: "n must be >= 1"}
+        end
+        if n < 1 then
             give back {ok: no, error: "n must be >= 1"}
         end
         set _cr_sz to floor(n)

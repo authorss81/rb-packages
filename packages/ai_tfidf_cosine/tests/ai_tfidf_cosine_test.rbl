@@ -75,3 +75,29 @@ test "top_k=1 returns only single highest-scoring hit"
     set idx to tf.build_index([{id: "a", text: "cat dog"}, {id: "b", text: "cat"}]).index
     expect length(tf.search(idx, "cat", 1).results) to be 1
 end
+test "adversarial: build_index rejects nothing"
+    import ai_tfidf_cosine as tf
+    expect tf.build_index(nothing).ok to be no
+end
+test "adversarial: search rejects non-record index"
+    import ai_tfidf_cosine as tf
+    expect tf.search("bad", "q", 5).ok to be no
+end
+test "adversarial: tokenize handles non-text safely"
+    import ai_tfidf_cosine as tf
+    expect tf.tokenize(nothing) to be []
+end
+test "adversarial: repeated term in doc boosts TF weight"
+    import ai_tfidf_cosine as tf
+    set docs to [
+        {id: "hi_tf", text: "rust rust rust guide"},
+        {id: "lo_tf", text: "rust java python go"}
+    ]
+    set idx to tf.build_index(docs).index
+    expect tf.search(idx, "rust", 2).results[0].id to be "hi_tf"
+end
+test "adversarial: punctuation-only document does not crash"
+    import ai_tfidf_cosine as tf
+    set idx to tf.build_index([{id: "p", text: "!!! ???"}]).index
+    expect tf.search(idx, "hello", 1).results to be []
+end

@@ -86,3 +86,33 @@ test "used_tokens + remaining_tokens equals max_tokens"
     set r to pb.pack_context("sys", "user", [{id: "1", priority: 1, text: "hello world"}], 50, 10)
     expect r.used_tokens + r.remaining_tokens to be 50
 end
+test "adversarial: snippet with empty text costs 0 tokens and fits even with 0 remaining"
+    import ai_prompt_budget as pb
+    set r to pb.pack_context("abcd", "efgh", [{id: "e", priority: 1, text: ""}], 2, 0)
+    expect r.ok to be yes
+    expect length(r.included) to be 1
+end
+test "adversarial: negative priority snippets still pack if budget remains"
+    import ai_prompt_budget as pb
+    set r to pb.pack_context("a", "b", [{id: "neg", priority: -5, text: "abcd"}], 10, 0)
+    expect length(r.included) to be 1
+end
+test "adversarial: nothing system_prompt fails closed"
+    import ai_prompt_budget as pb
+    expect pb.pack_context(nothing, "q", [], 10, 0).ok to be no
+end
+test "adversarial: nothing snippet in list fails closed"
+    import ai_prompt_budget as pb
+    expect pb.pack_context("s", "q", [nothing], 10, 0).ok to be no
+end
+test "adversarial: oversized single snippet is dropped while smaller lower-priority fits"
+    import ai_prompt_budget as pb
+    set snips to [
+        {id: "huge", priority: 100, text: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        {id: "tiny", priority: 1, text: "ok"}
+    ]
+    set r to pb.pack_context("a", "b", snips, 5, 0)
+    expect length(r.included) to be 1
+    expect r.included[0].id to be "tiny"
+    expect length(r.dropped) to be 1
+end

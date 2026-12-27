@@ -75,3 +75,29 @@ test "fuzzy_search with max_dist=0 performs exact case-insensitive match"
     expect length(tf.fuzzy_search(idx, "build", 0, 5).results) to be 1
     expect length(tf.fuzzy_search(idx, "buil", 0, 5).results) to be 0
 end
+test "adversarial: autocomplete rejects non-record index or non-text prefix"
+    import data_trie_fuzzy as tf
+    expect tf.autocomplete("bad", "a", 5).ok to be no
+    expect tf.autocomplete(tf.create(), 123, 5).ok to be no
+end
+test "adversarial: fuzzy_search rejects non-record index or non-text query"
+    import data_trie_fuzzy as tf
+    expect tf.fuzzy_search("bad", "a", 1, 5).ok to be no
+    expect tf.fuzzy_search(tf.create(), 123, 1, 5).ok to be no
+end
+test "adversarial: levenshtein handles Unicode/multi-word strings"
+    import data_trie_fuzzy as tf
+    expect tf.levenshtein("hello world", "hello_world").distance to be 1
+end
+test "adversarial: autocomplete returns empty list when no prefix matches"
+    import data_trie_fuzzy as tf
+    set idx to tf.insert(tf.create(), "alpha", 1).index
+    expect tf.autocomplete(idx, "zzz", 5).results to be []
+end
+test "adversarial: fuzzy_search limit caps returned results"
+    import data_trie_fuzzy as tf
+    set idx to tf.insert(tf.create(), "ab", 1).index
+    set idx to tf.insert(idx, "ac", 2).index
+    set idx to tf.insert(idx, "ad", 3).index
+    expect length(tf.fuzzy_search(idx, "aa", 1, 2).results) to be 2
+end

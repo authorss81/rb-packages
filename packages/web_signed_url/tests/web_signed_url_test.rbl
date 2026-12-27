@@ -65,3 +65,29 @@ test "signature is 16 hex chars"
     set s to su.sign_url("", "GET", "/a", "sec", 100)
     expect length(s.sig) to be 16
 end
+test "adversarial: verify_url rejects non-matching query param tampering"
+    import web_signed_url as su
+    set s to su.sign_url("", "GET", "/dl?file=a.txt", "sec", 1000)
+    set tampered to text.replace(s.url, "file=a.txt", "file=b.txt")
+    expect su.verify_url(tampered, "GET", "sec", 500).valid to be no
+end
+test "adversarial: verify_url rejects empty secret"
+    import web_signed_url as su
+    set s to su.sign_url("", "GET", "/a", "sec", 1000)
+    expect su.verify_url(s.url, "GET", "", 500).valid to be no
+end
+test "adversarial: sign_url rejects nothing base_url or path"
+    import web_signed_url as su
+    expect su.sign_url(nothing, "GET", "/a", "sec", 100).ok to be no
+    expect su.sign_url("", "GET", nothing, "sec", 100).ok to be no
+end
+test "adversarial: method check is case-insensitive"
+    import web_signed_url as su
+    set s to su.sign_url("", "get", "/a", "sec", 1000)
+    expect su.verify_url(s.url, "GET", "sec", 500).valid to be yes
+end
+test "adversarial: sig length tampering fails constant-time check"
+    import web_signed_url as su
+    set s to su.sign_url("", "GET", "/a", "sec", 1000)
+    expect su.verify_url(s.url + "0", "GET", "sec", 500).valid to be no
+end

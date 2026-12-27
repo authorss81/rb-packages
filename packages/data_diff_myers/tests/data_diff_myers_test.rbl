@@ -71,3 +71,28 @@ test "both empty lists produce empty ops"
     expect d.ok to be yes
     expect d.ops to be []
 end
+test "adversarial: apply_ops rejects non-list inputs"
+    import data_diff_myers as dm
+    expect dm.apply_ops("bad", []).ok to be no
+    expect dm.apply_ops([], "bad").ok to be no
+end
+test "adversarial: format_unified rejects non-list ops"
+    import data_diff_myers as dm
+    expect dm.format_unified("bad").ok to be no
+end
+test "adversarial: single-line replacement diffs and applies cleanly"
+    import data_diff_myers as dm
+    set d to dm.diff_lines(["old"], ["new"])
+    expect dm.apply_ops(["old"], d.ops).lines to be ["new"]
+end
+test "adversarial: repeated identical lines diff and apply without drift"
+    import data_diff_myers as dm
+    set a to ["x", "x", "y", "x"]
+    set b to ["x", "y", "y", "x"]
+    set d to dm.diff_lines(a, b)
+    expect dm.apply_ops(a, d.ops).lines to be b
+end
+test "adversarial: apply_ops rejects del when source exhausted"
+    import data_diff_myers as dm
+    expect dm.apply_ops([], [{op: "del", line: "x"}]).ok to be no
+end

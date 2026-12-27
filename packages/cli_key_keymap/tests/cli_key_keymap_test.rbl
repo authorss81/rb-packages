@@ -81,3 +81,35 @@ test "single-chord binding matches immediately"
     expect r.status to be "matched"
     expect r.action to be "abort"
 end
+test "adversarial: decode_key handles Down, Left, Right arrows"
+    import cli_key_keymap as kk
+    import json
+    set esc to json.parse("\"\\u001b\"")
+    expect kk.decode_key(esc + "[B").key to be "Down"
+    expect kk.decode_key(esc + "[C").key to be "Right"
+    expect kk.decode_key(esc + "[D").key to be "Left"
+end
+test "adversarial: decode_key handles Tab and newline"
+    import cli_key_keymap as kk
+    expect kk.decode_key("\t").key to be "Tab"
+    expect kk.decode_key("\n").key to be "Enter"
+end
+test "adversarial: 3-chord sequence matches only on 3rd key"
+    import cli_key_keymap as kk
+    set km to kk.bind(kk.create_keymap(), ["d", "i", "w"], "del_word").keymap
+    set r1 to kk.dispatch(km, "d")
+    expect r1.status to be "pending"
+    set r2 to kk.dispatch(r1.keymap, "i")
+    expect r2.status to be "pending"
+    set r3 to kk.dispatch(r2.keymap, "w")
+    expect r3.status to be "matched"
+    expect r3.action to be "del_word"
+end
+test "adversarial: decode_key rejects nothing"
+    import cli_key_keymap as kk
+    expect kk.decode_key(nothing).ok to be no
+end
+test "adversarial: bind rejects non-record keymap"
+    import cli_key_keymap as kk
+    expect kk.bind("bad", ["a"], "act").ok to be no
+end

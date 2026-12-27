@@ -69,3 +69,30 @@ test "empty env file returns base_env cleanly"
     import sys_env_loader as el
     expect el.parse("# only comments\n\n", {X: "1"}).env.X to be "1"
 end
+test "adversarial: CRLF line endings parse cleanly"
+    import sys_env_loader as el
+    set r to el.parse("A=1\r\nB=2\r\n", {})
+    expect r.env.A to be "1"
+    expect r.env.B to be "2"
+end
+test "adversarial: ${VAR:-fallback} uses fallback when VAR is empty"
+    import sys_env_loader as el
+    set L to "$" + "{"
+    set R to "}"
+    set r to el.parse("A=\nB=" + L + "A:-fb" + R, {})
+    expect r.env.B to be "fb"
+end
+test "adversarial: value containing '=' preserves everything after first '='"
+    import sys_env_loader as el
+    set r to el.parse("TOKEN=abc==def", {})
+    expect r.env.TOKEN to be "abc==def"
+end
+test "adversarial: parse rejects nothing src"
+    import sys_env_loader as el
+    expect el.parse(nothing, {}).ok to be no
+end
+test "adversarial: audit_required passes when all required keys non-empty"
+    import sys_env_loader as el
+    set env to el.parse("K1=v1\nK2=v2", {}).env
+    expect el.audit_required(env, ["K1", "K2"]).ok to be yes
+end

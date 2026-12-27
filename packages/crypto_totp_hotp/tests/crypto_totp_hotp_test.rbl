@@ -71,3 +71,26 @@ test "verify_totp handles counter near 0 without negative step lookup"
     set code to otp.totp("SEC", 5, 30, 6).code
     expect otp.verify_totp("SEC", code, 5, 30, 2, 6).valid to be yes
 end
+test "adversarial: hotp supports 4-digit and 10-digit lengths"
+    import crypto_totp_hotp as otp
+    expect length(otp.hotp("SEC", 1, 4).code) to be 4
+    expect length(otp.hotp("SEC", 1, 10).code) to be 10
+end
+test "adversarial: verify_totp with skew=0 requires exact step match"
+    import crypto_totp_hotp as otp
+    set c0 to otp.totp("SEC", 1000, 30, 6).code
+    expect otp.verify_totp("SEC", c0, 1000, 30, 0, 6).valid to be yes
+    expect otp.verify_totp("SEC", c0, 1030, 30, 0, 6).valid to be no
+end
+test "adversarial: verify_totp rejects invalid digits"
+    import crypto_totp_hotp as otp
+    expect otp.verify_totp("SEC", "123", 100, 30, 1, 2).ok to be no
+end
+test "adversarial: hotp rejects nothing secret"
+    import crypto_totp_hotp as otp
+    expect otp.hotp(nothing, 0, 6).ok to be no
+end
+test "adversarial: counter=0 produces valid code"
+    import crypto_totp_hotp as otp
+    expect otp.hotp("A", 0, 6).ok to be yes
+end

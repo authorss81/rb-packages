@@ -74,3 +74,27 @@ test "max_satisfying rejects non-list versions"
     import data_semver_range as sv
     expect sv.max_satisfying("1.0.0", "*").ok to be no
 end
+test "adversarial: satisfies rejects non-text range"
+    import data_semver_range as sv
+    expect sv.satisfies("1.0.0", 123).ok to be no
+end
+test "adversarial: > and <= comparators work with prereleases"
+    import data_semver_range as sv
+    expect sv.satisfies("1.0.0", ">1.0.0-alpha").match to be yes
+    expect sv.satisfies("1.0.0-alpha", "<=1.0.0").match to be yes
+end
+test "adversarial: ^0.0.0 only matches 0.0.0"
+    import data_semver_range as sv
+    expect sv.satisfies("0.0.0", "^0.0.0").match to be yes
+    expect sv.satisfies("0.0.1", "^0.0.0").match to be no
+end
+test "adversarial: max_satisfying ignores invalid version strings in list"
+    import data_semver_range as sv
+    expect sv.max_satisfying(["bad", "1.2.0", "1.5.0"], "^1.0.0").best to be "1.5.0"
+end
+test "adversarial: build metadata does not affect equality"
+    import data_semver_range as sv
+    set a to sv.parse("1.0.0+build1").version
+    set b to sv.parse("1.0.0+build2").version
+    expect sv.compare(a, b) to be 0
+end

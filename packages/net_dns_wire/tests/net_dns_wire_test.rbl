@@ -87,3 +87,27 @@ test "root dot '.' encodes to single 0 byte"
     import net_dns_wire as dns
     expect dns.encode_qname(".").bytes to be [0]
 end
+test "adversarial: decode_qname rejects offset >= packet length or negative"
+    import net_dns_wire as dns
+    expect dns.decode_qname([0], -1).ok to be no
+    expect dns.decode_qname([0], 1).ok to be no
+end
+test "adversarial: decode_qname rejects invalid label length 64..191"
+    import net_dns_wire as dns
+    expect dns.decode_qname([64, 65], 0).ok to be no
+end
+test "adversarial: parse_header extracts QR=1 response flag"
+    import net_dns_wire as dns
+    set pkt to [0, 1, 129, 128, 0, 1, 0, 2, 0, 0, 0, 0]
+    set h to dns.parse_header(pkt)
+    expect h.is_response to be yes
+    expect h.ancount to be 2
+end
+test "adversarial: encode_qname rejects non-text domain"
+    import net_dns_wire as dns
+    expect dns.encode_qname(nothing).ok to be no
+end
+test "adversarial: parse_header rejects non-list packet"
+    import net_dns_wire as dns
+    expect dns.parse_header("bad").ok to be no
+end

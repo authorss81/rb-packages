@@ -135,13 +135,19 @@ module data_diff_myers
         while _ao_i < length(ops)
             set _ao_o to ops[_ao_i]
             if _ao_o.op is "eq" then
-                if _ao_ai >= length(a_lines) or a_lines[_ao_ai] is not _ao_o.line then
+                if _ao_ai >= length(a_lines) then
+                    give back {ok: no, error: "patch conflict on eq line"}
+                end
+                if a_lines[_ao_ai] is not _ao_o.line then
                     give back {ok: no, error: "patch conflict on eq line"}
                 end
                 append("_ao_out", _ao_o.line)
                 set _ao_ai to _ao_ai + 1
             else if _ao_o.op is "del" then
-                if _ao_ai >= length(a_lines) or a_lines[_ao_ai] is not _ao_o.line then
+                if _ao_ai >= length(a_lines) then
+                    give back {ok: no, error: "patch conflict on del line"}
+                end
+                if a_lines[_ao_ai] is not _ao_o.line then
                     give back {ok: no, error: "patch conflict on del line"}
                 end
                 set _ao_ai to _ao_ai + 1

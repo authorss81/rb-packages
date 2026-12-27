@@ -77,3 +77,28 @@ test "duplicate section headers merge keys cleanly"
     expect ini.get_str(d, "s", "a", "") to be "1"
     expect ini.get_str(d, "s", "b", "") to be "2"
 end
+test "adversarial: dumps skips non-record section entries safely"
+    import data_ini_parser as ini
+    set res to ini.dumps({sec: "not-a-record"})
+    expect res.ok to be yes
+end
+test "adversarial: parse handles empty string cleanly"
+    import data_ini_parser as ini
+    set res to ini.parse("")
+    expect res.ok to be yes
+end
+test "adversarial: section names with dots and dashes parse cleanly"
+    import data_ini_parser as ini
+    set res to ini.parse("[my-section.v2]\nk = v\n")
+    expect res.ok to be yes
+    expect ini.get_str(res, "my-section.v2", "k", "") to be "v"
+end
+test "adversarial: get_bool handles invalid doc safely"
+    import data_ini_parser as ini
+    expect ini.get_bool("bad", "s", "k", yes) to be yes
+end
+test "adversarial: unclosed quote in value does not crash parser"
+    import data_ini_parser as ini
+    set res to ini.parse("[s]\nk = \"unclosed\n")
+    expect res.ok to be yes
+end

@@ -69,3 +69,27 @@ test "add rejects non-record bit"
     import data_fenwick_bit as fb
     expect fb.add("bad", 0, 1).ok to be no
 end
+test "adversarial: set_val to same value leaves tree sums unchanged"
+    import data_fenwick_bit as fb
+    set b to fb.from_list([5, 10, 15]).bit
+    set b to fb.set_val(b, 1, 10).bit
+    expect fb.range_sum(b, 0, 2).sum to be 30
+end
+test "adversarial: negative numbers sum accurately across ranges"
+    import data_fenwick_bit as fb
+    set b to fb.from_list([-5, -10, 15, -3]).bit
+    expect fb.range_sum(b, 0, 1).sum to be -15
+    expect fb.range_sum(b, 0, 3).sum to be -3
+end
+test "adversarial: set_val rejects negative index"
+    import data_fenwick_bit as fb
+    expect fb.set_val(fb.create(3).bit, -1, 5).ok to be no
+end
+test "adversarial: prefix_sum rejects non-record bit"
+    import data_fenwick_bit as fb
+    expect fb.prefix_sum("bad", 0).ok to be no
+end
+test "adversarial: range_sum rejects negative left bound"
+    import data_fenwick_bit as fb
+    expect fb.range_sum(fb.create(3).bit, -1, 1).ok to be no
+end
