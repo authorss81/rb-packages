@@ -4,6 +4,6 @@
   "description": "Pure Redblue LEB128 unsigned varint and ZigZag signed integer codec.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/data_varint.rb",
+  "main": "src/data_varint.rbl",
   "keywords": ["redblue", "varint", "leb128", "zigzag", "codec"]
 }

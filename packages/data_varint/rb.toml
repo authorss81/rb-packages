@@ -5,7 +5,7 @@ description = "Pure Redblue LEB128 unsigned varint and ZigZag signed integer cod
 license = "MIT"
 concept_id = 'data_data_varint'
 authors = ["authorss81"]
-entry = "src/data_varint.rb"
+entry = "src/data_varint.rbl"
 
 [package.metadata]
 domain = "data"

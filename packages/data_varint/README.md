@@ -16,7 +16,15 @@ import data_varint to V
 
 Encoding functions return a list of byte values from `0` to `255`. Decoding
 functions accept either such a byte list or text, which is read as its UTF-8
-bytes.
+bytes. Text offsets and lengths are therefore UTF-8 byte offsets, not character
+offsets; malformed UTF-8 text is rejected. Inputs are capped at `65536` bytes
+(`65536` characters before UTF-8 expansion for text). List decoding validates
+and reads only the bytes actually accessed, except for the full validation
+performed by `varint_size` on list arguments.
+
+Ordinary number inputs must be finite whole numbers within the exact safe
+integer range (`-9007199254740991` through `9007199254740991`). Pass an exact
+`decimal` or integer text for larger 64-bit values so no precision is lost.
 
 ## Unsigned varints
 
@@ -46,8 +54,9 @@ expect V.decode_uvarint([172, 2]) to be 300
 expect V.decode_uvarint([9, 172, 2], 1) to be 300
 ```
 
-Decoded values up to `9007199254740992` are returned as ordinary numbers. Larger
-values are returned as exact `decimal` values so no bits are lost.
+Decoded values from `-9007199254740991` through `9007199254740991` (the exact
+safe-number range) are returned as ordinary numbers. Larger values are returned
+as exact `decimal` values so no bits are lost.
 
 ## ZigZag signed varints
 
@@ -84,9 +93,10 @@ The optional `offset` behaves the same as for `decode_uvarint`.
 ### `varint_size(value, signed)`
 
 Return the number of bytes the value occupies. Positive and zero values are
-measured as unsigned varints by default. Negative values are measured as ZigZag
-signed varints automatically. Pass `yes` as the second argument to force signed
-measurement for a non-negative value.
+measured as unsigned varints by default. Pass `yes` as the second argument to
+force signed measurement for a non-negative value. When `signed` is omitted,
+negative values are measured as ZigZag signed varints automatically; explicitly
+passing `no` with a negative value is rejected as contradictory.
 
 ```redblue
 expect V.varint_size(0) to be 1
@@ -98,7 +108,10 @@ expect V.varint_size(-65) to be 2
 expect V.varint_size(64, yes) to be 2
 ```
 
-As a convenience, passing an already encoded byte list returns its length.
+As a convenience, passing an already encoded byte list validates every entry
+and the single canonical varint in it, then returns its encoded length; an
+empty list returns `0`. The optional `signed` argument must be `yes`, `no`, or
+omitted; any other value is rejected.
 
 ### `decode_uvarint_at(data, offset)` and `decode_svarint_at(data, offset)`
 
@@ -120,12 +133,21 @@ expect second.value to be 7
 
 - Byte lists must contain whole numbers from `0` to `255`; any other entry is
   refused with a runtime error.
-- Truncated varints, varints longer than ten bytes, and payloads that exceed 64
-  unsigned bits are refused with a runtime error.
-- Negative offsets and non-whole offsets are refused.
-- Text input is interpreted as UTF-8 bytes.
+- Decoding requires canonical minimal LEB128 encoding. Non-canonical encodings
+  such as `[128, 0]` or a ten-byte payload with a zero final byte are refused.
+- Truncated varints and payloads that exceed 64 unsigned bits (including any
+  encoding longer than ten bytes) are refused with a runtime error.
+- Negative offsets, non-whole offsets, non-finite offsets, decimal offsets, and
+  offsets at or past the end of the buffer are refused.
+- Text input is interpreted as validated UTF-8 bytes with byte-based offsets.
+  The host validates text on construction and conversion; the package also
+  rejects conversion failures as invalid UTF-8 text.
+- Inputs larger than `65536` bytes/characters are refused before conversion or
+  decode work.
 - All arithmetic is pure Redblue and uses `decimal` internally so 64-bit
   boundary values round-trip exactly.
+- Only the documented public functions are exported; all `_dv_*` helpers stay
+  private to the module.
 
 ## Attribution
 
