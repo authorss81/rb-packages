@@ -102,3 +102,32 @@ test "additionalProperties yes allows extra keys"
     set schema to {type: "object", additionalProperties: yes, properties: {a: {type: "integer"}}}
     expect js.validate({a: 1, b: "extra"}, schema).valid to be yes
 end
+test "adversarial: uniqueItems detects duplicate nested lists/values"
+    import data_json_schema as js
+    set sc to {type: "array", uniqueItems: yes}
+    expect js.validate(["a", "b", "a"], sc).valid to be no
+    expect js.validate(["a", "b", "c"], sc).valid to be yes
+end
+test "adversarial: multipleOf validates integer divisibility"
+    import data_json_schema as js
+    set sc to {type: "integer", multipleOf: 3}
+    expect js.validate(9, sc).valid to be yes
+    expect js.validate(10, sc).valid to be no
+end
+test "adversarial: oneOf fails when 2 schemas match simultaneously"
+    import data_json_schema as js
+    set sc to {oneOf: [{type: "integer", minimum: 1}, {type: "integer", maximum: 10}]}
+    expect js.validate(5, sc).valid to be no
+end
+test "adversarial: union type accepts matching null or integer"
+    import data_json_schema as js
+    set sc to {type: ["integer", "null"]}
+    expect js.validate(nothing, sc).valid to be yes
+    expect js.validate(7, sc).valid to be yes
+    expect js.validate("no", sc).valid to be no
+end
+test "adversarial: non-record schema node reports structured error"
+    import data_json_schema as js
+    set sc to {type: "object", properties: {a: "bad_schema"}}
+    expect js.validate({a: 1}, sc).valid to be no
+end

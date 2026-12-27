@@ -86,3 +86,29 @@ test "search rejects top_k < 1"
     import ai_vector_hnsw_lite as vs
     expect vs.search(vs.create(2, "cosine").index, [1.0, 0.0], 0, nothing).ok to be no
 end
+test "adversarial: top_k larger than corpus size returns all matching items"
+    import ai_vector_hnsw_lite as vs
+    set idx to vs.upsert(vs.create(2, "cosine").index, "a", [1.0, 0.0], {}).index
+    set r to vs.search(idx, [1.0, 0.0], 50, nothing)
+    expect length(r.results) to be 1
+end
+test "adversarial: metadata filter with no matches returns empty results"
+    import ai_vector_hnsw_lite as vs
+    set idx to vs.upsert(vs.create(2, "cosine").index, "a", [1.0, 0.0], {env: "dev"}).index
+    set r to vs.search(idx, [1.0, 0.0], 5, {env: "prod"})
+    expect length(r.results) to be 0
+end
+test "adversarial: upsert rejects nothing or empty id"
+    import ai_vector_hnsw_lite as vs
+    set idx to vs.create(2, "cosine").index
+    expect vs.upsert(idx, nothing, [1.0, 0.0], {}).ok to be no
+    expect vs.upsert(idx, "", [1.0, 0.0], {}).ok to be no
+end
+test "adversarial: search rejects nothing query_vec"
+    import ai_vector_hnsw_lite as vs
+    expect vs.search(vs.create(2, "cosine").index, nothing, 1, nothing).ok to be no
+end
+test "adversarial: remove rejects non-record index"
+    import ai_vector_hnsw_lite as vs
+    expect vs.remove("bad", "a").ok to be no
+end

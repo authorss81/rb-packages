@@ -78,3 +78,31 @@ test "render_box handles nothing body_lines cleanly"
     expect b.ok to be yes
     expect b.lines[1] to be "|      |"
 end
+test "adversarial: split_axis handles 100% percent pane cleanly"
+    import cli_tui_layout as tui
+    set r to tui.split_axis(50, [{kind: "percent", value: 100}])
+    expect r.ok to be yes
+    expect r.rects[0] to be {offset: 0, size: 50}
+end
+test "adversarial: split_axis rejects non-list specs"
+    import cli_tui_layout as tui
+    expect tui.split_axis(80, "bad").ok to be no
+end
+test "adversarial: render_box pads empty lines when fewer body_lines than inner height"
+    import cli_tui_layout as tui
+    set b to tui.render_box("T", ["one"], 8, 5, "ascii")
+    expect length(b.lines) to be 5
+    expect b.lines[2] to be "|      |"
+    expect b.lines[3] to be "|      |"
+end
+test "adversarial: render_box ignores extra body_lines beyond height"
+    import cli_tui_layout as tui
+    set b to tui.render_box("T", ["1", "2", "3", "4"], 6, 4, "ascii")
+    expect length(b.lines) to be 4
+end
+test "adversarial: split_axis with total_size=0 returns zero-sized rects"
+    import cli_tui_layout as tui
+    set r to tui.split_axis(0, [{kind: "flex", value: 1}])
+    expect r.ok to be yes
+    expect r.rects[0] to be {offset: 0, size: 0}
+end

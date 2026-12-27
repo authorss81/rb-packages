@@ -59,3 +59,25 @@ test "dim and gray styles emit valid SGR codes"
     set s to ansi.style("muted", {dim: yes, fg: "gray"})
     expect text.contains(s, "2;90mmuted") to be yes
 end
+test "adversarial: strip_ansi preserves text with no escapes"
+    import cli_ansi_theme as ansi
+    expect ansi.strip_ansi("plain text 123") to be "plain text 123"
+end
+test "adversarial: visible_width handles empty string"
+    import cli_ansi_theme as ansi
+    expect ansi.visible_width("") to be 0
+end
+test "adversarial: unknown color name falls back cleanly without breaking styles"
+    import cli_ansi_theme as ansi
+    set s to ansi.style("hi", {fg: "chartreuse", bold: yes})
+    expect ansi.strip_ansi(s) to be "hi"
+end
+test "adversarial: badge warn uses yellow color code"
+    import cli_ansi_theme as ansi
+    import text
+    expect text.contains(ansi.badge("WARN", "warn", no), "33m") to be yes
+end
+test "adversarial: style with non-record opts returns plain text"
+    import cli_ansi_theme as ansi
+    expect ansi.style(42, "bad") to be "42"
+end

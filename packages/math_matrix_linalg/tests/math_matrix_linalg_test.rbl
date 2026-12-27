@@ -74,3 +74,25 @@ test "1x1 determinant and linear solve work cleanly"
     expect la.determinant([[5]]).det to be 5.0
     expect la.solve_linear([[4]], [12]).x to be [3.0]
 end
+test "adversarial: add rejects non-numeric matrix entries"
+    import math_matrix_linalg as la
+    expect la.add([["x"]], [[1]]).ok to be no
+end
+test "adversarial: transpose of transpose equals original matrix"
+    import math_matrix_linalg as la
+    set m to [[1, 2, 3], [4, 5, 6]]
+    expect la.transpose(la.transpose(m).matrix).matrix to be m
+end
+test "adversarial: solve_linear rejects length mismatch in b vector"
+    import math_matrix_linalg as la
+    expect la.solve_linear([[1, 0], [0, 1]], [1]).ok to be no
+end
+test "adversarial: empty matrix [] is rejected cleanly"
+    import math_matrix_linalg as la
+    expect la.determinant([]).ok to be no
+    expect la.transpose([]).ok to be no
+end
+test "adversarial: 2x2 determinant with negative entries is exact"
+    import math_matrix_linalg as la
+    expect abs(la.determinant([[3, 8], [4, 6]]).det + 14.0) < 0.0001 to be yes
+end

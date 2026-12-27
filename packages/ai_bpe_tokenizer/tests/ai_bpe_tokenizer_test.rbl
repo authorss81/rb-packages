@@ -73,3 +73,31 @@ test "empty corpus trains cleanly with only <unk> in vocab"
     expect m.ok to be yes
     expect m.model.vocab to be ["<unk>"]
 end
+test "adversarial: decode rejects non-list ids or non-record model"
+    import ai_bpe_tokenizer as bpe
+    set m to bpe.train(["aa"], 1).model
+    expect bpe.decode(m, "bad").ok to be no
+    expect bpe.decode("bad", [0]).ok to be no
+end
+test "adversarial: encode rejects nothing input"
+    import ai_bpe_tokenizer as bpe
+    set m to bpe.train(["aa"], 1).model
+    expect bpe.encode(m, nothing).ok to be no
+end
+test "adversarial: multiple identical repeated tokens decode faithfully"
+    import ai_bpe_tokenizer as bpe
+    set m to bpe.train(["abababab"], 3).model
+    set enc to bpe.encode(m, "abababab")
+    expect bpe.decode(m, enc.ids).text to be "abababab"
+end
+test "adversarial: train handles single-character documents"
+    import ai_bpe_tokenizer as bpe
+    set m to bpe.train(["x", "y", "z"], 2)
+    expect m.ok to be yes
+    expect length(m.model.merges) to be 0
+end
+test "adversarial: token id 0 always decodes to <unk>"
+    import ai_bpe_tokenizer as bpe
+    set m to bpe.train(["abc"], 1).model
+    expect bpe.decode(m, [0]).text to be "<unk>"
+end

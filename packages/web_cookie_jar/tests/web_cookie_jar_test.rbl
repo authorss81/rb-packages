@@ -72,3 +72,30 @@ test "empty jar produces empty Cookie header"
     import web_cookie_jar as cj
     expect cj.header_for(cj.create(), "a.com", "/", yes, 0).header to be ""
 end
+test "adversarial: cookie values containing '=' are preserved intact"
+    import web_cookie_jar as cj
+    set r to cj.parse_set_cookie("token=abc==def; Path=/", "a.com", "/", 0)
+    expect r.ok to be yes
+    expect r.cookie.value to be "abc==def"
+end
+test "adversarial: multiple cookies in jar with same name on different paths coexist"
+    import web_cookie_jar as cj
+    set j to cj.store_cookie(cj.create(), "v=root; Path=/", "a.com", "/", 0).jar
+    set j to cj.store_cookie(j, "v=sub; Path=/admin", "a.com", "/admin", 0).jar
+    expect length(j.cookies) to be 2
+end
+test "adversarial: store_cookie purges previously expired cookies on write"
+    import web_cookie_jar as cj
+    set j to cj.store_cookie(cj.create(), "old=1; Path=/; Max-Age=10", "a.com", "/", 100).jar
+    set j to cj.store_cookie(j, "new=2; Path=/; Max-Age=100", "a.com", "/", 120).jar
+    expect length(j.cookies) to be 1
+    expect j.cookies[0].name to be "new"
+end
+test "adversarial: store_cookie rejects nothing header"
+    import web_cookie_jar as cj
+    expect cj.store_cookie(cj.create(), nothing, "a.com", "/", 0).ok to be no
+end
+test "adversarial: header_for rejects non-record jar"
+    import web_cookie_jar as cj
+    expect cj.header_for("bad", "a.com", "/", yes, 0).ok to be no
+end

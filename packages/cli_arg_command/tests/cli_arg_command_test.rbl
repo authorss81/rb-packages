@@ -98,3 +98,41 @@ test "parse rejects invalid spec or argv"
     expect cli.parse("bad", []).ok to be no
     expect cli.parse({}, "bad").ok to be no
 end
+test "adversarial: --flag=value with empty value parses empty string"
+    import cli_arg_command as cli
+    set spec to {options: [{name: "prefix", long: "prefix", kind: "value"}]}
+    set r to cli.parse(spec, ["--prefix="])
+    expect r.ok to be yes
+    expect r.options.prefix to be ""
+end
+test "adversarial: subcommand only matches before any positional arg"
+    import cli_arg_command as cli
+    set spec to {subcommands: ["run"], options: []}
+    set r to cli.parse(spec, ["file.rbl", "run"])
+    expect r.subcommand to be nothing
+    expect r.positionals to be ["file.rbl", "run"]
+end
+test "adversarial: short option with space-separated value works"
+    import cli_arg_command as cli
+    set spec to {options: [{name: "out", long: "out", short: "o", kind: "value"}]}
+    set r to cli.parse(spec, ["-o", "out.bin"])
+    expect r.ok to be yes
+    expect r.options.out to be "out.bin"
+end
+test "adversarial: format_help returns empty string for non-record"
+    import cli_arg_command as cli
+    expect cli.format_help("bad") to be ""
+end
+test "adversarial: bundled short flag followed by value option works"
+    import cli_arg_command as cli
+    set spec to {
+        options: [
+            {name: "verbose", long: "verbose", short: "v", kind: "flag"},
+            {name: "out", long: "out", short: "o", kind: "value"}
+        ]
+    }
+    set r to cli.parse(spec, ["-vo", "dist"])
+    expect r.ok to be yes
+    expect r.options.verbose to be yes
+    expect r.options.out to be "dist"
+end

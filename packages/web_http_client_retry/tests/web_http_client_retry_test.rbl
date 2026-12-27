@@ -82,3 +82,27 @@ test "408 Request Timeout and 504 Gateway Timeout are retryable"
     expect hr.plan_retry("HEAD", 408, nothing, 0, pol).retry to be yes
     expect hr.plan_retry("DELETE", 504, nothing, 0, pol).retry to be yes
 end
+test "adversarial: 429 on DELETE is retryable"
+    import web_http_client_retry as hr
+    set pol to {max_attempts: 3, base_ms: 100, max_ms: 1000, allow_non_idempotent: no}
+    expect hr.plan_retry("DELETE", 429, "1", 0, pol).retry to be yes
+end
+test "adversarial: 200 OK never retries"
+    import web_http_client_retry as hr
+    set pol to {max_attempts: 3, base_ms: 100, max_ms: 1000, allow_non_idempotent: yes}
+    expect hr.plan_retry("GET", 200, nothing, 0, pol).retry to be no
+end
+test "adversarial: parse_retry_after_ms handles empty string as nothing"
+    import web_http_client_retry as hr
+    set r to hr.parse_retry_after_ms("   ")
+    expect r.ok to be yes
+    expect r.ms to be nothing
+end
+test "adversarial: parse_retry_after_ms rejects list input"
+    import web_http_client_retry as hr
+    expect hr.parse_retry_after_ms([]).ok to be no
+end
+test "adversarial: is_retryable_status rejects non-number"
+    import web_http_client_retry as hr
+    expect hr.is_retryable_status("503") to be no
+end

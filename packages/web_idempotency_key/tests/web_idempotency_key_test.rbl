@@ -92,3 +92,29 @@ test "abort_request on missing key returns removed=no"
     import web_idempotency_key as ik
     expect ik.abort_request(ik.create(100).store, "none").removed to be no
 end
+test "adversarial: begin_request rejects nothing key"
+    import web_idempotency_key as ik
+    expect ik.begin_request(ik.create(1000).store, nothing, "h", 0).ok to be no
+end
+test "adversarial: conflict_payload takes precedence over completed replay"
+    import web_idempotency_key as ik
+    set s to ik.begin_request(ik.create(1000).store, "k", "h1", 0).store
+    set s to ik.complete_request(s, "k", 200, "ok", 10).store
+    set r to ik.begin_request(s, "k", "h2", 20)
+    expect r.action to be "conflict_payload"
+    expect r.http_status to be 422
+end
+test "adversarial: complete_request refreshes TTL window"
+    import web_idempotency_key as ik
+    set s to ik.begin_request(ik.create(100).store, "k", "h", 0).store
+    set s to ik.complete_request(s, "k", 200, "ok", 90).store
+    expect ik.begin_request(s, "k", "h", 150).action to be "replay"
+end
+test "adversarial: abort_request rejects invalid store"
+    import web_idempotency_key as ik
+    expect ik.abort_request("bad", "k").ok to be no
+end
+test "adversarial: fingerprint handles empty body cleanly"
+    import web_idempotency_key as ik
+    expect length(ik.fingerprint("GET", "/", "")) > 0 to be yes
+end

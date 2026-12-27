@@ -78,3 +78,28 @@ test "list_dir lists both child directories and files"
     set ls to vfs.list_dir(fs, "/a")
     expect length(ls.entries) to be 2
 end
+test "adversarial: normalize_path clamps dotdot at root"
+    import sys_vfs_memory as vfs
+    expect vfs.normalize_path("/../../../../a").path to be "/a"
+    expect vfs.normalize_path("/..").path to be "/"
+end
+test "adversarial: write_file with quota=0 rejects non-empty content but allows empty"
+    import sys_vfs_memory as vfs
+    set fs to vfs.create(0).fs
+    expect vfs.write_file(fs, "/empty", "").ok to be yes
+    expect vfs.write_file(fs, "/nonempty", "a").ok to be no
+end
+test "adversarial: mkdir_p is idempotent on existing directories"
+    import sys_vfs_memory as vfs
+    set fs to vfs.mkdir_p(vfs.create(100).fs, "/a/b").fs
+    set fs2 to vfs.mkdir_p(fs, "/a/b").fs
+    expect length(fs2.dirs) to be length(fs.dirs)
+end
+test "adversarial: write_file rejects non-text content"
+    import sys_vfs_memory as vfs
+    expect vfs.write_file(vfs.create(100).fs, "/a", 123).ok to be no
+end
+test "adversarial: remove_file rejects invalid fs"
+    import sys_vfs_memory as vfs
+    expect vfs.remove_file("bad", "/a").ok to be no
+end

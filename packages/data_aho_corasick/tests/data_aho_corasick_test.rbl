@@ -89,3 +89,30 @@ test "match start and finish offsets match sliced haystack"
     expect text.slice(hay, res.matches[0].start, res.matches[0].finish - res.matches[0].start) to be "bar"
     expect text.slice(hay, res.matches[1].start, res.matches[1].finish - res.matches[1].start) to be "baz"
 end
+test "adversarial: single-character patterns match every occurrence"
+    import data_aho_corasick as ac
+    set auto to ac.build(["a", "b"])
+    set res to ac.search(auto, "abba")
+    expect length(res.matches) to be 4
+end
+test "adversarial: replace_all handles zero matches without altering text"
+    import data_aho_corasick as ac
+    set auto to ac.build(["xyz"])
+    set res to ac.replace_all(auto, "hello world", "!")
+    expect res.replacements to be 0
+    expect res.text to be "hello world"
+end
+test "adversarial: overlapping prefix and suffix patterns both detected"
+    import data_aho_corasick as ac
+    set auto to ac.build(["he", "her", "hers", "she"])
+    set res to ac.search(auto, "shers")
+    expect length(res.matches) to be 4
+end
+test "adversarial: build rejects non-text element inside patterns"
+    import data_aho_corasick as ac
+    expect ac.build(["ok", 123]).ok to be no
+end
+test "adversarial: search_non_overlapping rejects invalid automaton"
+    import data_aho_corasick as ac
+    expect ac.search_non_overlapping("bad", "abc").ok to be no
+end

@@ -89,3 +89,33 @@ test "nack rejects non-record message"
     import sys_actor_mailbox as am
     expect am.nack(am.create(1, 0, "reject").mailbox, "bad", "err").ok to be no
 end
+test "adversarial: drop_oldest evicts high lane only when low and normal are empty"
+    import sys_actor_mailbox as am
+    set mb to am.create(1, 0, "drop_oldest").mailbox
+    set mb to am.send(mb, "h1", 1, "high").mailbox
+    set mb to am.send(mb, "h2", 2, "high").mailbox
+    expect mb.dropped to be 1
+    expect am.receive(mb).message.id to be "h2"
+end
+test "adversarial: default priority when nothing is normal"
+    import sys_actor_mailbox as am
+    set mb to am.send(am.create(2, 0, "reject").mailbox, "m1", 1, nothing).mailbox
+    expect length(mb.normal) to be 1
+end
+test "adversarial: send rejects non-text msg_id"
+    import sys_actor_mailbox as am
+    expect am.send(am.create(2, 0, "reject").mailbox, 123, 1, "normal").ok to be no
+end
+test "adversarial: receive rejects non-record mailbox"
+    import sys_actor_mailbox as am
+    expect am.receive("bad").ok to be no
+end
+test "adversarial: nack preserves payload and increments attempts"
+    import sys_actor_mailbox as am
+    set mb to am.send(am.create(3, 2, "reject").mailbox, "m", {v: 42}, "high").mailbox
+    set r1 to am.receive(mb)
+    set n1 to am.nack(r1.mailbox, r1.message, "err")
+    set r2 to am.receive(n1.mailbox)
+    expect r2.message.payload.v to be 42
+    expect r2.message.attempts to be 1
+end

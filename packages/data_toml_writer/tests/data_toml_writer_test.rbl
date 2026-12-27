@@ -84,3 +84,37 @@ test "empty record serializes to trailing newline without crashing"
     expect res.ok to be yes
     expect res.text to be "\n"
 end
+test "adversarial: dumps rejects list or number as root document"
+    import data_toml_writer as tw
+    expect tw.dumps([1, 2, 3], {}).ok to be no
+    expect tw.dumps(42, {}).ok to be no
+    expect tw.dumps(nothing, {}).ok to be no
+end
+test "adversarial: multiline header comments prefix every line with #"
+    import data_toml_writer as tw
+    import text
+    set res to tw.dumps({a: 1}, {header: "Line 1\nLine 2"})
+    expect res.ok to be yes
+    expect text.contains(res.text, "# Line 1\n# Line 2") to be yes
+end
+test "adversarial: array of tables inside nested table uses dotted header"
+    import data_toml_writer as tw
+    import text
+    set doc to {cluster: {nodes: [{host: "n1"}, {host: "n2"}]}}
+    set res to tw.dumps(doc, {})
+    expect res.ok to be yes
+    expect text.contains(res.text, "[[cluster.nodes]]") to be yes
+end
+test "adversarial: format_scalar handles booleans and negative numbers"
+    import data_toml_writer as tw
+    expect tw.format_scalar(yes).text to be "true"
+    expect tw.format_scalar(no).text to be "false"
+    expect tw.format_scalar(-42.5).text to be "-42.5"
+end
+test "adversarial: is_bare_key rejects spaces, quotes, and empty string"
+    import data_toml_writer as tw
+    expect tw.is_bare_key("") to be no
+    expect tw.is_bare_key("a b") to be no
+    expect tw.is_bare_key("a\"b") to be no
+    expect tw.is_bare_key(123) to be no
+end

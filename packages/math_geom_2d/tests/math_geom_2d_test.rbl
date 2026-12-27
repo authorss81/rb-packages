@@ -71,3 +71,27 @@ test "convex_hull rejects non-list input"
     import math_geom_2d as g
     expect g.convex_hull("bad").ok to be no
 end
+test "adversarial: collinear non-overlapping segments do not intersect"
+    import math_geom_2d as g
+    expect g.segments_intersect({x: 0, y: 0}, {x: 2, y: 0}, {x: 3, y: 0}, {x: 5, y: 0}) to be no
+end
+test "adversarial: polygon_area is invariant to vertex winding order"
+    import math_geom_2d as g
+    set cw to [{x: 0, y: 0}, {x: 0, y: 4}, {x: 3, y: 4}, {x: 3, y: 0}]
+    set ccw to [{x: 0, y: 0}, {x: 3, y: 0}, {x: 3, y: 4}, {x: 0, y: 4}]
+    expect g.polygon_area(cw).area to be 12.0
+    expect g.polygon_area(ccw).area to be 12.0
+end
+test "adversarial: convex_hull handles duplicate points without crashing"
+    import math_geom_2d as g
+    set pts to [{x: 0, y: 0}, {x: 0, y: 0}, {x: 2, y: 0}, {x: 1, y: 2}]
+    expect length(g.convex_hull(pts).hull) to be 3
+end
+test "adversarial: point_in_polygon rejects nothing poly"
+    import math_geom_2d as g
+    expect g.point_in_polygon({x: 0, y: 0}, nothing).ok to be no
+end
+test "adversarial: dist2 of identical points is 0.0"
+    import math_geom_2d as g
+    expect g.dist2({x: 5, y: -3}, {x: 5, y: -3}) to be 0.0
+end

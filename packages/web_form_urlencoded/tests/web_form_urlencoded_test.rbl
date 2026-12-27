@@ -71,3 +71,28 @@ test "get_all returns empty list for absent key"
     set p to fu.parse("a=1").pairs
     expect fu.get_all(p, "missing") to be []
 end
+test "adversarial: decode_component handles lowercase hex escapes"
+    import web_form_urlencoded as fu
+    expect fu.decode_component("a%2fb%3dc").text to be "a/b=c"
+end
+test "adversarial: parse handles values containing multiple '=' signs"
+    import web_form_urlencoded as fu
+    set r to fu.parse("sig=a=b=c")
+    expect r.ok to be yes
+    expect r.pairs[0].key to be "sig"
+    expect r.pairs[0].value to be "a=b=c"
+end
+test "adversarial: encode_component encodes newlines and tabs"
+    import web_form_urlencoded as fu
+    set e to fu.encode_component("a\nb\tc")
+    expect e.text to be "a%0Ab%09c"
+    expect fu.decode_component(e.text).text to be "a\nb\tc"
+end
+test "adversarial: decode_component rejects trailing single % at end"
+    import web_form_urlencoded as fu
+    expect fu.decode_component("abc%").ok to be no
+end
+test "adversarial: parse rejects nothing input"
+    import web_form_urlencoded as fu
+    expect fu.parse(nothing).ok to be no
+end

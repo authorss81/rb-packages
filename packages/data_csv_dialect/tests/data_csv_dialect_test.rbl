@@ -82,3 +82,33 @@ test "empty input returns zero rows"
     expect res.ok to be yes
     expect length(res.rows) to be 0
 end
+test "adversarial: parse_rows handles quoted empty fields and trailing empty cells"
+    import data_csv_dialect as csvd
+    set res to csvd.parse_rows("\"\",a,\n1,\"\",", {})
+    expect res.ok to be yes
+    expect res.rows[0] to be ["", "a", ""]
+    expect res.rows[1] to be ["1", "", ""]
+end
+test "adversarial: stringify_rows quotes cells containing newlines or quotes"
+    import data_csv_dialect as csvd
+    set res to csvd.stringify_rows([["a\nb", "c\"d"]], {})
+    expect res.ok to be yes
+    expect csvd.parse_rows(res.text, {}).rows to be [["a\nb", "c\"d"]]
+end
+test "adversarial: project_columns rejects negative index or non-list"
+    import data_csv_dialect as csvd
+    expect csvd.project_columns([["a"]], [-1]).ok to be no
+    expect csvd.project_columns("bad", [0]).ok to be no
+end
+test "adversarial: stringify_rows rejects non-list rows"
+    import data_csv_dialect as csvd
+    expect csvd.stringify_rows(["not-a-row"], {}).ok to be no
+    expect csvd.stringify_rows("bad", {}).ok to be no
+end
+test "adversarial: parse_records handles header-only CSV cleanly"
+    import data_csv_dialect as csvd
+    set res to csvd.parse_records("col1,col2\n", {})
+    expect res.ok to be yes
+    expect res.headers to be ["col1", "col2"]
+    expect length(res.records) to be 0
+end

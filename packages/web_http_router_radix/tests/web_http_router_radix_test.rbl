@@ -93,3 +93,28 @@ test "match rejects non-text path"
     import web_http_router_radix as rtr
     expect rtr.match(rtr.create(), "GET", 123).ok to be no
 end
+test "adversarial: router differentiates GET vs POST on identical path"
+    import web_http_router_radix as rtr
+    set r to rtr.add_route(rtr.create(), "GET", "/items", "list").router
+    set r to rtr.add_route(r, "POST", "/items", "create").router
+    expect rtr.match(r, "GET", "/items").handler to be "list"
+    expect rtr.match(r, "POST", "/items").handler to be "create"
+end
+test "adversarial: param route does not match missing segment"
+    import web_http_router_radix as rtr
+    set r to rtr.add_route(rtr.create(), "GET", "/users/:id/posts", "p").router
+    expect rtr.match(r, "GET", "/users/42").status to be 404
+end
+test "adversarial: query string is ignored during segment matching"
+    import web_http_router_radix as rtr
+    set r to rtr.add_route(rtr.create(), "GET", "/search", "s").router
+    expect rtr.match(r, "GET", "/search?q=a/b/c").status to be 200
+end
+test "adversarial: add_route rejects non-record router"
+    import web_http_router_radix as rtr
+    expect rtr.add_route("bad", "GET", "/", "h").ok to be no
+end
+test "adversarial: match rejects non-record router"
+    import web_http_router_radix as rtr
+    expect rtr.match("bad", "GET", "/").ok to be no
+end

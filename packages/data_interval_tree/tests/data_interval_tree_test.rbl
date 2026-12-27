@@ -94,3 +94,31 @@ test "find_gaps returns empty when window is completely covered"
     set t to it.insert(it.create(), 0, 100, "all").tree
     expect length(it.find_gaps(t, 10, 50).gaps) to be 0
 end
+test "adversarial: negative coordinates work across stab, merge, and gaps"
+    import data_interval_tree as it
+    set t to it.insert(it.create(), -20, -10, "neg").tree
+    set t to it.insert(t, -15, -5, "neg2").tree
+    expect length(it.stab(t, -12).hits) to be 2
+    set m to it.merge_overlapping(t)
+    expect m.merged to be [{lo: -20, hi: -5}]
+    expect it.find_gaps(t, -25, 0).gaps to be [{lo: -25, hi: -20}, {lo: -5, hi: 0}]
+end
+test "adversarial: intervals outside find_gaps window are ignored"
+    import data_interval_tree as it
+    set t to it.insert(it.create(), 100, 200, "far").tree
+    expect it.find_gaps(t, 0, 10).gaps to be [{lo: 0, hi: 10}]
+end
+test "adversarial: touching intervals count as concurrent at shared endpoint"
+    import data_interval_tree as it
+    set t to it.insert(it.create(), 0, 5, "a").tree
+    set t to it.insert(t, 5, 10, "b").tree
+    expect it.max_concurrency(t).max to be 2
+end
+test "adversarial: stab rejects non-numeric point"
+    import data_interval_tree as it
+    expect it.stab(it.create(), "x").ok to be no
+end
+test "adversarial: find_gaps rejects inverted window"
+    import data_interval_tree as it
+    expect it.find_gaps(it.create(), 10, 5).ok to be no
+end

@@ -89,3 +89,37 @@ test "redact_secrets preserves original record immutably"
     expect orig.token to be "abc"
     expect red.config.token to be "***REDACTED***"
 end
+test "adversarial: provenance updates to last overriding layer"
+    import sys_config_merger as cm
+    set layers to [
+        {name: "l1", data: {a: {b: 1}}},
+        {name: "l2", data: {a: {b: 2}}},
+        {name: "l3", data: {a: {b: 3}}}
+    ]
+    set res to cm.merge_layers(layers, {})
+    expect res.config.a.b to be 3
+    expect collections.field(res.provenance, "a.b") to be "l3"
+end
+test "adversarial: redact_secrets handles empty secret_keys list"
+    import sys_config_merger as cm
+    set res to cm.redact_secrets({password: "123"}, [])
+    expect res.config.password to be "123"
+end
+test "adversarial: redact_secrets rejects non-list secret_keys"
+    import sys_config_merger as cm
+    expect cm.redact_secrets({a: 1}, "bad").ok to be no
+end
+test "adversarial: single layer merges cleanly into empty base"
+    import sys_config_merger as cm
+    set res to cm.merge_layers([{name: "only", data: {k: "v"}}], {})
+    expect res.config.k to be "v"
+end
+test "adversarial: append_lists concatenates nested lists cleanly"
+    import sys_config_merger as cm
+    set layers to [
+        {name: "a", data: {srv: {hosts: ["h1"]}}},
+        {name: "b", data: {srv: {hosts: ["h2", "h3"]}}}
+    ]
+    set res to cm.merge_layers(layers, {append_lists: yes})
+    expect res.config.srv.hosts to be ["h1", "h2", "h3"]
+end

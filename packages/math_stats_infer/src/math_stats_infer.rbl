@@ -85,7 +85,10 @@ module math_stats_infer
         if not _qn_chk.ok then
             give back _qn_chk
         end
-        if not is_number(q) or q < 0 or q > 1 then
+        if not is_number(q) then
+            give back {ok: no, error: "quantile q must be in [0, 1]"}
+        end
+        if q < 0 or q > 1 then
             give back {ok: no, error: "quantile q must be in [0, 1]"}
         end
         set _qn_sorted to _sort_nums(xs)

@@ -91,3 +91,31 @@ test "decode_varint rejects truncated varint"
     import data_msg_framing as mf
     expect mf.decode_varint([128, 128], 0).ok to be no
 end
+test "adversarial: deframe_stream handles concatenated frames without CRC"
+    import data_msg_framing as mf
+    set f1 to mf.encode_frame([11, 22], no).frame
+    set f2 to mf.encode_frame([33], no).frame
+    set buf to [f1[0], f1[1], f1[2], f2[0], f2[1]]
+    set res to mf.deframe_stream(buf, no, 0)
+    expect res.ok to be yes
+    expect length(res.frames) to be 2
+    expect res.frames[0] to be [11, 22]
+    expect res.frames[1] to be [33]
+end
+test "adversarial: crc16_ccitt empty list returns standard 0xFFFF"
+    import data_msg_framing as mf
+    expect mf.crc16_ccitt([]).crc to be 65535
+end
+test "adversarial: decode_varint rejects byte > 255 or negative offset"
+    import data_msg_framing as mf
+    expect mf.decode_varint([300], 0).ok to be no
+    expect mf.decode_varint([1], -1).ok to be no
+end
+test "adversarial: deframe_stream rejects non-list stream"
+    import data_msg_framing as mf
+    expect mf.deframe_stream("abc", no, 100).ok to be no
+end
+test "adversarial: encode_frame rejects non-list payload"
+    import data_msg_framing as mf
+    expect mf.encode_frame("abc", no).ok to be no
+end

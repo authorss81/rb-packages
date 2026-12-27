@@ -93,3 +93,32 @@ test "decode detects invalid bit on single-symbol tree"
     set enc to hc.encode([9, 9])
     expect hc.decode("01", enc.table).ok to be no
 end
+test "adversarial: 16-symbol alphabet round-trips losslessly"
+    import data_huffman_codec as hc
+    set seq to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 0, 1, 1, 2]
+    set enc to hc.encode(seq)
+    expect enc.ok to be yes
+    expect hc.decode(enc.bits, enc.table).bytes to be seq
+end
+test "adversarial: decode rejects empty bits for non-empty table"
+    import data_huffman_codec as hc
+    set enc to hc.encode([1, 2, 3])
+    expect hc.decode("", enc.table).ok to be no
+end
+test "adversarial: encode handles single-element list"
+    import data_huffman_codec as hc
+    set enc to hc.encode([255])
+    expect enc.ok to be yes
+    expect hc.decode(enc.bits, enc.table).bytes to be [255]
+end
+test "adversarial: decode rejects invalid table type"
+    import data_huffman_codec as hc
+    expect hc.decode("01", "bad").ok to be no
+end
+test "adversarial: equal-frequency 4-symbol input decodes exact length"
+    import data_huffman_codec as hc
+    set seq to [10, 20, 30, 40]
+    set enc to hc.encode(seq)
+    expect enc.bit_len to be 8
+    expect hc.decode(enc.bits, enc.table).bytes to be seq
+end

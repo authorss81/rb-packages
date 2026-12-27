@@ -100,3 +100,28 @@ test "capacity 1 cache retains only the most recent entry"
     expect lru.get(c, "a", 2).hit to be no
     expect lru.get(c, "b", 2).value to be 2
 end
+test "adversarial: ttl=0 means non-expiring entry"
+    import data_lru_ttl_cache as lru
+    set c to lru.create(2, 0).cache
+    set c to lru.put(c, "perm", "val", 0, nothing).cache
+    expect lru.get(c, "perm", 99999999).hit to be yes
+end
+test "adversarial: exact boundary now_ms == expires_at is expired"
+    import data_lru_ttl_cache as lru
+    set c to lru.create(2, 100).cache
+    set c to lru.put(c, "k", "v", 500, nothing).cache
+    expect lru.get(c, "k", 600).hit to be no
+end
+test "adversarial: get rejects non-text key or invalid cache"
+    import data_lru_ttl_cache as lru
+    expect lru.get("bad", "k", 0).ok to be no
+    expect lru.get(lru.create(2, 0).cache, 123, 0).ok to be no
+end
+test "adversarial: delete on invalid cache fails closed"
+    import data_lru_ttl_cache as lru
+    expect lru.delete("bad", "k").ok to be no
+end
+test "adversarial: put rejects nothing key"
+    import data_lru_ttl_cache as lru
+    expect lru.put(lru.create(2, 0).cache, nothing, 1, 0, nothing).ok to be no
+end

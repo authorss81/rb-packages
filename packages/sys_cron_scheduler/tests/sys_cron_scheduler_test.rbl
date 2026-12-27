@@ -80,3 +80,32 @@ test "register rejects empty job_id"
     import sys_cron_scheduler as cs
     expect cs.register(cs.create(), "", 10, 0, "skip").ok to be no
 end
+test "adversarial: register rejects nothing job_id"
+    import sys_cron_scheduler as cs
+    expect cs.register(cs.create(), nothing, 10, 0, "skip").ok to be no
+end
+test "adversarial: tick rejects non-numeric now_sec"
+    import sys_cron_scheduler as cs
+    expect cs.tick(cs.create(), "now").ok to be no
+end
+test "adversarial: paused job does not accumulate catchup runs while paused"
+    import sys_cron_scheduler as cs
+    set s to cs.register(cs.create(), "j", 10, 0, "once").scheduler
+    set s to cs.set_paused(s, "j", yes).scheduler
+    set s to cs.tick(s, 100).scheduler
+    expect s.jobs[0].run_count to be 0
+end
+test "adversarial: catchup all from exact start_sec dispatches 1 run"
+    import sys_cron_scheduler as cs
+    set s to cs.register(cs.create(), "j", 10, 50, "all").scheduler
+    set t to cs.tick(s, 50)
+    expect length(t.dispatched) to be 1
+    expect t.scheduler.jobs[0].next_run to be 60
+end
+test "adversarial: mark_finished is idempotent on non-running job"
+    import sys_cron_scheduler as cs
+    set s to cs.register(cs.create(), "j", 10, 50, "skip").scheduler
+    set r to cs.mark_finished(s, "j")
+    expect r.ok to be yes
+    expect r.scheduler.jobs[0].running to be no
+end

@@ -76,3 +76,29 @@ test "single-element summary returns zero variance cleanly"
     expect s.median to be 42
     expect s.variance_sample to be 0.0
 end
+test "adversarial: mean and summary reject nothing input"
+    import math_stats_infer as st
+    expect st.mean(nothing).ok to be no
+    expect st.summary(nothing).ok to be no
+end
+test "adversarial: z_scores rejects constant series with zero stddev"
+    import math_stats_infer as st
+    expect st.z_scores([7, 7, 7]).ok to be no
+end
+test "adversarial: negative numbers work across summary and ols_linear"
+    import math_stats_infer as st
+    set fit to st.ols_linear([-2, -1, 0, 1, 2], [-4, -2, 0, 2, 4])
+    expect fit.ok to be yes
+    expect abs(fit.slope - 2.0) < 0.0001 to be yes
+    expect abs(fit.intercept) < 0.0001 to be yes
+end
+test "adversarial: quantile rejects non-numeric q"
+    import math_stats_infer as st
+    expect st.quantile([1, 2, 3], "bad").ok to be no
+end
+test "adversarial: sample variance uses n-1 denominator"
+    import math_stats_infer as st
+    set s to st.summary([1, 3])
+    expect s.variance_pop to be 1.0
+    expect s.variance_sample to be 2.0
+end

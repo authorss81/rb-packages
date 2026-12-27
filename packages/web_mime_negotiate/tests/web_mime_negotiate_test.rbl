@@ -66,3 +66,27 @@ test "case-insensitive media type matching preserves caller casing"
     set res to mn.negotiate_media("Application/JSON", ["Application/Json"])
     expect res.selected to be "Application/Json"
 end
+test "adversarial: exact type match beats wildcard even with lower q only when equal specificity rules apply"
+    import web_mime_negotiate as mn
+    set res to mn.negotiate_media("text/html;q=0.5, */*;q=0.8", ["text/html", "application/json"])
+    expect res.selected to be "application/json"
+end
+test "adversarial: negotiate_media rejects nothing supported list"
+    import web_mime_negotiate as mn
+    expect mn.negotiate_media("*/*", nothing).ok to be no
+end
+test "adversarial: negotiate_token rejects nothing supported list"
+    import web_mime_negotiate as mn
+    expect mn.negotiate_token("gzip", nothing).ok to be no
+end
+test "adversarial: parse_accept handles extra spaces and empty comma items"
+    import web_mime_negotiate as mn
+    set r to mn.parse_accept(" , text/html ; q=0.9 , ")
+    expect r.ok to be yes
+    expect length(r.ranges) to be 1
+end
+test "adversarial: negotiate_token returns nothing when client sends q=0 for only supported option"
+    import web_mime_negotiate as mn
+    set r to mn.negotiate_token("gzip;q=0", ["gzip"])
+    expect r.selected to be nothing
+end

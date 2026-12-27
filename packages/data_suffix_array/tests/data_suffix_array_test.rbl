@@ -73,3 +73,33 @@ test "find_all matches full string as single offset 0"
     set idx to sa.build("redblue")
     expect sa.find_all(idx, "redblue").offsets to be [0]
 end
+test "adversarial: build handles spaces and punctuation cleanly"
+    import data_suffix_array as sa
+    set idx to sa.build("a b, a b!")
+    expect idx.ok to be yes
+    set offs to sa.find_all(idx, "a b").offsets
+    expect length(offs) to be 2
+    expect contains(offs, 0) to be yes
+    expect contains(offs, 5) to be yes
+end
+test "adversarial: pattern longer than text returns empty offsets"
+    import data_suffix_array as sa
+    set idx to sa.build("hi")
+    expect sa.find_all(idx, "hello").offsets to be []
+end
+test "adversarial: single character text builds sa=[0] and lcp=[0]"
+    import data_suffix_array as sa
+    set idx to sa.build("z")
+    expect idx.sa to be [0]
+    expect idx.lcp to be [0]
+end
+test "adversarial: longest_repeated_substring handles empty index"
+    import data_suffix_array as sa
+    set r to sa.longest_repeated_substring(sa.build(""))
+    expect r.length to be 0
+    expect r.substring to be ""
+end
+test "adversarial: find_all rejects non-record index"
+    import data_suffix_array as sa
+    expect sa.find_all("bad", "a").ok to be no
+end

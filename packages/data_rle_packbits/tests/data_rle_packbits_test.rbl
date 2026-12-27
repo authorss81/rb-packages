@@ -96,3 +96,37 @@ test "delta_rle handles wraparound across 255->0 boundary"
     expect enc.ok to be yes
     expect rp.decode_delta_rle(enc.encoded).bytes to be seq
 end
+test "adversarial: RLE handles alternating incompressible bytes without loss"
+    import data_rle_packbits as rp
+    set seq to [1, 2, 1, 2, 1, 2, 3, 4]
+    set enc to rp.encode_rle(seq)
+    expect enc.ok to be yes
+    expect rp.decode_rle(enc.encoded).bytes to be seq
+end
+test "adversarial: PackBits handles exact 128-byte repeat block"
+    import data_rle_packbits as rp
+    set seq to []
+    set i to 0
+    while i < 128
+        append("seq", 99)
+        set i to i + 1
+    end
+    set enc to rp.encode_packbits(seq)
+    expect enc.ok to be yes
+    expect length(enc.encoded) to be 2
+    expect rp.decode_packbits(enc.encoded).bytes to be seq
+end
+test "adversarial: decode_rle rejects >255 byte value"
+    import data_rle_packbits as rp
+    expect rp.decode_rle([2, 300]).ok to be no
+end
+test "adversarial: decode_packbits rejects out-of-range header"
+    import data_rle_packbits as rp
+    expect rp.decode_packbits([256, 1]).ok to be no
+end
+test "adversarial: encode_delta_rle handles constant zero list"
+    import data_rle_packbits as rp
+    set zs to [0, 0, 0, 0, 0]
+    set enc to rp.encode_delta_rle(zs)
+    expect rp.decode_delta_rle(enc.encoded).bytes to be zs
+end
