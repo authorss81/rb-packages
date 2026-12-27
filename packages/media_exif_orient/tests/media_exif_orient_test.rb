@@ -80,17 +80,20 @@ test "find_orientation rejects invalid orientation values"
     set invalid_values to [0, 9, 42, 255]
     for each invalid in invalid_values
         set caught to no
+        set message to ""
         try
             E.find_orientation(meo_value_fixture(invalid))
-        catch problem
+        catch error of Runtime problem
             set caught to yes
+            set message to to_text(problem.message)
         end
         expect caught to be yes
+        expect contains(message, "media_exif_orient:") to be yes
     end
 end
 test "read_ifd_entry exposes the orientation entry in both byte orders"
     import media_exif_orient to E
-    set little to [73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0]
+    set little to [73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]
     set little_entry to E.read_ifd_entry(little, 8, 0)
     expect little_entry.tag to be 274
     expect little_entry.type to be 3
@@ -102,7 +105,7 @@ test "read_ifd_entry exposes the orientation entry in both byte orders"
     set little_header to E.parse_tiff_header(little)
     set little_entry_two to E.read_ifd_entry(little, little_header, 8, 0)
     expect little_entry_two.value to be 6
-    set big to [77, 77, 0, 42, 0, 0, 0, 8, 0, 1, 1, 18, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0]
+    set big to [77, 77, 0, 42, 0, 0, 0, 8, 0, 1, 1, 18, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]
     set big_entry to E.read_ifd_entry(big, 8, 0)
     expect big_entry.tag to be 274
     expect big_entry.type to be 3
@@ -184,7 +187,7 @@ test "swap_dimensions swaps width and height only for orientations 5 through 8"
     expect default_dims.orientation to be 1
     expect default_dims.width to be 640
     expect default_dims.height to be 480
-    set orientation_first to E.swap_dimensions(6, 800, 600)
+    set orientation_first to E.swap_dimensions(6, {width: 800, height: 600})
     expect orientation_first.orientation to be 6
     expect orientation_first.width to be 600
     expect orientation_first.height to be 800
@@ -192,195 +195,295 @@ end
 test "swap_dimensions rejects invalid orientations and dimensions"
     import media_exif_orient to E
     set caught to no
+    set message to ""
     try
         E.swap_dimensions(800, 600, 0)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
     set caught to no
+    set message to ""
     try
         E.swap_dimensions(800, 600, 9)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
     set caught to no
+    set message to ""
     try
         E.swap_dimensions(-1, 600, 6)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
     set caught to no
+    set message to ""
     try
         E.swap_dimensions(800, 1.5, 6)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
 end
 test "parse_tiff_header rejects truncated headers and invalid markers"
     import media_exif_orient to E
     set bad_inputs to [[], [73], [73, 73, 42], [73, 73, 42, 0, 8, 0, 0], [88, 88, 0, 42, 0, 0, 0, 8], [73, 73, 43, 0, 8, 0, 0, 0]]
     for each bad in bad_inputs
         set caught to no
+        set message to ""
         try
             E.parse_tiff_header(bad)
-        catch problem
+        catch error of Runtime problem
             set caught to yes
+            set message to to_text(problem.message)
         end
         expect caught to be yes
+        expect contains(message, "media_exif_orient:") to be yes
     end
 end
 test "parse_tiff_header rejects IFD offsets outside the buffer"
     import media_exif_orient to E
     set beyond_end to [73, 73, 42, 0, 232, 3, 0, 0]
     set caught to no
+    set message to ""
     try
         E.parse_tiff_header(beyond_end)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
     set inside_header to [73, 73, 42, 0, 2, 0, 0, 0, 0, 0]
     set caught to no
+    set message to ""
     try
         E.parse_tiff_header(inside_header)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
 end
 test "find_orientation rejects truncated IFDs and oversized entry counts"
     import media_exif_orient to E
     set truncated_entry to [73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3]
     set caught to no
+    set message to ""
     try
         E.find_orientation(truncated_entry)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
     set huge_count to [73, 73, 42, 0, 8, 0, 0, 0, 255, 255, 18, 1, 3, 0]
     set caught to no
+    set message to ""
     try
         E.find_orientation(huge_count)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
     set missing_next_offset to [73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0]
     set caught to no
+    set message to ""
     try
         E.find_orientation(missing_next_offset)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
+end
+test "read_ifd_entry requires a structurally valid next-IFD pointer"
+    import media_exif_orient to E
+    set missing_next to [73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0]
+    set malformed_next to [73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 8, 0, 0, 0]
+    for each data in [missing_next, malformed_next]
+        set caught to no
+        set message to ""
+        try
+            E.read_ifd_entry(data, 8, 0)
+        catch error of Runtime problem
+            set caught to yes
+            set message to to_text(problem.message)
+        end
+        expect caught to be yes
+        expect contains(message, "media_exif_orient:") to be yes
+    end
+    set missing_caught to no
+    set message to ""
+    try
+        E.read_ifd_entry(missing_next, 8, 0)
+    catch error of Runtime problem
+        set missing_caught to yes
+        set message to to_text(problem.message)
+    end
+    expect missing_caught to be yes
+    expect contains(message, "next-offset field is truncated") to be yes
 end
 test "read_ifd_entry rejects bad indexes and external offsets outside the buffer"
     import media_exif_orient to E
     set data to [73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 4, 0, 2, 0, 0, 0, 244, 1, 0, 0, 0, 0, 0, 0]
     set caught to no
+    set message to ""
     try
         E.read_ifd_entry(data, 8, 0)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
     set caught to no
+    set message to ""
     try
         E.read_ifd_entry(data, 8, 1)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
     set caught to no
+    set message to ""
     try
         E.read_ifd_entry(data, 8, -1)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
 end
 test "all parsers reject non-byte list entries"
     import media_exif_orient to E
     set bad_inputs to [[256], [-1], [1.5], ["x"]]
     for each bad in bad_inputs
         set caught to no
+        set message to ""
         try
             E.parse_tiff_header(bad)
-        catch problem
+        catch error of Runtime problem
             set caught to yes
+            set message to to_text(problem.message)
         end
         expect caught to be yes
+        expect contains(message, "media_exif_orient:") to be yes
     end
 end
-test "find_orientation skips unrelated entries with unsupported types"
+test "find_orientation rejects malformed unrelated entries consistently with read_ifd_entry"
     import media_exif_orient to E
     set data to [73, 73, 42, 0, 8, 0, 0, 0, 2, 0, 0, 1, 13, 0, 1, 0, 0, 0, 0, 0, 0, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]
-    expect E.find_orientation(data) to be 6
     set caught to no
+    set message to ""
     try
-        E.read_ifd_entry(data, 8, 0)
-    catch problem
+        E.find_orientation(data)
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
+    expect contains(message, "unsupported TIFF field type 13") to be yes
+    set caught to no
+    set message to ""
+    try
+        E.read_ifd_entry(data, 8, 0)
+    catch error of Runtime problem
+        set caught to yes
+        set message to to_text(problem.message)
+    end
+    expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
 end
 test "all parsers reject non-byte list entries across every public entry point"
     import media_exif_orient to E
     set bad_inputs to [[256], [-1], [1.5], ["x"]]
     for each bad in bad_inputs
         set caught to no
+        set message to ""
         try
             E.parse_tiff_header(bad)
-        catch problem
+        catch error of Runtime problem
             set caught to yes
+            set message to to_text(problem.message)
         end
         expect caught to be yes
+        expect contains(message, "media_exif_orient:") to be yes
         set caught to no
+        set message to ""
         try
             E.find_orientation(bad)
-        catch problem
+        catch error of Runtime problem
             set caught to yes
+            set message to to_text(problem.message)
         end
         expect caught to be yes
+        expect contains(message, "media_exif_orient:") to be yes
         set caught to no
+        set message to ""
         try
             E.read_ifd_entry(bad, 8, 0)
-        catch problem
+        catch error of Runtime problem
             set caught to yes
+            set message to to_text(problem.message)
         end
         expect caught to be yes
+        expect contains(message, "media_exif_orient:") to be yes
         set caught to no
+        set message to ""
         try
             E.apply_orientation(bad, 100, 200)
-        catch problem
+        catch error of Runtime problem
             set caught to yes
+            set message to to_text(problem.message)
         end
         expect caught to be yes
+        expect contains(message, "media_exif_orient:") to be yes
     end
 end
 test "read_ifd_entry rejects IFD offset zero sentinel and accepts explicit nothing"
     import media_exif_orient to E
     set data to [73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]
     set caught to no
+    set message to ""
     try
         E.read_ifd_entry(data, 0, 0)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
     set zero_header to E.parse_tiff_header({tiff_start: 0, ifd_offset: 0, little_endian: yes})
     set caught to no
+    set message to ""
     try
-        E.read_ifd_entry(data, zero_header, 0)
-    catch problem
+        E.read_ifd_entry(data, zero_header, zero_header.ifd_offset, 0)
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
     set entry to E.read_ifd_entry(data, 8, 0, nothing)
     expect entry.tag to be 274
     expect entry.value to be 6
@@ -393,17 +496,30 @@ test "swap_dimensions handles orientation-like widths deterministically and reje
     expect width_first.source_height to be 600
     expect width_first.width to be 600
     expect width_first.height to be 2
-    set orientation_first to E.swap_dimensions(6, 800, 600)
+    set orientation_first to E.swap_dimensions(6, {width: 800, height: 600})
     expect orientation_first.orientation to be 6
     expect orientation_first.source_width to be 800
-    expect orientation_first.width to be 600
     set caught to no
+    set message to ""
     try
-        E.swap_dimensions(6, 800)
-    catch problem
+        E.swap_dimensions(6, 800, 600)
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
+    expect orientation_first.width to be 600
+    set caught to no
+    set message to ""
+    try
+        E.swap_dimensions(6, 800)
+    catch error of Runtime problem
+        set caught to yes
+        set message to to_text(problem.message)
+    end
+    expect caught to be yes
+    expect contains(message, "media_exif_orient:") to be yes
 end
 test "read_ifd_entry rejects external value offsets pointing inside the TIFF header"
     import media_exif_orient to E
@@ -411,12 +527,15 @@ test "read_ifd_entry rejects external value offsets pointing inside the TIFF hea
     while offset < 8
         set data to [73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 3, 0, 0, 0, offset, 0, 0, 0, 0, 0, 0, 0, 6, 0, 4, 0, 5, 0]
         set caught to no
+        set message to ""
         try
             E.read_ifd_entry(data, 8, 0)
-        catch problem
+        catch error of Runtime problem
             set caught to yes
+            set message to to_text(problem.message)
         end
         expect caught to be yes
+        expect contains(message, "media_exif_orient:") to be yes
         set offset to offset + 1
     end
 end
@@ -426,11 +545,14 @@ test "find_orientation rejects duplicate and conflicting orientation tags"
     set duplicate_conflict to [73, 73, 42, 0, 8, 0, 0, 0, 2, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 18, 1, 3, 0, 1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0]
     for each data in [duplicate_same, duplicate_conflict]
         set caught to no
+        set message to ""
         try
             E.find_orientation(data)
-        catch problem
+        catch error of Runtime problem
             set caught to yes
+            set message to to_text(problem.message)
         end
         expect caught to be yes
+        expect contains(message, "media_exif_orient:") to be yes
     end
 end

@@ -30,7 +30,9 @@ payload.
 Validate the TIFF byte-order mark (`II` or `MM`), the magic number `42`, and the
 first IFD offset. Returns a record with `byte_order`/`endian`/`endianness`,
 `little_endian`, `byte_order_mark`, `magic`, `ifd_offset`, `first_ifd_offset`,
-`tiff_start`, `exif_start`, `has_exif_prefix`, and `available`.
+`tiff_start`, `exif_start`, `has_exif_prefix`, `available`, and `length`. When a
+header record is supplied, its validated `length` and `available` fields are
+preserved in the result (or `nothing` when omitted).
 
 Truncated headers, invalid byte-order marks, wrong magic numbers, offsets that
 point inside the header, and offsets beyond the buffer raise catchable errors.
@@ -43,16 +45,17 @@ expect header.ifd_offset to be 8
 
 ### `read_ifd_entry(data, ifd_offset, index)`
 
-Read one 12-byte IFD entry after bounds-checking the IFD offset, entry count, and
-entry index. Accepts `read_ifd_entry(data, header, index)` and
-`read_ifd_entry(data, header, ifd_offset, index)` as well. Returns `tag`, `type`,
+Read one 12-byte IFD entry after bounds-checking the IFD offset, entry count,
+entry index, and the mandatory 4-byte next-IFD pointer. Accepts
+`read_ifd_entry(data, header, ifd_offset, index)` for explicit header records.
+Returns `tag`, `type`,
 `type_name`, `count`, `value`, `values`, `inline`, `entry_offset`, `value_offset`,
 and related aliases.
 
 Values larger than four bytes are read from their offset relative to the TIFF
-header after verifying that the offset is at least `8` and that the entire
-value lies inside the buffer. External offsets that point into the TIFF header
-are rejected.
+header after verifying that the offset is at least `8`, that the entire value
+lies inside the buffer, and that the value range does not overlap the IFD
+table. External offsets that point into the TIFF header are rejected.
 
 ## Orientation
 
@@ -75,15 +78,19 @@ Return the destination dimensions for an orientation. Orientations `5` through
 contains `width`, `height`, `source_width`, `source_height`, `swapped`,
 `swap_dimensions`, `swap_width_height`, and `dimensions`.
 
-`swap_dimensions(orientation, width, height)` is also recognized when the third
-argument is not an orientation from `1` through `8`, so the standard
-width-height-orientation order takes precedence when both scalar forms could
-match. Two unspecified-orientation arguments are treated as width and height;
-pass the orientation explicitly (or a `{width, height}` record) when the width
-is itself from `1` through `8`, because an ambiguous two-argument orientation
-call is rejected. A `{width, height}` record may be passed instead of the two
-dimension arguments. Dimensions must be finite whole numbers not above the
-safe-integer limit (`9007199254740991`) and must not be negative.
+Positional scalar arguments always use the documented
+`swap_dimensions(width, height, orientation)` order; value-based orientation
+guessing is intentionally not performed. Orientation-first calls must pass a
+`{width, height}` record (`swap_dimensions(orientation, {width, height})`), and a
+`{width, height}` record may also be passed with a trailing orientation. Two
+unspecified-orientation arguments are treated as width and height when the
+first value is not orientation-like; pass the orientation explicitly (or a
+`{width, height}` record) when the width is itself from `1` through `8`, because
+an ambiguous two-argument orientation call is rejected. Dimensions must be
+positive finite whole numbers no greater than `65535`, the maximum supported
+media dimension; zero, negative, fractional, non-finite, and oversized values
+are rejected. Capping at `65535` also keeps `width * height` within exact
+integer precision for common pixel-count calculations.
 
 ```redblue
 set dims to E.swap_dimensions(800, 600, 6)
@@ -124,9 +131,22 @@ expect transform.height to be 800
 
 The parser rejects truncated headers, invalid byte-order marks, wrong magic
 numbers, IFD offsets outside the buffer, entry counts that exceed the buffer,
-truncated entry tables and next-offset fields, external value offsets inside the
-header or ranges outside the buffer, unsupported field types, duplicate
-orientation tags, inputs larger than 16 MiB, and orientation values outside `1`
-through `8`.
+truncated entry tables and next-offset fields, malformed or cyclic next-IFD
+pointers, external value offsets inside the header, values overlapping the IFD
+table, or ranges outside the buffer, unknown field types and unsupported
+orientation field types, zero-denominator rational or srational values,
+duplicate orientation tags, header-record metadata that does not match the
+buffer bytes, inputs larger than 64 KiB, decode amplification beyond the
+64 KiB external-value budget, and orientation values outside `1` through `8`.
+`find_orientation` structurally validates every entry but skips decoding
+unrelated entries, including valid FLOAT and DOUBLE tags; it still rejects
+zero-denominator RATIONAL and SRATIONAL values in unrelated entries so semantic
+validation matches `read_ifd_entry`, and enforces a hard budget on declared
+external value bytes and decoded value counts. Header-record offsets are
+normalized so signed zero is treated as canonical zero.
 All failures are catchable Redblue runtime errors prefixed with
-`media_exif_orient:`.
+`media_exif_orient:` on standard Redblue hosts with assertions enabled. Fail-closed
+fallbacks also require that an assert-disabled host raise package-prefixed
+missing-field lookup errors (or otherwise keep assertions active); hosts whose
+missing-record-field lookup silently returns `nothing` cannot preserve the
+package-prefixed error text after assertions are compiled out.
