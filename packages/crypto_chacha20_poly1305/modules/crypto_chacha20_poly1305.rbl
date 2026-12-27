@@ -525,17 +525,22 @@ module crypto_chacha20_poly1305
 
     to _cp_copy_value_level0(value)
         // Non-recursive shallow structural copy: lists and records are fresh
-        // containers; nested contents are returned unchanged.
+        // containers; nested contents are returned unchanged. Oversized or
+        // unrebuildable containers fail closed with a typed error instead of
+        // returning a caller-owned alias.
         if is_list(value) then
+            if length(value) > _CP_MAX_HELPER_LIST_LEN then
+                give back _cp_error("length_limit", "list exceeds bounded copy limit")
+            end
             give back _cp_copy_list(value)
         end
         if is_record(value) then
             set cp_cv0_keys to keys(value)
             if not is_list(cp_cv0_keys) then
-                give back value
+                give back _cp_error("invalid_data", "record keys are not a list")
             end
             if length(cp_cv0_keys) > 64 then
-                give back value
+                give back _cp_error("length_limit", "record exceeds bounded field limit")
             end
             set cp_cv0_values to []
             set cp_cv0_i to 0
@@ -550,9 +555,13 @@ module crypto_chacha20_poly1305
             catch cp_cv0_problem
                 set cp_cv0_failed to yes
             end
-            if cp_cv0_failed is not yes and is_record(cp_cv0_copy) then
-                give back cp_cv0_copy
+            if cp_cv0_failed then
+                give back _cp_error("internal_error", "bounded record copy rebuild failed")
             end
+            if not is_record(cp_cv0_copy) then
+                give back _cp_error("internal_error", "bounded record copy returned a non-record")
+            end
+            give back cp_cv0_copy
         end
         give back value
     end
@@ -560,7 +569,7 @@ module crypto_chacha20_poly1305
     to _cp_copy_value_level1(value)
         if is_list(value) then
             if length(value) > _CP_MAX_HELPER_LIST_LEN then
-                give back value
+                give back _cp_error("length_limit", "list exceeds bounded copy limit")
             end
             set cp_cv1_out to []
             set cp_cv1_i to 0
@@ -573,10 +582,10 @@ module crypto_chacha20_poly1305
         if is_record(value) then
             set cp_cv1_keys to keys(value)
             if not is_list(cp_cv1_keys) then
-                give back value
+                give back _cp_error("invalid_data", "record keys are not a list")
             end
             if length(cp_cv1_keys) > 64 then
-                give back value
+                give back _cp_error("length_limit", "record exceeds bounded field limit")
             end
             set cp_cv1_values to []
             set cp_cv1_i to 0
@@ -591,9 +600,13 @@ module crypto_chacha20_poly1305
             catch cp_cv1_problem
                 set cp_cv1_failed to yes
             end
-            if cp_cv1_failed is not yes and is_record(cp_cv1_copy) then
-                give back cp_cv1_copy
+            if cp_cv1_failed then
+                give back _cp_error("internal_error", "bounded record copy rebuild failed")
             end
+            if not is_record(cp_cv1_copy) then
+                give back _cp_error("internal_error", "bounded record copy returned a non-record")
+            end
+            give back cp_cv1_copy
         end
         give back value
     end
@@ -601,7 +614,7 @@ module crypto_chacha20_poly1305
     to _cp_copy_value_level2(value)
         if is_list(value) then
             if length(value) > _CP_MAX_HELPER_LIST_LEN then
-                give back value
+                give back _cp_error("length_limit", "list exceeds bounded copy limit")
             end
             set cp_cv2_out to []
             set cp_cv2_i to 0
@@ -614,10 +627,10 @@ module crypto_chacha20_poly1305
         if is_record(value) then
             set cp_cv2_keys to keys(value)
             if not is_list(cp_cv2_keys) then
-                give back value
+                give back _cp_error("invalid_data", "record keys are not a list")
             end
             if length(cp_cv2_keys) > 64 then
-                give back value
+                give back _cp_error("length_limit", "record exceeds bounded field limit")
             end
             set cp_cv2_values to []
             set cp_cv2_i to 0
@@ -632,9 +645,13 @@ module crypto_chacha20_poly1305
             catch cp_cv2_problem
                 set cp_cv2_failed to yes
             end
-            if cp_cv2_failed is not yes and is_record(cp_cv2_copy) then
-                give back cp_cv2_copy
+            if cp_cv2_failed then
+                give back _cp_error("internal_error", "bounded record copy rebuild failed")
             end
+            if not is_record(cp_cv2_copy) then
+                give back _cp_error("internal_error", "bounded record copy returned a non-record")
+            end
+            give back cp_cv2_copy
         end
         give back value
     end
@@ -642,7 +659,7 @@ module crypto_chacha20_poly1305
     to _cp_copy_value_level3(value)
         if is_list(value) then
             if length(value) > _CP_MAX_HELPER_LIST_LEN then
-                give back value
+                give back _cp_error("length_limit", "list exceeds bounded copy limit")
             end
             set cp_cv3_out to []
             set cp_cv3_i to 0
@@ -655,10 +672,10 @@ module crypto_chacha20_poly1305
         if is_record(value) then
             set cp_cv3_keys to keys(value)
             if not is_list(cp_cv3_keys) then
-                give back value
+                give back _cp_error("invalid_data", "record keys are not a list")
             end
             if length(cp_cv3_keys) > 64 then
-                give back value
+                give back _cp_error("length_limit", "record exceeds bounded field limit")
             end
             set cp_cv3_values to []
             set cp_cv3_i to 0
@@ -673,9 +690,13 @@ module crypto_chacha20_poly1305
             catch cp_cv3_problem
                 set cp_cv3_failed to yes
             end
-            if cp_cv3_failed is not yes and is_record(cp_cv3_copy) then
-                give back cp_cv3_copy
+            if cp_cv3_failed then
+                give back _cp_error("internal_error", "bounded record copy rebuild failed")
             end
+            if not is_record(cp_cv3_copy) then
+                give back _cp_error("internal_error", "bounded record copy returned a non-record")
+            end
+            give back cp_cv3_copy
         end
         give back value
     end
@@ -683,13 +704,14 @@ module crypto_chacha20_poly1305
     to _cp_copy_value_bounded(value, depth)
         // Fresh bounded structural copy for caller-supplied record/list
         // fallback values. Implemented with four non-recursive depth levels so
-        // redblue module functions never self-recurse; depth >= 4 returns the
-        // value unchanged as a conservative fail-closed bound.
+        // redblue module functions never self-recurse; invalid/out-of-range
+        // depth and oversized/unrebuildable containers fail closed with typed
+        // errors instead of aliasing caller-owned values.
         if not _cp_is_whole(depth) then
-            give back value
+            give back _cp_error("invalid_input", "copy depth must be a non-negative whole number")
         end
         if depth < 0 or depth >= 4 then
-            give back value
+            give back _cp_error("invalid_input", "copy depth is out of range")
         end
         if depth is 0 then
             give back _cp_copy_value_level3(value)
@@ -2018,7 +2040,7 @@ module crypto_chacha20_poly1305
         if count < 1 then
             give back _cp_error("invalid_data", "block slice must contain at least one byte")
         end
-        if offset < 0 or offset + count > length(data) or count > CP_POLY_BYTES + 1 or one_at < count or one_at > CP_POLY_BYTES + 1 then
+        if offset < 0 or offset + count > length(data) or count > CP_POLY_BYTES or one_at < count or one_at > CP_POLY_BYTES then
             give back _cp_error("invalid_data", "block bounds are out of range")
         end
         set cp_bct_check to offset
@@ -3178,6 +3200,9 @@ module crypto_chacha20_poly1305
         if not contains(keys(error), "error_code") then
             give back default_code
         end
+        if not is_text(error.error_code) then
+            give back default_code
+        end
         if error.error_code is "" then
             give back default_code
         end
@@ -3189,6 +3214,9 @@ module crypto_chacha20_poly1305
             give back default_detail
         end
         if not contains(keys(error), "error") then
+            give back default_detail
+        end
+        if not is_text(error.error) then
             give back default_detail
         end
         if error.error is "" then

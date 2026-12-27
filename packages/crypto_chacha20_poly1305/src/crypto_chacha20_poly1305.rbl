@@ -525,17 +525,22 @@ module crypto_chacha20_poly1305
 
     to _cp_copy_value_level0(value)
         // Non-recursive shallow structural copy: lists and records are fresh
-        // containers; nested contents are returned unchanged.
+        // containers; nested contents are returned unchanged. Oversized or
+        // unrebuildable containers fail closed with a typed error instead of
+        // returning a caller-owned alias.
         if is_list(value) then
+            if length(value) > _CP_MAX_HELPER_LIST_LEN then
+                give back _cp_error("length_limit", "list exceeds bounded copy limit")
+            end
             give back _cp_copy_list(value)
         end
         if is_record(value) then
             set cp_cv0_keys to keys(value)
             if not is_list(cp_cv0_keys) then
-                give back value
+                give back _cp_error("invalid_data", "record keys are not a list")
             end
             if length(cp_cv0_keys) > 64 then
-                give back value
+                give back _cp_error("length_limit", "record exceeds bounded field limit")
             end
             set cp_cv0_values to []
             set cp_cv0_i to 0
@@ -550,9 +555,13 @@ module crypto_chacha20_poly1305
             catch cp_cv0_problem
                 set cp_cv0_failed to yes
             end
-            if cp_cv0_failed is not yes and is_record(cp_cv0_copy) then
-                give back cp_cv0_copy
+            if cp_cv0_failed then
+                give back _cp_error("internal_error", "bounded record copy rebuild failed")
             end
+            if not is_record(cp_cv0_copy) then
+                give back _cp_error("internal_error", "bounded record copy returned a non-record")
+            end
+            give back cp_cv0_copy
         end
         give back value
     end
@@ -560,7 +569,7 @@ module crypto_chacha20_poly1305
     to _cp_copy_value_level1(value)
         if is_list(value) then
             if length(value) > _CP_MAX_HELPER_LIST_LEN then
-                give back value
+                give back _cp_error("length_limit", "list exceeds bounded copy limit")
             end
             set cp_cv1_out to []
             set cp_cv1_i to 0
@@ -573,10 +582,10 @@ module crypto_chacha20_poly1305
         if is_record(value) then
             set cp_cv1_keys to keys(value)
             if not is_list(cp_cv1_keys) then
-                give back value
+                give back _cp_error("invalid_data", "record keys are not a list")
             end
             if length(cp_cv1_keys) > 64 then
-                give back value
+                give back _cp_error("length_limit", "record exceeds bounded field limit")
             end
             set cp_cv1_values to []
             set cp_cv1_i to 0
@@ -591,9 +600,13 @@ module crypto_chacha20_poly1305
             catch cp_cv1_problem
                 set cp_cv1_failed to yes
             end
-            if cp_cv1_failed is not yes and is_record(cp_cv1_copy) then
-                give back cp_cv1_copy
+            if cp_cv1_failed then
+                give back _cp_error("internal_error", "bounded record copy rebuild failed")
             end
+            if not is_record(cp_cv1_copy) then
+                give back _cp_error("internal_error", "bounded record copy returned a non-record")
+            end
+            give back cp_cv1_copy
         end
         give back value
     end
@@ -601,7 +614,7 @@ module crypto_chacha20_poly1305
     to _cp_copy_value_level2(value)
         if is_list(value) then
             if length(value) > _CP_MAX_HELPER_LIST_LEN then
-                give back value
+                give back _cp_error("length_limit", "list exceeds bounded copy limit")
             end
             set cp_cv2_out to []
             set cp_cv2_i to 0
@@ -614,10 +627,10 @@ module crypto_chacha20_poly1305
         if is_record(value) then
             set cp_cv2_keys to keys(value)
             if not is_list(cp_cv2_keys) then
-                give back value
+                give back _cp_error("invalid_data", "record keys are not a list")
             end
             if length(cp_cv2_keys) > 64 then
-                give back value
+                give back _cp_error("length_limit", "record exceeds bounded field limit")
             end
             set cp_cv2_values to []
             set cp_cv2_i to 0
@@ -632,9 +645,13 @@ module crypto_chacha20_poly1305
             catch cp_cv2_problem
                 set cp_cv2_failed to yes
             end
-            if cp_cv2_failed is not yes and is_record(cp_cv2_copy) then
-                give back cp_cv2_copy
+            if cp_cv2_failed then
+                give back _cp_error("internal_error", "bounded record copy rebuild failed")
             end
+            if not is_record(cp_cv2_copy) then
+                give back _cp_error("internal_error", "bounded record copy returned a non-record")
+            end
+            give back cp_cv2_copy
         end
         give back value
     end
@@ -642,7 +659,7 @@ module crypto_chacha20_poly1305
     to _cp_copy_value_level3(value)
         if is_list(value) then
             if length(value) > _CP_MAX_HELPER_LIST_LEN then
-                give back value
+                give back _cp_error("length_limit", "list exceeds bounded copy limit")
             end
             set cp_cv3_out to []
             set cp_cv3_i to 0
@@ -655,10 +672,10 @@ module crypto_chacha20_poly1305
         if is_record(value) then
             set cp_cv3_keys to keys(value)
             if not is_list(cp_cv3_keys) then
-                give back value
+                give back _cp_error("invalid_data", "record keys are not a list")
             end
             if length(cp_cv3_keys) > 64 then
-                give back value
+                give back _cp_error("length_limit", "record exceeds bounded field limit")
             end
             set cp_cv3_values to []
             set cp_cv3_i to 0
@@ -673,9 +690,13 @@ module crypto_chacha20_poly1305
             catch cp_cv3_problem
                 set cp_cv3_failed to yes
             end
-            if cp_cv3_failed is not yes and is_record(cp_cv3_copy) then
-                give back cp_cv3_copy
+            if cp_cv3_failed then
+                give back _cp_error("internal_error", "bounded record copy rebuild failed")
             end
+            if not is_record(cp_cv3_copy) then
+                give back _cp_error("internal_error", "bounded record copy returned a non-record")
+            end
+            give back cp_cv3_copy
         end
         give back value
     end
@@ -683,13 +704,14 @@ module crypto_chacha20_poly1305
     to _cp_copy_value_bounded(value, depth)
         // Fresh bounded structural copy for caller-supplied record/list
         // fallback values. Implemented with four non-recursive depth levels so
-        // redblue module functions never self-recurse; depth >= 4 returns the
-        // value unchanged as a conservative fail-closed bound.
+        // redblue module functions never self-recurse; invalid/out-of-range
+        // depth and oversized/unrebuildable containers fail closed with typed
+        // errors instead of aliasing caller-owned values.
         if not _cp_is_whole(depth) then
-            give back value
+            give back _cp_error("invalid_input", "copy depth must be a non-negative whole number")
         end
         if depth < 0 or depth >= 4 then
-            give back value
+            give back _cp_error("invalid_input", "copy depth is out of range")
         end
         if depth is 0 then
             give back _cp_copy_value_level3(value)
@@ -2018,7 +2040,7 @@ module crypto_chacha20_poly1305
         if count < 1 then
             give back _cp_error("invalid_data", "block slice must contain at least one byte")
         end
-        if offset < 0 or offset + count > length(data) or count > CP_POLY_BYTES + 1 or one_at < count or one_at > CP_POLY_BYTES + 1 then
+        if offset < 0 or offset + count > length(data) or count > CP_POLY_BYTES or one_at < count or one_at > CP_POLY_BYTES then
             give back _cp_error("invalid_data", "block bounds are out of range")
         end
         set cp_bct_check to offset
@@ -3178,6 +3200,9 @@ module crypto_chacha20_poly1305
         if not contains(keys(error), "error_code") then
             give back default_code
         end
+        if not is_text(error.error_code) then
+            give back default_code
+        end
         if error.error_code is "" then
             give back default_code
         end
@@ -3189,6 +3214,9 @@ module crypto_chacha20_poly1305
             give back default_detail
         end
         if not contains(keys(error), "error") then
+            give back default_detail
+        end
+        if not is_text(error.error) then
             give back default_detail
         end
         if error.error is "" then
@@ -3500,6 +3528,110 @@ module crypto_chacha20_poly1305
         give back text.slice(cp_uh_text, 0, 8) + text.slice(cp_uh_text, 9, 4) + text.slice(cp_uh_text, 14, 4) + text.slice(cp_uh_text, 19, 4) + text.slice(cp_uh_text, 24, 12)
     end
 
+    to _cp_platform_csprng_sample_validate(raw)
+        // Sole explicit host CSPRNG boundary validation. uuid_generate() is the
+        // native Redblue primitive expected to be backed by the host OS CSPRNG
+        // (getrandom / /dev/urandom). UUIDv4 shape validation below is only
+        // structural validation for downstream KDF inputs and is NEVER treated
+        // as proof of entropy or unpredictability. Host entropy failure or
+        // malformed output yields a typed random_source_failed record.
+        if not is_text(raw) then
+            give back {ok: no, uuid: "", error_code: "random_source_failed", error: "host platform CSPRNG primitive returned non-text output"}
+        end
+        if length(raw) > _CP_MAX_UUID_TEXT_CHARS then
+            give back {ok: no, uuid: "", error_code: "random_source_failed", error: "host platform CSPRNG primitive returned oversized output"}
+        end
+        set cp_pcsv_canonical to _cp_runtime_secret_uuid_value_guard(raw)
+        if cp_pcsv_canonical is "invalid" then
+            give back {ok: no, uuid: "", error_code: "random_source_failed", error: "host platform CSPRNG primitive returned malformed UUIDv4 text"}
+        end
+        give back {ok: yes, uuid: cp_pcsv_canonical, error_code: "", error: ""}
+    end
+
+    to _cp_platform_csprng_samples_validate(raw_samples)
+        // Validate an exact bounded three-sample output from the explicit
+        // platform CSPRNG primitive. Non-list/wrong-count, non-text/oversized,
+        // malformed/non-v4, and repeated samples all fail closed with typed
+        // random_source_failed BEFORE any concatenation or hashing.
+        if not is_list(raw_samples) then
+            give back {ok: no, samples: [], error_code: "random_source_failed", error: "host platform CSPRNG primitive returned a non-list UUID sample"}
+        end
+        if length(raw_samples) is not 3 then
+            if length(raw_samples) < 3 then
+                give back {ok: no, samples: [], error_code: "random_source_failed", error: "host platform CSPRNG primitive returned too few UUIDs"}
+            end
+            give back {ok: no, samples: [], error_code: "random_source_failed", error: "host platform CSPRNG primitive returned too many UUIDs"}
+        end
+        set cp_pcval_samples to []
+        set cp_pcval_i to 0
+        while cp_pcval_i < 3
+            set cp_pcval_one to _cp_platform_csprng_sample_validate(raw_samples[cp_pcval_i])
+            if not is_record(cp_pcval_one) or cp_pcval_one.ok is not yes or not is_text(cp_pcval_one.uuid) then
+                set cp_pcval_detail to "host platform CSPRNG primitive failed entropy validation"
+                if is_record(cp_pcval_one) and is_text(cp_pcval_one.error) and cp_pcval_one.error is not "" then
+                    set cp_pcval_detail to cp_pcval_one.error
+                end
+                give back {ok: no, samples: [], error_code: "random_source_failed", error: cp_pcval_detail}
+            end
+            if _cp_is_uuid_v4_text(cp_pcval_one.uuid) is not yes then
+                give back {ok: no, samples: [], error_code: "random_source_failed", error: "host platform CSPRNG primitive returned malformed UUIDv4 text"}
+            end
+            set cp_pcval_repeated to no
+            set cp_pcval_j to 0
+            while cp_pcval_j < length(cp_pcval_samples)
+                if lowercase(cp_pcval_samples[cp_pcval_j]) is lowercase(cp_pcval_one.uuid) then
+                    set cp_pcval_repeated to yes
+                end
+                set cp_pcval_j to cp_pcval_j + 1
+            end
+            if cp_pcval_repeated is yes then
+                give back {ok: no, samples: [], error_code: "random_source_failed", error: "host platform CSPRNG primitive returned repeated UUIDv4 samples"}
+            end
+            set cp_pcval_samples to push(cp_pcval_samples, cp_pcval_one.uuid)
+            set cp_pcval_i to cp_pcval_i + 1
+        end
+        give back {ok: yes, samples: cp_pcval_samples, error_code: "", error: ""}
+    end
+
+    to _cp_platform_csprng_uuid_sample()
+        set cp_pcus_raw to nothing
+        set cp_pcus_failed to no
+        try
+            set cp_pcus_raw to uuid_generate()
+        catch cp_pcus_problem
+            set cp_pcus_failed to yes
+        end
+        if cp_pcus_failed then
+            give back {ok: no, uuid: "", error_code: "random_source_failed", error: "host platform CSPRNG primitive (uuid_generate) is unavailable or raised"}
+        end
+        give back _cp_platform_csprng_sample_validate(cp_pcus_raw)
+    end
+
+    to _cp_platform_csprng_collect_three()
+        // Collect three raw outputs from the sole explicit platform CSPRNG
+        // primitive, catching host entropy unavailability immediately, then
+        // validate exact count/shape/distinctness through the deterministic
+        // protocol helper. No clock, random_number(), or format-only fallback
+        // is used.
+        set cp_pcct_raws to []
+        set cp_pcct_i to 0
+        while cp_pcct_i < 3
+            set cp_pcct_raw to nothing
+            set cp_pcct_failed to no
+            try
+                set cp_pcct_raw to uuid_generate()
+            catch cp_pcct_problem
+                set cp_pcct_failed to yes
+            end
+            if cp_pcct_failed then
+                give back {ok: no, samples: [], error_code: "random_source_failed", error: "host platform CSPRNG primitive (uuid_generate) is unavailable or raised"}
+            end
+            set cp_pcct_raws to push(cp_pcct_raws, cp_pcct_raw)
+            set cp_pcct_i to cp_pcct_i + 1
+        end
+        give back _cp_platform_csprng_samples_validate(cp_pcct_raws)
+    end
+
     to _cp_uuid_sample_check(uuids)
         // Validation-first check for the deterministic fault-injection seam.
         // Reject non-list, wrong-size, non-text, malformed/non-v4, and
@@ -3698,22 +3830,11 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_nonce_per_call_context()
-        // Stateless per-call context mixing clock and host PRNG values so a
-        // sticky CSPRNG that returns identical UUID triples still gets a
-        // changing SHA-256 input. Failures degrade to explicit markers.
-        set cp_npc_context to "clock=unavailable"
-        try
-            set cp_npc_clock to time.now()
-            set cp_npc_context to "clock=" + to_text(cp_npc_clock.seconds) + "." + to_text(cp_npc_clock.nanoseconds)
-        catch cp_npc_clock_problem
-            set cp_npc_context to "clock=unavailable"
-        end
-        try
-            set cp_npc_context to cp_npc_context + ";random=" + to_text(random_number())
-        catch cp_npc_random_problem
-            set cp_npc_context to cp_npc_context + ";random=unavailable"
-        end
-        give back cp_npc_context
+        // Deterministic domain-separation context for nonce mixing. No host
+        // clock, host PRNG, random_number(), or format-only source is consulted
+        // or mixed into CSPRNG material: entropy comes exclusively from the
+        // explicit platform CSPRNG boundary.
+        give back "entropy=platform_csprng_uuid_v4;clock=no;host_prng=no"
     end
 
     to _cp_hmac_sha256_hex(key_bytes, message_bytes, non_production_ack)
@@ -3870,13 +3991,13 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_runtime_secret_uuid_guard()
-        set cp_rsu_raw to nothing
-        try
-            set cp_rsu_raw to uuid_generate()
-        catch cp_rsu_problem
-            give back "invalid"
+        set cp_rsu_sample to _cp_platform_csprng_uuid_sample()
+        if is_record(cp_rsu_sample) and cp_rsu_sample.ok is yes and is_text(cp_rsu_sample.uuid) then
+            if _cp_is_uuid_v4_text(cp_rsu_sample.uuid) is yes then
+                give back cp_rsu_sample.uuid
+            end
         end
-        give back _cp_runtime_secret_uuid_value_guard(cp_rsu_raw)
+        give back "invalid"
     end
 
     to _cp_runtime_secret_digest_value_guard(candidate)
@@ -4185,18 +4306,25 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_nonce_raw_from_os_random()
-        // Collect three validated, distinct UUIDv4 values from the host OS
-        // CSPRNG into deterministic nonce material (not yet per-call mixed).
+        // Collect three distinct samples from the explicit platform CSPRNG
+        // boundary into deterministic nonce material (not yet state-mixed).
         // Provenance authentication is computed inline with the process
-        // process secret; no callable signing/wrap seam is exposed.
+        // secret; no callable signing/wrap seam is exposed. Format validation
+        // is structural only; entropy availability/failure is handled by the
+        // platform primitive boundary with typed random_source_failed.
+        set cp_nfr_last_error to "host platform CSPRNG primitive failed to provide a valid 12-byte nonce"
         set cp_nfr_attempt to 0
         while cp_nfr_attempt < 8
             set cp_nfr_sample to []
             set cp_nfr_gen_failed to no
-            try
-                set cp_nfr_sample to [uuid_generate(), uuid_generate(), uuid_generate()]
-            catch problem
+            set cp_nfr_collected to _cp_platform_csprng_collect_three()
+            if not is_record(cp_nfr_collected) or cp_nfr_collected.ok is not yes or not is_list(cp_nfr_collected.samples) then
                 set cp_nfr_gen_failed to yes
+                if is_record(cp_nfr_collected) and is_text(cp_nfr_collected.error) and cp_nfr_collected.error is not "" then
+                    set cp_nfr_last_error to cp_nfr_collected.error
+                end
+            else
+                set cp_nfr_sample to cp_nfr_collected.samples
             end
             if cp_nfr_gen_failed is no then
                 set cp_nfr_derived to _cp_nonce_from_uuids(cp_nfr_sample)
@@ -4249,19 +4377,21 @@ module crypto_chacha20_poly1305
                             end
                         end
                     end
+                else if is_text(cp_nfr_derived.error) and cp_nfr_derived.error is not "" then
+                    set cp_nfr_last_error to cp_nfr_derived.error
                 end
             end
             set cp_nfr_attempt to cp_nfr_attempt + 1
         end
-        give back _cp_error("random_source_failed", "operating system random source failed to provide a valid 12-byte nonce")
+        give back _cp_error("random_source_failed", cp_nfr_last_error)
     end
 
     to _cp_nonce_from_os_random()
-        // Stateless nonce derivation: fresh OS UUIDv4 entropy mixed with a
-        // per-call clock/PRNG context. This path intentionally has NO
-        // process-global counter or repeat history, so concurrent processes
-        // and forks must still use a tracker or trusted datastore for
-        // cross-process uniqueness guarantees.
+        // Stateless nonce derivation: fresh entropy from the explicit platform
+        // CSPRNG primitive mixed only with deterministic domain-separation
+        // context. This path intentionally has NO process-global counter or
+        // repeat history, so concurrent processes and forks must still use a
+        // tracker or trusted datastore for cross-process uniqueness guarantees.
         set cp_nfr_raw to _cp_nonce_raw_from_os_random()
         if _cp_is_error(cp_nfr_raw) then
             give back cp_nfr_raw
@@ -4571,37 +4701,25 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_tracker_secret_new()
-        // Per-tracker header-MAC key handle. Requires three distinct canonical
-        // OS CSPRNG UUIDv4 samples; there is no weak fallback. Hashing is
-        // wrapped and validated fail-closed, returning "" (never a zero key)
-        // if any step fails. The handle is combined with the process secret
-        // process secret in _cp_tracker_header_mac; it is never AEAD key
+        // Per-tracker header-MAC key handle. Requires three distinct samples
+        // from the explicit platform CSPRNG primitive; there is no weak
+        // fallback. Hashing is wrapped and validated fail-closed, returning ""
+        // (never a zero key) if any step fails. The handle is combined with the
+        // process secret in the tracker header MAC; it is never AEAD key
         // material and is not itself sufficient to forge a header MAC.
-        set cp_tsn_samples to []
-        try
-            set cp_tsn_samples to [uuid_generate(), uuid_generate(), uuid_generate()]
-        catch cp_tsn_uuid_problem
+        set cp_tsn_collected to _cp_platform_csprng_collect_three()
+        if not is_record(cp_tsn_collected) or cp_tsn_collected.ok is not yes or not is_list(cp_tsn_collected.samples) then
             give back ""
         end
+        set cp_tsn_samples to cp_tsn_collected.samples
         if _cp_is_error(_cp_uuid_sample_check(cp_tsn_samples)) then
             give back ""
         end
-        set cp_tsn_material to "crypto_chacha20_poly1305:nonce_tracker:secret:" + _CP_TRACKER_DOMAIN_VERSION
+        set cp_tsn_material to "crypto_chacha20_poly1305:nonce_tracker:secret:" + _CP_TRACKER_DOMAIN_VERSION + ":entropy=platform_csprng_uuid_v4"
         set cp_tsn_i to 0
         while cp_tsn_i < 3
             set cp_tsn_material to cp_tsn_material + ":" + lowercase(to_text(cp_tsn_samples[cp_tsn_i]))
             set cp_tsn_i to cp_tsn_i + 1
-        end
-        try
-            set cp_tsn_clock to time.now()
-            set cp_tsn_material to cp_tsn_material + ":" + to_text(cp_tsn_clock.seconds) + "." + to_text(cp_tsn_clock.nanoseconds)
-        catch cp_tsn_clock_problem
-            set cp_tsn_material to cp_tsn_material + ":clock-unavailable"
-        end
-        try
-            set cp_tsn_material to cp_tsn_material + ":" + to_text(random_number())
-        catch cp_tsn_random_problem
-            set cp_tsn_material to cp_tsn_material + ":random-unavailable"
         end
         set cp_tsn_hash_failed to no
         set cp_tsn_digest to ""

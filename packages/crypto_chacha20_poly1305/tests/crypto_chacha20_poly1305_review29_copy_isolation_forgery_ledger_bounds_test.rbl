@@ -456,7 +456,9 @@ test "4096 byte list work budget boundary holds for seal open detached tag and x
     expect tag_aad_over.error_code to be "work_limit"
     set mac_ok to C.poly1305_mac_result(key, full_aad, ack)
     expect mac_ok.ok to be yes
-    expect length(tag_ok) to be 16
+    expect is_list(mac_ok.tag) to be yes
+    expect length(mac_ok.tag) to be 16
+    expect length(mac_ok.mac) to be 16
     set full_aad_over to push(full_aad, 99)
     set mac_over to C.poly1305_mac_result(key, full_aad_over, ack)
     expect mac_over.ok to be no
