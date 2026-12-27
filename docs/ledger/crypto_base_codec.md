@@ -466,3 +466,35 @@ bash ../ops-core/verify.sh crypto_base_codec "$PWD"
 
 Result: 50 test files passed; delta verification exited `0`. No
 `[BLOCKED_BY_CORE]` items were encountered.
+
+## Review 15/16 decoder-input, numeric, and structured-error hardening
+
+Finished the resumed hardening pass while preserving all committed tests and
+public API behavior:
+
+- Restored `modules/crypto_base_codec.rbl` as a regular-file mirror of
+  `src/crypto_base_codec.rbl` (matching the repository-wide symlink repair) and
+  kept the existing `src/crypto_base_codec.rb` compatibility mirror synced.
+- Made the fixed-length constant-time byte comparator arithmetic-only for
+  normalization (`math.floor(x) + 0`), removing content-dependent branches for
+  zero versus non-zero secret bytes.
+- Replaced message-substring error classification in generic decoder wrappers
+  with an out-of-band structured failure record written by the package failure
+  primitive. Foreign runtime errors are rethrown raw even if their text embeds
+  package-like prefixes or `[cbc_code=...]` markers; package input/limit/config
+  failures keep their existing sanitized or structured diagnostics.
+- Preserved explicit per-call and explicit `with_limit_context` /
+  `with_limit_policy` isolation from top-level mutable `set_limits`, while
+  keeping active callback scope ceilings enforced and nested LIFO restoration
+  exact.
+- Kept canonical package decoding for Base64/Base64url/hex so runtime-native
+  decoder diagnostics or trailing-bit/case differentials cannot escape, and
+  preserved malformed-input classification over over-cap text.
+
+New `tests/crypto_base_codec_review15_decoder_input_hardening_test.rbl` and
+`tests/crypto_base_codec_review16_hardening_test.rbl` cover decoder
+containment, malformed UTF-8 versus limit classification order, non-finite host
+boundaries, explicit-policy isolation/ceilings, and all 256-byte/strict edge
+paths exercised through the aliases.
+
+Verification: `bash ops-core/verify.sh crypto_base_codec target-repo`.

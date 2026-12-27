@@ -218,26 +218,41 @@ test "review14: reentrant scopes restore state and reject widening fail-closed"
     end)
     expect after_throw to be "6162"
     expect C.get_limits() to be defaults
-    // Explicit per-call policies remain isolated from top-level mutable
-    // policy updates in either direction and do not disturb module state.
-    // (Active callback ceilings are enforced separately above and in the
-    // review13 scope-ceiling tests.)
+    // Explicit per-call policies must fit inside the active top-level
+    // set_limits ceiling and still cannot disturb module state.
     set explicit to C.limit_context({max_encode_bytes: 4})
     set mutated to C.set_limits({max_encode_bytes: 1})
     expect mutated.max_encode_bytes to be 1
     expect C.get_limits().max_encode_bytes to be 1
-    expect C.encode_hex("abcd", nothing, explicit) to be "61626364"
+    set explicit_widen to cbc_r14_error(to
+        C.encode_hex("abcd", nothing, explicit)
+    end)
+    expect contains(explicit_widen, "[cbc_code=config]") to be yes
+    expect contains(explicit_widen, "widen the active policy") to be yes
     expect C.get_limits().max_encode_bytes to be 1
     set too_wide to cbc_r14_error(to
         C.encode_hex("abcde", nothing, explicit)
     end)
-    expect contains(too_wide, "[cbc_code=limit]") to be yes
-    expect contains(too_wide, "must be at most 4 bytes") to be yes
+    expect contains(too_wide, "[cbc_code=config]") to be yes
+    expect contains(too_wide, "widen the active policy") to be yes
     expect contains(too_wide, "invalid encoded input") to be no
-    // Mutating the explicit caller record does not alter module state.
+    // Mutating the explicit caller record does not alter module state and a
+    // wider mutated record is still bounded by the active module ceiling.
     set explicit.max_encode_bytes to 8
-    expect C.encode_hex("abcde", nothing, explicit) to be "6162636465"
+    set mutated_widen to cbc_r14_error(to
+        C.encode_hex("abcde", nothing, explicit)
+    end)
+    expect contains(mutated_widen, "[cbc_code=config]") to be yes
+    expect contains(mutated_widen, "widen the active policy") to be yes
     expect C.get_limits().max_encode_bytes to be 1
+    // A narrower explicit context within the active ceiling still reports the
+    // byte-limit category on real overflow.
+    set narrow_explicit to C.limit_context({max_encode_bytes: 1})
+    set narrow_overflow to cbc_r14_error(to
+        C.encode_hex("ab", nothing, narrow_explicit)
+    end)
+    expect contains(narrow_overflow, "[cbc_code=limit]") to be yes
+    expect contains(narrow_overflow, "must be at most 1 bytes") to be yes
     set inactive to C.with_limit_context({max_encode_bytes: 1}, to (ctx)
         give back C.encode_hex("a", nothing, ctx)
     end)

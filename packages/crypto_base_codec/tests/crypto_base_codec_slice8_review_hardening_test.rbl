@@ -16,6 +16,14 @@ test "review8: explicit limit contexts are isolated from mutable module state"
         end
         give back no
     end
+    to cbc_r8_error(action)
+        try
+            action()
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
     C.reset_limits()
     set defaults to C.get_limits()
     set tightened to C.set_limits({max_encode_bytes: 2, max_encoded_b64: 4, max_encoded_b32: 4, max_encoded_hex: 2, max_encoded: 2, max_decoded: 1, chunk_size: 1, preflight_chunk_size: 1, max_option_length: 2, max_option_depth: 1})
@@ -33,31 +41,53 @@ test "review8: explicit limit contexts are isolated from mutable module state"
     expect ctx.max_option_length to be defaults.max_option_length
     expect ctx.max_option_depth to be defaults.max_option_depth
     expect C.limit_context(nothing) to be defaults
-    // Explicit context works despite a much tighter global policy.
-    expect C.encode_hex("abcd", nothing, ctx) to be "61626364"
-    expect C.decode_b64("Zm9v", "text", nothing, C.limit_context({max_encoded_b64: 8})) to be "foo"
-    // with_limit_context also passes a defaults-based isolated context.
-    set seen to nothing
-    set inside to C.with_limit_context({max_encoded_hex: 8}, to (local)
-        set seen to local
-        give back C.encode_hex("abcd", nothing, local)
+    // Explicit contexts wider than the tightened top-level set_limits ceiling
+    // are rejected instead of bypassing the global policy.
+    set ctx_error to cbc_r8_error(to
+        C.encode_hex("abcd", nothing, ctx)
     end)
-    expect inside to be "61626364"
-    expect seen.max_encoded_b64 to be defaults.max_encoded_b64
-    expect seen.max_encode_bytes to be defaults.max_encode_bytes
+    expect contains(ctx_error, "[cbc_code=config]") to be yes
+    expect contains(ctx_error, "widen the active policy") to be yes
+    set decode_ctx_error to cbc_r8_error(to
+        C.decode_b64("Zm9v", "text", nothing, C.limit_context({max_encoded_b64: 8}))
+    end)
+    expect contains(decode_ctx_error, "[cbc_code=config]") to be yes
+    expect contains(decode_ctx_error, "widen the active policy") to be yes
+    // with_limit_context also builds from defaults, so a wider explicit callback
+    // context fails closed before the callback runs under a tighter global cap.
+    set seen to nothing
+    set inside_error to cbc_r8_error(to
+        C.with_limit_context({max_encoded_hex: 8}, to (local)
+            set seen to local
+            give back C.encode_hex("abcd", nothing, local)
+        end)
+    end)
+    expect contains(inside_error, "[cbc_code=config]") to be yes
+    expect contains(inside_error, "widen the active policy") to be yes
+    expect seen to be nothing
     // Explicit policy API never inherits module policy through nil.
     expect cbc_r8_raises(to
         C.with_limit_policy(nothing, to (local)
             give back C.encode_hex("abcdefgh", nothing, local)
         end)
     end) to be yes
-    // Explicit contexts can still be used explicitly and do not mutate globals.
+    // Explicit contexts cannot bypass an active top-level set_limits ceiling.
     set explicit to C.limit_context({max_encoded_hex: 4})
+    set policy_error to cbc_r8_error(to
+        C.with_limit_policy(explicit, to (local)
+            give back C.encode_hex("ab", nothing, local)
+        end)
+    end)
+    expect contains(policy_error, "[cbc_code=config]") to be yes
+    expect contains(policy_error, "widen the active policy") to be yes
+    expect C.get_limits() to be tightened
+    expect C.reset_limits() to be defaults
+    // Once top-level limits are back to defaults, explicit contexts work and
+    // do not mutate global state.
     expect C.with_limit_policy(explicit, to (local)
         give back C.encode_hex("ab", nothing, local)
     end) to be "6162"
-    expect C.get_limits() to be tightened
-    expect C.reset_limits() to be defaults
+    expect C.get_limits() to be defaults
 end
 
 test "review8: reentrant callbacks keep explicit and scoped limits isolated"
@@ -72,6 +102,14 @@ test "review8: reentrant callbacks keep explicit and scoped limits isolated"
             give back no
         end
         give back no
+    end
+    to cbc_r8_error(action)
+        try
+            action()
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
     end
     C.reset_limits()
     set defaults to C.get_limits()
@@ -97,7 +135,14 @@ test "review8: reentrant callbacks keep explicit and scoped limits isolated"
             set inner_ctx to C.with_limit_context({max_encoded_b64: 4, max_encoded_hex: 4}, to (local)
                 set ignored to C.set_limits({max_decoded: 1})
                 expect local.max_decoded to be defaults.max_decoded
-                give back C.encode_b64("foo", yes, local)
+                // After set_limits tightens the active policy, the stale
+                // explicit local record can no longer widen max_decoded.
+                set stale_error to cbc_r8_error(to
+                    C.encode_b64("foo", yes, local)
+                end)
+                expect contains(stale_error, "[cbc_code=config]") to be yes
+                expect contains(stale_error, "widen the active policy") to be yes
+                give back C.encode_b64("foo", yes)
             end)
             expect inner_ctx to be "Zm9v"
             // Explicit callback scopes isolate global mutations and restore
@@ -133,7 +178,12 @@ test "review8: reentrant callbacks keep explicit and scoped limits isolated"
         set ignored to C.set_limits({max_decoded: 1})
         expect local.max_decoded to be defaults.max_decoded
         expect C.get_limits().max_decoded to be 1
-        give back C.encode_b64("foo", yes, local)
+        set stale_local to cbc_r8_error(to
+            C.encode_b64("foo", yes, local)
+        end)
+        expect contains(stale_local, "[cbc_code=config]") to be yes
+        expect contains(stale_local, "widen the active policy") to be yes
+        give back C.encode_b64("foo", yes)
     end)
     expect isolated_after_mutation to be "Zm9v"
     expect C.get_limits().max_decoded to be defaults.max_decoded

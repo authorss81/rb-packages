@@ -260,11 +260,11 @@ module crypto_base_codec
     set _cbc_limit_keys to ["max_encode_bytes", "max_encoded_b64", "max_encoded_b32", "max_encoded_hex", "max_encoded", "max_decoded", "chunk_size", "preflight_chunk_size", "max_option_length", "max_option_depth"]
     // Module policy is one immutable complete record, replaced atomically.
     // Explicit per-call policy contexts (the optional trailing policy argument
-    // on every codec/validator plus limit_context/with_limit_context) never
-    // read or mutate this module-wide default.
+    // on every codec/validator plus limit_context/with_limit_context) are
+    // resolved against this record as a ceiling and can never mutate it.
     set _cbc_module_policy to {max_encode_bytes: _cbc_default_max_encode_bytes, max_encoded_b64: _cbc_default_max_encoded_b64, max_encoded_b32: _cbc_default_max_encoded_b32, max_encoded_hex: _cbc_default_max_encoded_hex, max_encoded: _cbc_default_max_encoded, max_decoded: _cbc_default_max_decoded, chunk_size: _cbc_default_chunk_size, preflight_chunk_size: _cbc_default_preflight_chunk_size, max_option_length: _cbc_default_max_option_length, max_option_depth: _cbc_default_max_option_depth}
     // Legacy scoped compatibility frames are tokenized by id; explicit
-    // contexts remain fully isolated from this stack.
+    // contexts cannot mutate this stack and are bounded by its ceiling.
     set _cbc_limit_scope_stack to collections.deque([])
     set _cbc_scope_counter to 0
     set _cbc_scope_ceiling_active to no
@@ -273,6 +273,8 @@ module crypto_base_codec
     // closures are never namespace members, so callbacks cannot call push/pop
     // or forge/restore scope frames and bypass active policy ceilings.
     set _cbc_limit_runtime to nothing
+    // Out-of-band structured record for the most recent package failure.
+    set _cbc_last_failure to nothing
     // All public APIs dispatch through a module-private closure table.
     // No _cbc_* helper or table is a module member, so importers cannot
     // call internal validation/failure primitives or mutate codec caches.
@@ -286,14 +288,16 @@ module crypto_base_codec
             // Deterministic always-on failure primitive: assert(no, ...) raises a
             // catchable Runtime failure even when assertions are enabled, and the
             // missing-field fallback is an independent unconditional failure if a
-            // host compiles assertions out. Non-input categories carry a stable
-            // machine suffix parsed by generic decoder wrappers instead of matching
-            // prose phrases; legacy input diagnostics keep their exact wording.
+            // host compiles assertions out. Non-input categories keep a stable
+            // machine suffix for callers, while generic decoder wrappers read the
+            // out-of-band structured record recorded here instead of parsing prose
+            // or trusting attacker-influenced message text.
             if code is "input" then
                 set cbc_fc_message to "crypto_base_codec: " + reason
             else
                 set cbc_fc_message to "crypto_base_codec: " + reason + " [cbc_code=" + code + "]"
             end
+            set _cbc_last_failure to {message: cbc_fc_message, code: code, reason: reason}
             // Missing-field lookup is the runtime's exact-message catchable
             // failure primitive; assert below remains an independent fail-closed
             // fallback if a permissive host ever returns from the lookup.
@@ -319,47 +323,21 @@ module crypto_base_codec
             assert(no, message)
             give back collections.field({}, message)
         end
-        to _cbc_error_code(message)
-            set cbc_ec_marker to " [cbc_code="
-            set cbc_ec_at to text.index_of(message, cbc_ec_marker)
-            if cbc_ec_at is nothing then
-                give back ""
+        to _cbc_take_failure()
+            // Out-of-band package failure lookup. The failure primitive stores
+            // this structured record immediately before raising; wrappers clear
+            // it before entering a protected call. No exception prose is parsed,
+            // so attacker-controlled input text containing package-like markers
+            // can never be misclassified as a package failure by itself.
+            set cbc_tf_record to _cbc_last_failure
+            set _cbc_last_failure to nothing
+            if cbc_tf_record is nothing then
+                give back nothing
             end
-            set cbc_ec_from to cbc_ec_at + length(cbc_ec_marker)
-            set cbc_ec_tail to text.slice(message, cbc_ec_from, length(message) - cbc_ec_from)
-            set cbc_ec_end to text.index_of(cbc_ec_tail, "]")
-            if cbc_ec_end is nothing then
-                give back ""
+            if not is_record(cbc_tf_record) then
+                give back nothing
             end
-            give back text.slice(cbc_ec_tail, 0, cbc_ec_end)
-        end
-        to _cbc_error_category(message)
-            // Classify failures by their structured suffix/category. Package
-            // input failures without a suffix (legacy exact diagnostics) default
-            // to the input category; foreign runtime failures return empty so
-            // generic decoder wrappers rethrow them unchanged.
-            set cbc_ecat_code to _cbc_error_code(message)
-            if cbc_ecat_code is not "" then
-                give back cbc_ecat_code
-            end
-            set cbc_ecat_prefix to "crypto_base_codec: "
-            if text.index_of(message, cbc_ecat_prefix) is not nothing then
-                give back "input"
-            end
-            give back ""
-        end
-        to _cbc_error_reason(message)
-            set cbc_er_prefix to "crypto_base_codec: "
-            set cbc_er_at to text.index_of(message, cbc_er_prefix)
-            if cbc_er_at is nothing then
-                give back message
-            end
-            set cbc_er_from to cbc_er_at + length(cbc_er_prefix)
-            set cbc_er_marker to text.index_of(message, " [cbc_code=")
-            if cbc_er_marker is nothing or cbc_er_marker < cbc_er_from then
-                give back text.slice(message, cbc_er_from, length(message) - cbc_er_from)
-            end
-            give back text.slice(message, cbc_er_from, cbc_er_marker - cbc_er_from)
+            give back cbc_tf_record
         end
         to _cbc_is_positive_integer(value)
             if not is_number(value) then
@@ -508,41 +486,44 @@ module crypto_base_codec
                 _cbc_fail_config("limit context is incomplete")
             end
         end
+        to _cbc_policy_check_within(policy, ceiling)
+            // An explicit policy used as a scope or inside a tightened active
+            // scope must fit inside its ceiling field by field. This prevents a
+            // callback from reconstructing a wider context from defaults and
+            // installing it for default calls or threading it into a codec.
+            if policy.max_encode_bytes > ceiling.max_encode_bytes then
+                _cbc_fail_config("limit context may not widen the active policy")
+            end
+            if policy.max_encoded_b64 > ceiling.max_encoded_b64 then
+                _cbc_fail_config("limit context may not widen the active policy")
+            end
+            if policy.max_encoded_b32 > ceiling.max_encoded_b32 then
+                _cbc_fail_config("limit context may not widen the active policy")
+            end
+            if policy.max_encoded_hex > ceiling.max_encoded_hex then
+                _cbc_fail_config("limit context may not widen the active policy")
+            end
+            if policy.max_encoded > ceiling.max_encoded then
+                _cbc_fail_config("limit context may not widen the active policy")
+            end
+            if policy.max_decoded > ceiling.max_decoded then
+                _cbc_fail_config("limit context may not widen the active policy")
+            end
+            if policy.chunk_size > ceiling.chunk_size then
+                _cbc_fail_config("limit context may not widen the active policy")
+            end
+            if policy.preflight_chunk_size > ceiling.preflight_chunk_size then
+                _cbc_fail_config("limit context may not widen the active policy")
+            end
+            if policy.max_option_length > ceiling.max_option_length then
+                _cbc_fail_config("limit context may not widen the active policy")
+            end
+            if policy.max_option_depth > ceiling.max_option_depth then
+                _cbc_fail_config("limit context may not widen the active policy")
+            end
+        end
         to _cbc_policy_check_ceiling(policy)
-            // Any explicit policy used while a tightened active policy is
-            // installed must fit inside that active policy field by field. This
-            // prevents a callback from reconstructing a wider context from
-            // defaults and threading it into a codec or nested scope.
-            if policy.max_encode_bytes > _cbc_scope_ceiling_policy.max_encode_bytes then
-                _cbc_fail_config("limit context may not widen the active policy")
-            end
-            if policy.max_encoded_b64 > _cbc_scope_ceiling_policy.max_encoded_b64 then
-                _cbc_fail_config("limit context may not widen the active policy")
-            end
-            if policy.max_encoded_b32 > _cbc_scope_ceiling_policy.max_encoded_b32 then
-                _cbc_fail_config("limit context may not widen the active policy")
-            end
-            if policy.max_encoded_hex > _cbc_scope_ceiling_policy.max_encoded_hex then
-                _cbc_fail_config("limit context may not widen the active policy")
-            end
-            if policy.max_encoded > _cbc_scope_ceiling_policy.max_encoded then
-                _cbc_fail_config("limit context may not widen the active policy")
-            end
-            if policy.max_decoded > _cbc_scope_ceiling_policy.max_decoded then
-                _cbc_fail_config("limit context may not widen the active policy")
-            end
-            if policy.chunk_size > _cbc_scope_ceiling_policy.chunk_size then
-                _cbc_fail_config("limit context may not widen the active policy")
-            end
-            if policy.preflight_chunk_size > _cbc_scope_ceiling_policy.preflight_chunk_size then
-                _cbc_fail_config("limit context may not widen the active policy")
-            end
-            if policy.max_option_length > _cbc_scope_ceiling_policy.max_option_length then
-                _cbc_fail_config("limit context may not widen the active policy")
-            end
-            if policy.max_option_depth > _cbc_scope_ceiling_policy.max_option_depth then
-                _cbc_fail_config("limit context may not widen the active policy")
-            end
+            _cbc_policy_check_within(policy, _cbc_scope_ceiling_policy)
         end
         to _cbc_policy_resolve(policy)
             if policy is nothing then
@@ -555,11 +536,14 @@ module crypto_base_codec
                 _cbc_fail_config("limit context must be a record")
             end
             // Validate complete explicit context shape and bounds, then enforce
-            // the active module policy as a ceiling inside every tightened scope
-            // (including legacy with_limits/scoped_limits) so explicit calls
-            // cannot bypass a tightened scope.
+            // the active module policy and any installed scope ceiling so
+            // explicit calls cannot bypass top-level or scoped set_limits.
             _cbc_check_limits(policy)
             _cbc_policy_require_complete(policy)
+            // Every explicit policy must fit inside the current module policy
+            // (which reflects top-level set_limits and any active scope base or
+            // tightened set_limits) and, inside a scope, the installed ceiling.
+            _cbc_policy_check_within(policy, _cbc_module_policy)
             if _cbc_scope_ceiling_active is yes then
                 _cbc_policy_check_ceiling(policy)
             end
@@ -592,9 +576,9 @@ module crypto_base_codec
             give back _cbc_policy_copy(_cbc_module_policy)
         end
         to limit_context(options)
-            // Explicit contexts are isolated from the mutable module-wide policy
-            // and always start from the shipped defaults. Options may only tighten
-            // those defaults.
+            // Explicit contexts always start from the shipped defaults. Options
+            // may only tighten those defaults; later resolution enforces the
+            // current module policy and active scope ceiling as upper bounds.
             if options is nothing then
                 give back _cbc_policy_defaults()
             end
@@ -642,6 +626,7 @@ module crypto_base_codec
             // previous module policy in finally. set_limits may only tighten the
             // active context and reset_limits restores the context itself.
             set cbc_wlc_context to limit_context(options)
+            _cbc_policy_check_within(cbc_wlc_context, _cbc_module_policy)
             if _cbc_scope_ceiling_active is yes then
                 _cbc_policy_check_ceiling(cbc_wlc_context)
             end
@@ -684,9 +669,12 @@ module crypto_base_codec
             // is discarded when the scope exits.
             set cbc_sl_next to _cbc_policy_merge(_cbc_module_policy, options)
             set _cbc_module_policy to cbc_sl_next
-            // The installed scope ceiling remains the scope's immutable policy so
-            // a tighter set_limits mutation cannot retroactively reject explicit
-            // contexts that were valid for the active callback scope.
+            // Tighten any active scope ceiling alongside the module policy so an
+            // explicit complete policy equal to the pre-tightening scope limit
+            // cannot bypass set_limits inside a scope.
+            if _cbc_scope_ceiling_active is yes then
+                set _cbc_scope_ceiling_policy to _cbc_policy_copy(cbc_sl_next)
+            end
             give back _cbc_policy_copy(_cbc_module_policy)
         end
         to reset_limits()
@@ -740,24 +728,31 @@ module crypto_base_codec
             set cbc_uw_chars to length(value)
             set cbc_uw_offset to 0
             set cbc_uw_total to 0
+            set cbc_uw_over to no
             while cbc_uw_offset < cbc_uw_chars
                 set cbc_uw_take to _cbc_effective_preflight_chunk_size(cbc_lp__cbc_utf8_bytes_within)
                 if cbc_uw_offset + cbc_uw_take > cbc_uw_chars then
                     set cbc_uw_take to cbc_uw_chars - cbc_uw_offset
                 end
-                // Clamp each conversion to the remaining byte budget so a
-                // multibyte input cannot force four times the configured byte
-                // work/allocation in a single preflight chunk.
-                set cbc_uw_remaining to limit - cbc_uw_total
-                if cbc_uw_remaining <= 0 then
-                    set cbc_uw_take to 1
-                else
-                    set cbc_uw_budget_take to math.floor(cbc_uw_remaining / 4)
-                    if cbc_uw_budget_take < 1 then
-                        set cbc_uw_budget_take to 1
-                    end
-                    if cbc_uw_take > cbc_uw_budget_take then
-                        set cbc_uw_take to cbc_uw_budget_take
+                // While inside the byte budget, clamp each conversion to a
+                // quarter of the remaining budget so multibyte input cannot
+                // force four times the configured allocation in one chunk.
+                // Once over budget, keep scanning in bounded preflight chunks
+                // without allocating more than that chunk, so a malformed
+                // sequence later in over-cap text is still classified as
+                // invalid UTF-8 rather than a resource-limit failure.
+                if cbc_uw_over is no then
+                    set cbc_uw_remaining to limit - cbc_uw_total
+                    if cbc_uw_remaining <= 0 then
+                        set cbc_uw_over to yes
+                    else
+                        set cbc_uw_budget_take to math.floor(cbc_uw_remaining / 4)
+                        if cbc_uw_budget_take < 1 then
+                            set cbc_uw_budget_take to 1
+                        end
+                        if cbc_uw_take > cbc_uw_budget_take then
+                            set cbc_uw_take to cbc_uw_budget_take
+                        end
                     end
                 end
                 set cbc_uw_piece to text.slice(value, cbc_uw_offset, cbc_uw_take)
@@ -772,9 +767,12 @@ module crypto_base_codec
                 end
                 set cbc_uw_total to cbc_uw_total + length(cbc_uw_codes)
                 if cbc_uw_total > limit then
-                    give back "too_large"
+                    set cbc_uw_over to yes
                 end
                 set cbc_uw_offset to cbc_uw_offset + cbc_uw_take
+            end
+            if cbc_uw_over is yes then
+                give back "too_large"
             end
             give back "ok"
         end
@@ -880,28 +878,20 @@ module crypto_base_codec
             give back 1 - _cbc_ct_gt0(math.abs(a - b))
         end
         to _cbc_ct_byte_mask(value)
-            // Exact 1/0 mask for "whole number in 0..255" using bounded comparisons
-            // and an exact integer test; no epsilon division or floating masks.
+            // Exact 1/0 mask for "whole number in 0..255" using branchless range
+            // and whole-number arithmetic for all numeric byte candidates. Type
+            // and non-finite shape guards are outside the constant-time secret
+            // byte domain; valid byte values execute no value-dependent branch.
             if not is_number(value) then
                 give back 0
             end
             if value is not value then
                 give back 0
             end
-            // Reject infinities, negatives, and >255 before floor or arithmetic.
-            if value < 0 then
+            if value > _cbc_max_safe_integer or value < -_cbc_max_safe_integer then
                 give back 0
             end
-            if value > 255 then
-                give back 0
-            end
-            if value - value is not 0 then
-                give back 0
-            end
-            if value is not math.floor(value) then
-                give back 0
-            end
-            give back 1
+            give back _cbc_ct_range(value, 0, 255)
         end
         to _cbc_is_byte(value)
             if _cbc_ct_byte_mask(value) is 1 then
@@ -912,9 +902,10 @@ module crypto_base_codec
         to _cbc_bytes(data, label, policy)
             set cbc_lp__cbc_bytes to _cbc_policy_resolve(policy)
             if is_text(data) then
-                if length(data) > cbc_lp__cbc_bytes.max_encode_bytes then
-                    _cbc_fail_limit(label + " must be at most " + to_text(cbc_lp__cbc_bytes.max_encode_bytes) + " bytes")
-                end
+                // Classify UTF-8 validity and the byte budget in one pass
+                // before any character-count shortcut. Malformed text longer
+                // than the cap must still report malformed input, never a
+                // resource-limit failure; valid over-cap text reports the cap.
                 _cbc_check_utf8_bytes(data, cbc_lp__cbc_bytes.max_encode_bytes, label, cbc_lp__cbc_bytes)
                 set cbc_b_text to bytes.from_text(data)
                 give back cbc_b_text
@@ -928,10 +919,16 @@ module crypto_base_codec
             set cbc_b_copy to []
             set cbc_b_index to 0
             while cbc_b_index < length(data)
-                if not _cbc_is_byte(data[cbc_b_index]) then
+                set cbc_b_value to data[cbc_b_index]
+                if not _cbc_is_byte(cbc_b_value) then
                     _cbc_fail("byte at index " + to_text(cbc_b_index) + " must be a whole number from 0 to 255")
                 end
-                append("cbc_b_copy", data[cbc_b_index])
+                // Normalize accepted whole-number spellings (including -0.0)
+                // to canonical integer byte values before handing them to
+                // native encoders, so no host coercion or type differential can
+                // observe the caller's numeric representation.
+                set cbc_b_whole to math.floor(cbc_b_value) + 0
+                append("cbc_b_copy", cbc_b_whole)
                 set cbc_b_index to cbc_b_index + 1
             end
             give back cbc_b_copy
@@ -975,7 +972,13 @@ module crypto_base_codec
             set cbc_ccb_difference to 0
             set cbc_ccb_index to 0
             while cbc_ccb_index < cbc_ccb_length
-                set cbc_ccb_delta to left[cbc_ccb_index] - right[cbc_ccb_index]
+                // Accepted whole-number byte spellings were validated above.
+                // Normalize with pure arithmetic (+ 0 converts -0 to +0) and no
+                // per-value branch so zero and non-zero bytes execute the same
+                // instruction path.
+                set cbc_ccb_left to left[cbc_ccb_index] + 0
+                set cbc_ccb_right to right[cbc_ccb_index] + 0
+                set cbc_ccb_delta to cbc_ccb_left - cbc_ccb_right
                 set cbc_ccb_difference to cbc_ccb_difference + math.abs(cbc_ccb_delta)
                 set cbc_ccb_index to cbc_ccb_index + 1
             end
@@ -1070,6 +1073,13 @@ module crypto_base_codec
                 _cbc_fail(label + " must be text")
             end
             if length(value) > max_encoded then
+                // Preflight UTF-8 within the byte budget before reporting the
+                // character cap so overlong malformed text takes the malformed
+                // input path instead of being misclassified as a limit failure.
+                set cbc_t_status to _cbc_utf8_bytes_within(value, max_encoded, cbc_lp__cbc_text)
+                if cbc_t_status is "invalid" then
+                    _cbc_fail(label + " must be valid UTF-8 text")
+                end
                 _cbc_fail_limit(label + " must be at most " + to_text(max_encoded) + " characters")
             end
             // Decoders validate UTF-8 and the ASCII alphabet together in bounded
@@ -1964,16 +1974,11 @@ module crypto_base_codec
                 _cbc_fail(label + " must be valid UTF-8 text")
             end
             if _cbc_regex_valid_bits(cbc_db_text, table, _cbc_bits_pattern(codec, cbc_db_strict), bits_per_symbol, symbols_per_group, default_pad, cbc_db_strict, max_encoded, cbc_lp__cbc_decode_bits) is yes then
-                // Validated fast paths use the runtime's native decoders where
-                // available so large inputs allocate only the decoded result.
-                if codec is "b64" then
-                    give back _cbc_output(base64_decode(cbc_db_text), cbc_db_mode[0])
-                end
-                if codec is "b64url" then
-                    set cbc_db_std to regex.replace(cbc_db_text, "-", "+")
-                    set cbc_db_std to regex.replace(cbc_db_std, "_", "/")
-                    give back _cbc_output(base64_decode(cbc_db_std), cbc_db_mode[0])
-                end
+                // Use the package's canonical decoder as the single source of
+                // truth. Native/runtime decoders can differ on padding, case,
+                // trailing-bit, or malformed-input handling and may leak host
+                // diagnostics; validated inputs therefore decode through the same
+                // bounded Redblue path as the fallback.
                 give back _cbc_output(_cbc_decode_valid_bits(cbc_db_text, table, bits_per_symbol), cbc_db_mode[0])
             end
             set cbc_db_total to length(cbc_db_text)
@@ -2163,20 +2168,49 @@ module crypto_base_codec
             if cbc_dh_preflight is "invalid" then
                 _cbc_fail("hex text must be valid UTF-8 text")
             end
+            set cbc_dh_total to length(cbc_dh_text)
             if cbc_dh_preflight is "ok" and regex.is_match(cbc_dh_text, cbc_dh_fast_pattern) is yes then
                 // Valid ASCII hexadecimal still needs parity validation before
-                // native decoding; odd-length inputs are valid characters with a
-                // bad length, never malformed characters.
+                // decoding; odd-length inputs are valid characters with a bad
+                // length, never malformed characters.
                 if cbc_dh_chars % 2 is not 0 then
                     _cbc_fail("hex text must have an even number of digits")
                 end
                 if math.floor(cbc_dh_chars / 2) > cbc_lp_decode_hex.max_decoded then
                     _cbc_fail_limit("hex text decodes to more than " + to_text(cbc_lp_decode_hex.max_decoded) + " bytes")
                 end
-                // Validated fast path: native hex decode allocates only the result.
-                give back _cbc_output(hex_decode(cbc_dh_text), cbc_dh_mode[0])
+                // Use the bounded package decoder as the single source of truth.
+                // Native hex_decode may differ on case/canonical rules or leak
+                // host diagnostics on rejection.
+                set cbc_dh_fast_parts to []
+                set cbc_dh_fast_chunk to _cbc_effective_chunk_size(cbc_lp_decode_hex)
+                if cbc_dh_fast_chunk % 2 is not 0 then
+                    set cbc_dh_fast_chunk to cbc_dh_fast_chunk - 1
+                end
+                if cbc_dh_fast_chunk < 2 then
+                    set cbc_dh_fast_chunk to 2
+                end
+                set cbc_dh_fast_index to 0
+                while cbc_dh_fast_index < cbc_dh_total
+                    set cbc_dh_fast_end to cbc_dh_fast_index + cbc_dh_fast_chunk
+                    if cbc_dh_fast_end > cbc_dh_total then
+                        set cbc_dh_fast_end to cbc_dh_total
+                    end
+                    set cbc_dh_fast_text to text.slice(cbc_dh_text, cbc_dh_fast_index, cbc_dh_fast_end - cbc_dh_fast_index)
+                    set cbc_dh_fast_codes to bytes.from_text(cbc_dh_fast_text)
+                    set cbc_dh_fast_out to []
+                    set cbc_dh_fast_i to 0
+                    while cbc_dh_fast_i < length(cbc_dh_fast_codes)
+                        set cbc_dh_fast_hi to _cbc_hex_table[cbc_dh_fast_codes[cbc_dh_fast_i]]
+                        set cbc_dh_fast_lo to _cbc_hex_table[cbc_dh_fast_codes[cbc_dh_fast_i + 1]]
+                        append("cbc_dh_fast_out", cbc_dh_fast_hi * 16 + cbc_dh_fast_lo)
+                        set cbc_dh_fast_i to cbc_dh_fast_i + 2
+                    end
+                    append("cbc_dh_fast_parts", cbc_dh_fast_out)
+                    set cbc_dh_fast_index to cbc_dh_fast_end
+                end
+                give back _cbc_output(_cbc_merge_chunks(cbc_dh_fast_parts), cbc_dh_mode[0])
             end
-            set cbc_dh_total to length(cbc_dh_text)
             // Chunkwise UTF-8/alphabet validation bounds conversions to the
             // configured budget and reports the first invalid character without
             // materializing a full byte list for max-cap multibyte inputs.
@@ -2242,14 +2276,32 @@ module crypto_base_codec
                     set cbc_dh_chunk_end to cbc_dh_total
                 end
                 set cbc_dh_chunk_text to text.slice(cbc_dh_text, cbc_dh_index, cbc_dh_chunk_end - cbc_dh_index)
-                append("cbc_dh_output_parts", hex_decode(cbc_dh_chunk_text))
+                set cbc_dh_chunk_codes to bytes.from_text(cbc_dh_chunk_text)
+                set cbc_dh_chunk_decoded to []
+                set cbc_dh_chunk_i to 0
+                while cbc_dh_chunk_i < length(cbc_dh_chunk_codes)
+                    set cbc_dh_hi to _cbc_hex_table[cbc_dh_chunk_codes[cbc_dh_chunk_i]]
+                    set cbc_dh_lo to _cbc_hex_table[cbc_dh_chunk_codes[cbc_dh_chunk_i + 1]]
+                    append("cbc_dh_chunk_decoded", cbc_dh_hi * 16 + cbc_dh_lo)
+                    set cbc_dh_chunk_i to cbc_dh_chunk_i + 2
+                end
+                append("cbc_dh_output_parts", cbc_dh_chunk_decoded)
                 set cbc_dh_index to cbc_dh_chunk_end
             end
             give back _cbc_output(_cbc_merge_chunks(cbc_dh_output_parts), cbc_dh_mode[0])
         end
+        to _cbc_strict_bytes_mode(strict, policy)
+            set cbc_lp__cbc_strict_bytes_mode to _cbc_policy_resolve(policy)
+            set cbc_sbm_strict to _cbc_strict_flag(strict, cbc_lp__cbc_strict_bytes_mode)
+            if cbc_sbm_strict is yes then
+                give back "bytes,strict"
+            end
+            give back "bytes"
+        end
         to decode_hex_bytes(value, strict, policy)
             set cbc_lp_decode_hex_bytes to _cbc_policy_resolve(policy)
-            give back decode_hex(value, "bytes", strict, cbc_lp_decode_hex_bytes)
+            set cbc_lp_decode_hex_bytes_mode to _cbc_strict_bytes_mode(strict, cbc_lp_decode_hex_bytes)
+            give back decode_hex(value, cbc_lp_decode_hex_bytes_mode, nothing, cbc_lp_decode_hex_bytes)
         end
         to is_valid_hex(value, strict, policy)
             set cbc_lp_is_valid_hex to _cbc_policy_resolve(policy)
@@ -2291,7 +2343,8 @@ module crypto_base_codec
         end
         to decode_b64url_bytes(value, strict, policy)
             set cbc_lp_decode_b64url_bytes to _cbc_policy_resolve(policy)
-            give back _cbc_decode_bits(value, _cbc_b64url_table, 6, 4, "bytes", strict, "base64url text", no, 0, _cbc_effective_max_encoded(cbc_lp_decode_b64url_bytes.max_encoded_b64, cbc_lp_decode_b64url_bytes), "b64url", cbc_lp_decode_b64url_bytes)
+            set cbc_lp_decode_b64url_bytes_mode to _cbc_strict_bytes_mode(strict, cbc_lp_decode_b64url_bytes)
+            give back _cbc_decode_bits(value, _cbc_b64url_table, 6, 4, cbc_lp_decode_b64url_bytes_mode, nothing, "base64url text", no, 0, _cbc_effective_max_encoded(cbc_lp_decode_b64url_bytes.max_encoded_b64, cbc_lp_decode_b64url_bytes), "b64url", cbc_lp_decode_b64url_bytes)
         end
         to encode_b64(data, pad, policy)
             set cbc_lp_encode_b64 to _cbc_policy_resolve(policy)
@@ -2307,7 +2360,8 @@ module crypto_base_codec
         end
         to decode_b64_bytes(value, strict, policy)
             set cbc_lp_decode_b64_bytes to _cbc_policy_resolve(policy)
-            give back _cbc_decode_bits(value, _cbc_b64_table, 6, 4, "bytes", strict, "base64 text", yes, 0, _cbc_effective_max_encoded(cbc_lp_decode_b64_bytes.max_encoded_b64, cbc_lp_decode_b64_bytes), "b64", cbc_lp_decode_b64_bytes)
+            set cbc_lp_decode_b64_bytes_mode to _cbc_strict_bytes_mode(strict, cbc_lp_decode_b64_bytes)
+            give back _cbc_decode_bits(value, _cbc_b64_table, 6, 4, cbc_lp_decode_b64_bytes_mode, nothing, "base64 text", yes, 0, _cbc_effective_max_encoded(cbc_lp_decode_b64_bytes.max_encoded_b64, cbc_lp_decode_b64_bytes), "b64", cbc_lp_decode_b64_bytes)
         end
         to encode_b32(data, pad, policy)
             set cbc_lp_encode_b32 to _cbc_policy_resolve(policy)
@@ -2323,7 +2377,8 @@ module crypto_base_codec
         end
         to decode_b32_bytes(value, strict, policy)
             set cbc_lp_decode_b32_bytes to _cbc_policy_resolve(policy)
-            give back _cbc_decode_bits(value, _cbc_b32_table, 5, 8, "bytes", strict, "base32 text", yes, 1, _cbc_effective_max_encoded(cbc_lp_decode_b32_bytes.max_encoded_b32, cbc_lp_decode_b32_bytes), "b32", cbc_lp_decode_b32_bytes)
+            set cbc_lp_decode_b32_bytes_mode to _cbc_strict_bytes_mode(strict, cbc_lp_decode_b32_bytes)
+            give back _cbc_decode_bits(value, _cbc_b32_table, 5, 8, cbc_lp_decode_b32_bytes_mode, nothing, "base32 text", yes, 1, _cbc_effective_max_encoded(cbc_lp_decode_b32_bytes.max_encoded_b32, cbc_lp_decode_b32_bytes), "b32", cbc_lp_decode_b32_bytes)
         end
         to encode_b32hex(data, pad, policy)
             set cbc_lp_encode_b32hex to _cbc_policy_resolve(policy)
@@ -2339,7 +2394,8 @@ module crypto_base_codec
         end
         to decode_b32hex_bytes(value, strict, policy)
             set cbc_lp_decode_b32hex_bytes to _cbc_policy_resolve(policy)
-            give back _cbc_decode_bits(value, _cbc_b32hex_table, 5, 8, "bytes", strict, "base32hex text", yes, 1, _cbc_effective_max_encoded(cbc_lp_decode_b32hex_bytes.max_encoded_b32, cbc_lp_decode_b32hex_bytes), "b32hex", cbc_lp_decode_b32hex_bytes)
+            set cbc_lp_decode_b32hex_bytes_mode to _cbc_strict_bytes_mode(strict, cbc_lp_decode_b32hex_bytes)
+            give back _cbc_decode_bits(value, _cbc_b32hex_table, 5, 8, cbc_lp_decode_b32hex_bytes_mode, nothing, "base32hex text", yes, 1, _cbc_effective_max_encoded(cbc_lp_decode_b32hex_bytes.max_encoded_b32, cbc_lp_decode_b32hex_bytes), "b32hex", cbc_lp_decode_b32hex_bytes)
         end
         to is_valid_b64url(value, strict, policy)
             set cbc_lp_is_valid_b64url to _cbc_policy_resolve(policy)
@@ -2459,7 +2515,8 @@ module crypto_base_codec
         end
         to decode_b16_bytes(value, strict, policy)
             set cbc_lp_decode_b16_bytes to _cbc_policy_resolve(policy)
-            give back decode_hex(value, "bytes", strict, cbc_lp_decode_b16_bytes)
+            set cbc_lp_decode_b16_bytes_mode to _cbc_strict_bytes_mode(strict, cbc_lp_decode_b16_bytes)
+            give back decode_hex(value, cbc_lp_decode_b16_bytes_mode, nothing, cbc_lp_decode_b16_bytes)
         end
         to is_valid_b16(value, strict, policy)
             set cbc_lp_is_valid_b16 to _cbc_policy_resolve(policy)
@@ -2475,7 +2532,8 @@ module crypto_base_codec
         end
         to decode_base16_bytes(value, strict, policy)
             set cbc_lp_decode_base16_bytes to _cbc_policy_resolve(policy)
-            give back decode_hex(value, "bytes", strict, cbc_lp_decode_base16_bytes)
+            set cbc_lp_decode_base16_bytes_mode to _cbc_strict_bytes_mode(strict, cbc_lp_decode_base16_bytes)
+            give back decode_hex(value, cbc_lp_decode_base16_bytes_mode, nothing, cbc_lp_decode_base16_bytes)
         end
         to is_valid_base16(value, strict, policy)
             set cbc_lp_is_valid_base16 to _cbc_policy_resolve(policy)
@@ -2993,23 +3051,25 @@ module crypto_base_codec
             give back constant_time_is_valid_hex(value, strict, cbc_ccv_base16)
         end
         to _cbc_generic_error(message)
-            // Classify by structured category code, never by prose substrings.
-            // Input failures are sanitized to the legacy generic diagnostic;
-            // config/limit/state failures preserve their category and reason;
-            // unexpected/foreign runtime failures are rethrown unchanged rather
-            // than being misreported as attacker-malformed input.
-            set cbc_ge_category to _cbc_error_category(message)
-            if cbc_ge_category is "input" then
-                _cbc_fail("invalid encoded input")
-            end
-            if cbc_ge_category is "limit" then
-                _cbc_fail_limit(_cbc_error_reason(message))
-            end
-            if cbc_ge_category is "config" then
-                _cbc_fail_config(_cbc_error_reason(message))
-            end
-            if cbc_ge_category is "state" then
-                _cbc_fail_state(_cbc_error_reason(message))
+            // Classify only by the out-of-band record written by the package's
+            // own failure primitive. Input failures are sanitized to the legacy
+            // generic diagnostic; config/limit/state failures preserve their
+            // exact reason; unexpected/foreign runtime failures are rethrown
+            // unchanged rather than misclassified from attacker-controlled text.
+            set cbc_ge_record to _cbc_take_failure()
+            if cbc_ge_record is not nothing then
+                if cbc_ge_record.code is "input" then
+                    _cbc_fail("invalid encoded input")
+                end
+                if cbc_ge_record.code is "limit" then
+                    _cbc_fail_limit(cbc_ge_record.reason)
+                end
+                if cbc_ge_record.code is "config" then
+                    _cbc_fail_config(cbc_ge_record.reason)
+                end
+                if cbc_ge_record.code is "state" then
+                    _cbc_fail_state(cbc_ge_record.reason)
+                end
             end
             _cbc_rethrow_raw(message)
         end
@@ -3020,6 +3080,7 @@ module crypto_base_codec
             // than being indistinguishable from malformed encoded input.
             set cbc_dg_mode_check to _cbc_mode(mode, options, cbc_lp_decode_hex_generic)
             set cbc_dg_result to nothing
+            set _cbc_last_failure to nothing
             try
                 set cbc_dg_result to decode_hex(value, mode, options, cbc_lp_decode_hex_generic)
             catch error of Runtime failure
@@ -3034,6 +3095,7 @@ module crypto_base_codec
             // than being indistinguishable from malformed encoded input.
             set cbc_dg_mode_check to _cbc_mode(mode, options, cbc_lp_decode_b64_generic)
             set cbc_dg_result to nothing
+            set _cbc_last_failure to nothing
             try
                 set cbc_dg_result to decode_b64(value, mode, options, cbc_lp_decode_b64_generic)
             catch error of Runtime failure
@@ -3048,6 +3110,7 @@ module crypto_base_codec
             // than being indistinguishable from malformed encoded input.
             set cbc_dg_mode_check to _cbc_mode(mode, options, cbc_lp_decode_b64url_generic)
             set cbc_dg_result to nothing
+            set _cbc_last_failure to nothing
             try
                 set cbc_dg_result to decode_b64url(value, mode, options, cbc_lp_decode_b64url_generic)
             catch error of Runtime failure
@@ -3062,6 +3125,7 @@ module crypto_base_codec
             // than being indistinguishable from malformed encoded input.
             set cbc_dg_mode_check to _cbc_mode(mode, options, cbc_lp_decode_b32_generic)
             set cbc_dg_result to nothing
+            set _cbc_last_failure to nothing
             try
                 set cbc_dg_result to decode_b32(value, mode, options, cbc_lp_decode_b32_generic)
             catch error of Runtime failure
@@ -3076,6 +3140,7 @@ module crypto_base_codec
             // than being indistinguishable from malformed encoded input.
             set cbc_dg_mode_check to _cbc_mode(mode, options, cbc_lp_decode_b32hex_generic)
             set cbc_dg_result to nothing
+            set _cbc_last_failure to nothing
             try
                 set cbc_dg_result to decode_b32hex(value, mode, options, cbc_lp_decode_b32hex_generic)
             catch error of Runtime failure
