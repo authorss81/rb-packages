@@ -20,6 +20,23 @@ module crypto_argon2_ffi_bridge
         give back ffi.call(sym, signature, args)
     end
 
+    to alloc_call(sym, signature, args)
+        // Allocation-specific bridge contract: native pointer ownership is
+        // returned directly to the caller with no further bridge work between
+        // ffi.call returning and the caller observing the pointer. If a host
+        // FFI implementation raises before returning, no pointer was exposed;
+        // there is therefore no post-call throw that could drop an allocated
+        // native secret buffer on the bridge side.
+        give back ffi.call(sym, signature, args)
+    end
+
+    to take_orphan_allocs()
+        // No orphaned native allocation can be recorded by the production
+        // bridge: every allocation call either returns its pointer atomically
+        // or raises before producing one.
+        give back []
+    end
+
     to close(lib)
         give back ffi.close(lib)
     end
@@ -33,16 +50,11 @@ module crypto_argon2_ffi_bridge
     end
 
     to cache_token()
-        // Cheap process-lifetime cache key. The native status probe performs
-        // all lstat/realpath/dlopen/KAT work at most once per process because
-        // this token never touches the filesystem. Library replacement while
-        // the process is running therefore requires a process restart to
-        // refresh the cached diagnostic snapshot; production-named guards
-        // never consult this cache and fail closed statically. Test mocks
-        // return scenario:generation tokens so adversarial scenarios still
-        // invalidate cached status deterministically.
-        give back "host-native-ffi-v2-process-lifetime"
+        // Identity-cache validation token. Test mocks include scenario and
+        // override generation; production hosts use this stable bridge ABI
+        // revision while current lstat/realpath metadata supplies invalidation.
+        give back "host-native-ffi-v4-identity-cache"
     end
 
-    export open, symbol, call, close, lstat, realpath, cache_token
+    export open, symbol, call, alloc_call, take_orphan_allocs, close, lstat, realpath, cache_token
 end

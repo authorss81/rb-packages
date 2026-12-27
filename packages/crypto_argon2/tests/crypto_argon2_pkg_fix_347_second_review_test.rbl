@@ -3,9 +3,11 @@
 // Exercises close-failure propagation/exception-safe handle cleanup, encoded
 // salt/tag mismatch rejection, and path-probe allowlisting/DoS bounds.
 
-test "close_throw propagates cleanup failure and leaves no live handles"
+test "close_throw propagates cleanup failure and reports potentially leaked handles"
     import crypto_argon2 to F
     import crypto_argon2_ffi_bridge to B
+    import crypto_argon2_non_production to A
+    set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
     try
         set selected to B.test_set_scenario("close_throw")
         expect selected to be yes
@@ -16,9 +18,10 @@ test "close_throw propagates cleanup failure and leaves no live handles"
         expect status.native_temporary_cleansing to be no
         expect status.production_ready to be no
         expect contains(status.demotion_reason, "handle close failed") to be yes
+        expect contains(status.demotion_reason, "may have leaked") to be yes
         expect summary.open_count > 0 to be yes
         expect summary.close_count to be summary.open_count
-        expect summary.live_handle_count to be 0
+        expect summary.live_handle_count > 0 to be yes
         expect summary.live_count to be 0
         expect summary.double_free to be no
         expect summary.free_count to be summary.alloc_count
@@ -35,16 +38,17 @@ test "close_throw propagates cleanup failure and leaves no live handles"
         expect set_rc to be yes
         set raised to 0
         try
-            set ignored to F.argon2_native_verify_probe("password", "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA", 2)
+            set ignored to F.argon2_native_verify_probe("password", "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA", 2, cap)
         catch error of Runtime problem
             expect contains(problem.message, "crypto_argon2: native_backend_error:") to be yes
             expect contains(problem.message, "handle close failed") to be yes
+            expect contains(problem.message, "may have leaked") to be yes
             set raised to raised + 1
         end
         expect raised to be 1
         set summary_after to B.test_summary()
         expect summary_after.open_count to be summary_after.close_count
-        expect summary_after.live_handle_count to be 0
+        expect summary_after.live_handle_count > 0 to be yes
         expect summary_after.live_count to be 0
         expect summary_after.free_count to be summary_after.alloc_count
     finally
@@ -83,6 +87,8 @@ end
 test "path probe is gated to fixed allowlisted candidates and bounded ancestors"
     import crypto_argon2 to F
     import crypto_argon2_ffi_bridge to B
+    import crypto_argon2_non_production to A
+    set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
     set good_file to {kind: "file", is_symlink: no, uid: 0, mode: 420, dev: 1, inode: 111, size: 123}
     set good_dir to {kind: "directory", is_symlink: no, uid: 0, mode: 493, dev: 1, inode: 5, size: 123}
     try
@@ -94,7 +100,7 @@ test "path probe is gated to fixed allowlisted candidates and bounded ancestors"
         set arbitrary to "/usr/lib/x86_64-linux-gnu/arbitrary-target.so"
         set set_stat to B.test_set_stat_override(arbitrary, good_file)
         set set_rp to B.test_set_realpath_override(arbitrary, arbitrary)
-        set result to F.argon2_native_path_probe(arbitrary)
+        set result to F.argon2_native_path_probe(arbitrary, cap)
         expect result.ok to be no
         expect contains(result.reason, "not an allowlisted system library path") to be yes
         set summary to B.test_summary()
@@ -112,7 +118,7 @@ test "path probe is gated to fixed allowlisted candidates and bounded ancestors"
         end
         set deep_path to "/usr/lib/x86_64-linux-gnu" + segments + "/libargon2.so.1"
         set set_stat to B.test_set_stat_override(deep_path, good_file)
-        set result to F.argon2_native_path_probe(deep_path)
+        set result to F.argon2_native_path_probe(deep_path, cap)
         expect result.ok to be no
         expect contains(result.reason, "not an allowlisted system library path") to be yes
         set deep_summary to B.test_summary()
@@ -124,7 +130,7 @@ test "path probe is gated to fixed allowlisted candidates and bounded ancestors"
         expect selected to be yes
         set candidate to "/usr/lib/x86_64-linux-gnu/libargon2.so.1"
         set set_stat to B.test_set_stat_override("/", good_dir)
-        set result to F.argon2_native_path_probe(candidate)
+        set result to F.argon2_native_path_probe(candidate, cap)
         expect result.ok to be yes
     finally
         set reset to B.test_set_scenario("real")
@@ -135,17 +141,42 @@ end
 test "production verification floors remain raise-only and production guards fail closed"
     import crypto_argon2 to F
     import crypto_argon2_ffi_bridge to B
-    set source to files.read("src/crypto_argon2.rbl")
-    expect contains(source, "if a2_pv_floor_m < _a2_production_min_memory_kib then") to be yes
-    expect contains(source, "if a2_pv_floor_t < _a2_production_min_time_cost then") to be yes
-    expect contains(source, "encoded output salt does not match the requested salt") to be yes
-    expect contains(source, "encoded output tag does not match the returned raw hash") to be yes
+    import crypto_argon2_non_production to A
     try
         set selected to B.test_set_scenario("kat")
         expect selected to be yes
+        set kat_encoded to "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA"
+        // Stored metadata enforces the 16-byte tag floor and production caps
+        // behaviorally; undersized tags and out-of-cap costs are rejected.
+        expect F.argon2_production_encoded_metadata(kat_encoded).tag_length to be 16
+        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4P") to be nothing
+        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=7,t=1,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=8,t=13,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=8,t=1,p=17$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=131072,t=5,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+
+        // Both production-named entry points remain fail-closed before opening
+        // libraries or inspecting floors, even when callers lower floors and
+        // pass otherwise valid arguments. Every call path leaves no handles.
         set raised to 0
         try
-            set ignored to F.argon2_production_verify("password", "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA", nothing, nothing, 131072, 12, 1, 1, 1, "argon2id", 16)
+            set ignored to F.argon2_production_verify("password", kat_encoded, nothing, nothing, 131072, 12, 1, 1, 1, "argon2i", 16)
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_argon2: non_production:") to be yes
+            set raised to raised + 1
+        end
+        expect raised to be 1
+        set raised to 0
+        try
+            set ignored to F.argon2_production_verify("password", kat_encoded, nothing, nothing, 131072, 12, 19456, 2, 16, "argon2id", 16)
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_argon2: non_production:") to be yes
+            set raised to raised + 1
+        end
+        expect raised to be 1
+        set raised to 0
+        try
+            set ignored to F.argon2_production_hash("password", "saltsalt", "argon2id", 19456, 2, 1, 32, nothing, nothing, "raw")
         catch error of Runtime problem
             expect contains(problem.message, "crypto_argon2: non_production:") to be yes
             set raised to raised + 1
@@ -155,6 +186,116 @@ test "production verification floors remain raise-only and production guards fai
         expect summary.open_count to be 0
         expect summary.close_count to be 0
         expect summary.live_handle_count to be 0
+        expect summary.live_count to be 0
+
+        // Pure-VM verifier floors are likewise raise-only behaviorally: a
+        // lowered tag floor cannot make a valid record verify with a stronger
+        // effective requirement, and raising the tag floor above the stored
+        // tag rejects the record.
+        set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
+        set encoded_id to A.argon2id_hash("password", "saltsalt", 8, 1, 1, 16, nothing, nothing, nothing, cap)
+        expect A.argon2_verify("password", encoded_id, nothing, nothing, 8, 1, 8, 1, 16, "argon2id", nothing, cap) to be yes
+        expect A.argon2_verify("password", encoded_id, nothing, nothing, 8, 1, 8, 1, 32, "argon2id", nothing, cap) to be no
+        expect A.argon2_verify("password", encoded_id, nothing, nothing, 8, 1, 8, 1, 15, "argon2id", nothing, cap) to be no
+        expect A.argon2_verify("password", encoded_id, nothing, nothing, 8, 1, 8, 1, 1, "argon2id", nothing, cap) to be no
+    finally
+        set reset to B.test_set_scenario("real")
+        expect reset to be yes
+    end
+end
+
+test "native status identity cache reuses snapshots and invalidates on metadata or token changes"
+    import crypto_argon2 to F
+    import crypto_argon2_ffi_bridge to B
+    set candidate to "/usr/lib/x86_64-linux-gnu/libargon2.so.1"
+    try
+        set selected to B.test_set_scenario("kat")
+        expect selected to be yes
+        set available_status to F.argon2_facade_status()
+        expect available_status.native_backend_available to be yes
+        set first_summary to B.test_summary()
+        expect first_summary.open_count > 0 to be yes
+        expect first_summary.close_count to be first_summary.open_count
+        expect first_summary.live_handle_count to be 0
+        set first_opens to first_summary.open_count
+        set first_lstats to first_summary.lstat_count
+
+        // Same scenario and same candidate metadata: reuse cached snapshot,
+        // no additional opens/KATs, though metadata is revalidated each call.
+        set status_again to F.argon2_facade_status()
+        set profile_again to F.argon2_security_profile()
+        expect status_again.native_backend_available to be yes
+        expect profile_again.backend to be "platform-native-ffi-libargon2-unhardened"
+        set cached_summary to B.test_summary()
+        expect cached_summary.open_count is first_opens to be yes
+        expect cached_summary.close_count is cached_summary.open_count to be yes
+        expect cached_summary.live_handle_count is 0 to be yes
+        expect cached_summary.lstat_count > first_lstats to be yes
+
+        // A metadata-only change with the same mock token must invalidate via
+        // current lstat/realpath validation, forcing a fresh failing probe.
+        set bad_root to {kind: "directory", is_symlink: no, uid: 1000, mode: 493, dev: 1, inode: 5, size: 123}
+        set bad_stat to B.test_set_stat_override_no_token("/", bad_root)
+        set missing_status to F.argon2_facade_status()
+        expect missing_status.native_backend_available to be no
+        expect contains(missing_status.demotion_reason, "owner metadata") to be yes
+        set metadata_summary to B.test_summary()
+        expect metadata_summary.open_count is first_opens to be yes
+        expect metadata_summary.live_handle_count to be 0
+
+        // A token/scenario change also invalidates and reports close failures
+        // with potentially leaked handles rather than stale availability.
+        set selected to B.test_set_scenario("close_throw")
+        expect selected to be yes
+        set failed_status to F.argon2_facade_status()
+        expect failed_status.native_backend_available to be no
+        expect contains(failed_status.demotion_reason, "handle close failed") to be yes
+        set failed_summary to B.test_summary()
+        expect failed_summary.open_count > 0 to be yes
+        expect failed_summary.close_count is failed_summary.open_count to be yes
+        expect failed_summary.live_handle_count > 0 to be yes
+
+        // Returning to the original scenario/metadata re-probes instead of
+        // reviving the earlier valid snapshot after the failure.
+        set selected to B.test_set_scenario("kat")
+        expect selected to be yes
+        set ok_status to F.argon2_facade_status()
+        expect ok_status.native_backend_available to be yes
+        // Every fixed candidate must invalidate the cached snapshot when it
+        // disappears under the same cache token (fresh probe per candidate),
+        // and removing all candidates must fail closed with a nonempty reason
+        // rather than returning a stale available snapshot.
+        set all_candidates to ["/usr/lib/x86_64-linux-gnu/libargon2.so.1", "/usr/lib/aarch64-linux-gnu/libargon2.so.1", "/lib/x86_64-linux-gnu/libargon2.so.1", "/lib/aarch64-linux-gnu/libargon2.so.1"]
+        set candidate_step to 0
+        set failed_summary to B.test_summary()
+        for each missing_candidate in all_candidates
+            set candidate_step to candidate_step + 1
+            set before_missing_summary to B.test_summary()
+            set bad_missing to B.test_set_stat_missing_no_token(missing_candidate)
+            expect bad_missing to be yes
+            set missing_status to F.argon2_facade_status()
+            set after_missing_summary to B.test_summary()
+            expect after_missing_summary.open_count > before_missing_summary.open_count to be yes
+            expect after_missing_summary.live_handle_count to be 0
+            expect after_missing_summary.live_count to be 0
+            expect after_missing_summary.double_free to be no
+            if candidate_step < length(all_candidates) then
+                expect missing_status.native_backend_available to be yes
+            else
+                expect missing_status.native_backend_available to be no
+                expect missing_status.native_temporary_cleansing to be no
+                expect missing_status.reason is not "" to be yes
+                set failed_summary to after_missing_summary
+            end
+        end
+        set cleared_after to B.test_clear_path_overrides_no_token()
+        expect cleared_after to be yes
+        set recovered_status to F.argon2_facade_status()
+        expect recovered_status.native_backend_available to be yes
+        set after_recovery_summary to B.test_summary()
+        expect after_recovery_summary.open_count > failed_summary.open_count to be yes
+        expect after_recovery_summary.close_count to be after_recovery_summary.open_count
+        expect after_recovery_summary.live_handle_count to be 0
     finally
         set reset to B.test_set_scenario("real")
         expect reset to be yes

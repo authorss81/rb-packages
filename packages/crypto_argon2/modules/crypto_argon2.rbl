@@ -93,11 +93,13 @@ module crypto_argon2
     set _a2_parallelism_work_cost to 5952
     set _a2_max_parallelism to 6
     set _a2_max_wipe_length to _a2_max_input_length
-    // Cache the immutable validated probe snapshot per bridge token so
-    // repeated status/profile queries cannot be used to force repeated native
-    // dlopen/lstat/KAT work. Production-named guards never consult this probe
-    // at all; they use a static fail-closed reason. Test mocks change their
-    // token when scenarios or path overrides change.
+    // Identity-keyed native status cache. Repeated status/profile/policy
+    // queries validate the fixed candidates' current lstat/realpath metadata
+    // (including mtime/ctime when exposed) and bridge cache token, reusing the
+    // prior successful snapshot only while every identity is unchanged.
+    // Failure/transient probe results are never cached. Any metadata change
+    // invalidates immediately so a replaced, removed, or rewritten library is
+    // never reported stale.
     set _a2_native_status_cache to nothing
 
     to _a2_abort(message)
@@ -247,11 +249,11 @@ module crypto_argon2
         // unbounded transient allocation, and verifies bytes.text(bytes) is
         // the exact input slice so lossy/replacement hosts fail closed.
         if not is_text(value) then
-            give back {ok: no, bytes: [], length: 0, error_code: "bad_type", error: label + " must be text"}
+            give back {ok: no, bytes: [], length: 0, reason_code: "bad_type", error_code: "bad_type", error: label + " must be text"}
         end
         set a2_ntbs_cp_len to length(value)
         if a2_ntbs_cp_len > maximum then
-            give back {ok: no, bytes: [], length: 0, error_code: too_long_code, error: label + " exceeds the maximum length of " + to_text(maximum) + " bytes"}
+            give back {ok: no, bytes: [], length: 0, reason_code: "too_long", error_code: too_long_code, error: label + " exceeds the maximum length of " + to_text(maximum) + " bytes"}
         end
         if a2_ntbs_cp_len * 4 <= maximum then
             set a2_ntbs_fast_bytes to nothing
@@ -268,15 +270,15 @@ module crypto_argon2
                 set a2_ntbs_fast_ok to no
             end
             if a2_ntbs_fast_ok is not yes or not is_list(a2_ntbs_fast_bytes) then
-                give back {ok: no, bytes: [], length: 0, error_code: "bad_type", error: label + " must be valid UTF-8 text"}
+                give back {ok: no, bytes: [], length: 0, reason_code: "invalid_text", error_code: "bad_type", error: label + " must be valid UTF-8 text"}
             end
             if length(a2_ntbs_fast_bytes) > maximum then
-                give back {ok: no, bytes: [], length: 0, error_code: too_long_code, error: label + " exceeds the maximum length of " + to_text(maximum) + " bytes"}
+                give back {ok: no, bytes: [], length: 0, reason_code: "too_long", error_code: too_long_code, error: label + " exceeds the maximum length of " + to_text(maximum) + " bytes"}
             end
             if keep_bytes is yes then
-                give back {ok: yes, bytes: a2_ntbs_fast_bytes, length: length(a2_ntbs_fast_bytes), error_code: "", error: ""}
+                give back {ok: yes, bytes: a2_ntbs_fast_bytes, length: length(a2_ntbs_fast_bytes), reason_code: "none", error_code: "", error: ""}
             end
-            give back {ok: yes, bytes: [], length: length(a2_ntbs_fast_bytes), error_code: "", error: ""}
+            give back {ok: yes, bytes: [], length: length(a2_ntbs_fast_bytes), reason_code: "none", error_code: "", error: ""}
         end
         set a2_ntbs_chunk_limit to 8192
         set a2_ntbs_cap_chunk to math.floor(maximum / 4)
@@ -327,11 +329,11 @@ module crypto_argon2
                 end
             end
             if a2_ntbs_chunk_bytes is nothing then
-                give back {ok: no, bytes: [], length: 0, error_code: "bad_type", error: label + " must be valid UTF-8 text"}
+                give back {ok: no, bytes: [], length: 0, reason_code: "invalid_text", error_code: "bad_type", error: label + " must be valid UTF-8 text"}
             end
             set a2_ntbs_total to a2_ntbs_total + length(a2_ntbs_chunk_bytes)
             if a2_ntbs_total > maximum then
-                give back {ok: no, bytes: [], length: 0, error_code: too_long_code, error: label + " exceeds the maximum length of " + to_text(maximum) + " bytes"}
+                give back {ok: no, bytes: [], length: 0, reason_code: "too_long", error_code: too_long_code, error: label + " exceeds the maximum length of " + to_text(maximum) + " bytes"}
             end
             if keep_bytes is yes then
                 set a2_ntbs_j to 0
@@ -342,7 +344,7 @@ module crypto_argon2
             end
             set a2_ntbs_i to a2_ntbs_i + a2_ntbs_chunk_len
         end
-        give back {ok: yes, bytes: a2_ntbs_out, length: a2_ntbs_total, error_code: "", error: ""}
+        give back {ok: yes, bytes: a2_ntbs_out, length: a2_ntbs_total, reason_code: "none", error_code: "", error: ""}
     end
 
     to _a2_native_strict_ascii_bytes(value, maximum)
@@ -358,7 +360,7 @@ module crypto_argon2
         end
         set a2_sa_status to _a2_native_text_bytes_status(value, "value", maximum, "bad_parameter", yes)
         if a2_sa_status.ok is not yes then
-            if a2_sa_status.error_code is "bad_parameter" and contains(a2_sa_status.error, "exceeds the maximum") then
+            if a2_sa_status.reason_code is "too_long" then
                 give back {ok: no, bytes: [], reason: "value byte length exceeds the maximum of " + to_text(maximum)}
             end
             give back {ok: no, bytes: [], reason: "value is not valid UTF-8 text"}
@@ -398,6 +400,23 @@ module crypto_argon2
             set a2_nsf_i to a2_nsf_i + 1
         end
         give back {ok: no, value: nothing}
+    end
+
+    to _a2_native_stat_time_text(stat, names, label)
+        set a2_nstt_f to _a2_native_stat_field(stat, names)
+        if a2_nstt_f.ok is not yes then
+            give back {ok: yes, value: "absent", reason: ""}
+        end
+        if not _a2_is_finite_number(a2_nstt_f.value) then
+            give back {ok: no, value: "", reason: label + " timestamp metadata is malformed; refusing unverified native library path"}
+        end
+        set a2_nstt_text to ""
+        try
+            set a2_nstt_text to to_text(a2_nstt_f.value)
+        catch problem
+            give back {ok: no, value: "", reason: label + " timestamp metadata is malformed; refusing unverified native library path"}
+        end
+        give back {ok: yes, value: a2_nstt_text, reason: ""}
     end
 
     to _a2_native_trusted_stat(path_value, expected_kind, label)
@@ -503,7 +522,27 @@ module crypto_argon2
         if a2_nts_size_f.value is not math.floor(a2_nts_size_f.value) or a2_nts_size_f.value > 9007199254740991 then
             give back {ok: no, identity: nothing, reason: label + " size metadata is missing; refusing unverified native library path"}
         end
-        give back {ok: yes, identity: {dev: math.floor(a2_nts_dev_f.value), inode: math.floor(a2_nts_ino_f.value), size: math.floor(a2_nts_size_f.value), uid: math.floor(a2_nts_uid_f.value), mode: a2_nts_mode}, reason: ""}
+        // Timestamp metadata is part of the identity cache key when the host
+        // exposes it so same-inode/same-size in-place rewrites still
+        // invalidate immediately. Missing timestamp fields are recorded as an
+        // explicit stable marker rather than silently equating with changes.
+        set a2_nts_mtime_f to _a2_native_stat_time_text(a2_nts_stat, ["mtime", "st_mtime", "mtime_ms", "modified"], label)
+        if a2_nts_mtime_f.ok is not yes then
+            give back {ok: no, identity: nothing, reason: a2_nts_mtime_f.reason}
+        end
+        set a2_nts_mtime_ns_f to _a2_native_stat_time_text(a2_nts_stat, ["mtime_ns", "st_mtime_ns", "mtimeNs"], label)
+        if a2_nts_mtime_ns_f.ok is not yes then
+            give back {ok: no, identity: nothing, reason: a2_nts_mtime_ns_f.reason}
+        end
+        set a2_nts_ctime_f to _a2_native_stat_time_text(a2_nts_stat, ["ctime", "st_ctime", "ctime_ms", "changed"], label)
+        if a2_nts_ctime_f.ok is not yes then
+            give back {ok: no, identity: nothing, reason: a2_nts_ctime_f.reason}
+        end
+        set a2_nts_ctime_ns_f to _a2_native_stat_time_text(a2_nts_stat, ["ctime_ns", "st_ctime_ns", "ctimeNs"], label)
+        if a2_nts_ctime_ns_f.ok is not yes then
+            give back {ok: no, identity: nothing, reason: a2_nts_ctime_ns_f.reason}
+        end
+        give back {ok: yes, identity: {dev: math.floor(a2_nts_dev_f.value), inode: math.floor(a2_nts_ino_f.value), size: math.floor(a2_nts_size_f.value), uid: math.floor(a2_nts_uid_f.value), mode: a2_nts_mode, mtime: a2_nts_mtime_f.value, mtime_ns: a2_nts_mtime_ns_f.value, ctime: a2_nts_ctime_f.value, ctime_ns: a2_nts_ctime_ns_f.value}, reason: ""}
     end
 
     to _a2_native_identity_equal(left, right)
@@ -527,6 +566,18 @@ module crypto_argon2
                 give back no
             end
             if left.mode is not right.mode then
+                give back no
+            end
+            if left.mtime is not right.mtime then
+                give back no
+            end
+            if left.mtime_ns is not right.mtime_ns then
+                give back no
+            end
+            if left.ctime is not right.ctime then
+                give back no
+            end
+            if left.ctime_ns is not right.ctime_ns then
                 give back no
             end
         catch problem
@@ -623,7 +674,17 @@ module crypto_argon2
         if not is_text(a2_np_real) then
             give back {ok: no, path: nothing, identity: nothing, reason: "native library canonical path differs from the fixed candidate or is not trusted"}
         end
-        if a2_np_real is not candidate then
+        // On usrmerge hosts /lib is a symlink to /usr/lib, so a fixed /lib/
+        // candidate canonicalizes to the equivalent /usr/lib/ path. Admit
+        // only that exact one-to-one alias, never an arbitrary realpath.
+        set a2_np_real_matches to no
+        if a2_np_real is candidate then
+            set a2_np_real_matches to yes
+        end
+        if starts_with(candidate, "/lib/") and a2_np_real is "/usr" + candidate then
+            set a2_np_real_matches to yes
+        end
+        if a2_np_real_matches is not yes then
             give back {ok: no, path: nothing, identity: nothing, reason: "native library canonical path differs from the fixed candidate or is not trusted"}
         end
         if length(a2_np_real) < 2 then
@@ -720,7 +781,10 @@ module crypto_argon2
         try
             bridge.close(lib)
         catch problem
-            give back {ok: no, reason: "native backend handle close failed: " + _a2_error_message(problem)}
+            // A throwing close cannot prove the native handle was released;
+            // report the possible leak explicitly instead of silently
+            // discarding the handle as if cleanup succeeded.
+            give back {ok: no, reason: "native backend handle close failed; native handle may have leaked: " + _a2_error_message(problem)}
         end
         give back {ok: yes, reason: ""}
     end
@@ -837,6 +901,38 @@ module crypto_argon2
         give back {ok: no, lib: nothing, path: nothing, reason: a2_no_last}
     end
 
+    to _a2_native_kat_check(crypto_lib, argon_lib, type_num, expected_hash_hex, expected_encoded, probe_name)
+        // Independently pinned Argon2d/Argon2i/Argon2id KAT/ABI check used by
+        // both the status probe and the binding probe.
+        set a2_kc_probe to _a2_native_hash_core(crypto_lib, argon_lib, bytes.from_text("password"), bytes.from_text("saltsalt"), type_num, 8, 1, 1, 16, yes)
+        if hex.encode(a2_kc_probe.hash) is not expected_hash_hex then
+            give back {ok: no, reason: "native backend " + probe_name + " hash mismatch against RFC 9106 KAT/ABI expectation"}
+        end
+        if a2_kc_probe.encoded is not expected_encoded then
+            give back {ok: no, reason: "native backend " + probe_name + " encoded output mismatch against canonical PHC expectation"}
+        end
+        set a2_kc_meta to _a2_native_encoded_meta(a2_kc_probe.encoded)
+        if a2_kc_meta is nothing or a2_kc_meta.type is not type_num or a2_kc_meta.m_cost is not 8 or a2_kc_meta.t_cost is not 1 or a2_kc_meta.parallelism is not 1 or a2_kc_meta.tag_length is not 16 or a2_kc_meta.salt_length is not 8 then
+            give back {ok: no, reason: "native backend " + probe_name + " metadata inconsistent with requested parameters"}
+        end
+        set a2_kc_parts to text.split(a2_kc_probe.encoded, "$")
+        if length(a2_kc_parts) is not 6 then
+            give back {ok: no, reason: "native backend " + probe_name + " encoded output mismatch against canonical PHC expectation"}
+        end
+        set a2_kc_salt to _a2_native_phc_b64_decode(a2_kc_parts[4])
+        set a2_kc_tag to _a2_native_phc_b64_decode(a2_kc_parts[5])
+        if not is_list(a2_kc_salt) or not is_list(a2_kc_tag) then
+            give back {ok: no, reason: "native backend " + probe_name + " encoded output mismatch against canonical PHC expectation"}
+        end
+        if _a2_native_bytes_equal(a2_kc_salt, bytes.from_text("saltsalt")) is not yes then
+            give back {ok: no, reason: "native backend " + probe_name + " encoded salt does not match the requested salt"}
+        end
+        if _a2_native_bytes_equal(a2_kc_tag, a2_kc_probe.hash) is not yes then
+            give back {ok: no, reason: "native backend " + probe_name + " encoded tag does not match the returned raw hash"}
+        end
+        give back {ok: yes, reason: ""}
+    end
+
     to _a2_native_binding_probe(backend)
         import crypto_argon2_ffi_bridge to bridge
         // Cheap per-operation binding probe reusing the already-open handles:
@@ -852,33 +948,21 @@ module crypto_argon2
                 give back {ok: no, reason: "native binding probe returned non-text"}
             end
             // KAT/ABI + encoded-output + cleanse self-test required before any
-            // hardened production path may use the native binding.
-            set a2_nbp_kat to _a2_native_hash_core(backend.crypto, backend.argon, bytes.from_text("password"), bytes.from_text("saltsalt"), 2, 8, 1, 1, 16, yes)
-            if hex.encode(a2_nbp_kat.hash) is not "fa830f1085352b133cb1b059bb3e15b0" then
-                give back {ok: no, reason: "native backend binding probe hash mismatch against RFC 9106 KAT/ABI expectation"}
-            end
-            set a2_nbp_expected_encoded to "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA"
-            if a2_nbp_kat.encoded is not a2_nbp_expected_encoded then
-                give back {ok: no, reason: "native backend binding probe encoded output mismatch against canonical PHC expectation"}
-            end
-            set a2_nbp_meta to _a2_native_encoded_meta(a2_nbp_kat.encoded)
-            if a2_nbp_meta is nothing or a2_nbp_meta.type is not 2 or a2_nbp_meta.m_cost is not 8 or a2_nbp_meta.t_cost is not 1 or a2_nbp_meta.parallelism is not 1 or a2_nbp_meta.tag_length is not 16 or a2_nbp_meta.salt_length is not 8 then
-                give back {ok: no, reason: "native backend binding probe metadata inconsistent with requested parameters"}
-            end
-            set a2_nbp_parts to text.split(a2_nbp_kat.encoded, "$")
-            if length(a2_nbp_parts) is not 6 then
-                give back {ok: no, reason: "native backend binding probe encoded output mismatch against canonical PHC expectation"}
-            end
-            set a2_nbp_salt to _a2_native_phc_b64_decode(a2_nbp_parts[4])
-            set a2_nbp_tag to _a2_native_phc_b64_decode(a2_nbp_parts[5])
-            if not is_list(a2_nbp_salt) or not is_list(a2_nbp_tag) then
-                give back {ok: no, reason: "native backend binding probe encoded output mismatch against canonical PHC expectation"}
-            end
-            if _a2_native_bytes_equal(a2_nbp_salt, bytes.from_text("saltsalt")) is not yes then
-                give back {ok: no, reason: "native backend binding probe encoded salt does not match the requested salt"}
-            end
-            if _a2_native_bytes_equal(a2_nbp_tag, a2_nbp_kat.hash) is not yes then
-                give back {ok: no, reason: "native backend binding probe encoded tag does not match the returned raw hash"}
+            // hardened production path may use the native binding. Exercise
+            // all three RFC 9106 variants with independently pinned vectors.
+            set a2_nbp_variants to [
+                {type: 2, hash: "fa830f1085352b133cb1b059bb3e15b0", encoded: "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA"},
+                {type: 1, hash: "fd1bf8bfdb39718b1e062c085c122e7a", encoded: "$argon2i$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$/Rv4v9s5cYseBiwIXBIueg"},
+                {type: 0, hash: "8c7c3bb86182e8415e4604f3e5a81373", encoded: "$argon2d$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$jHw7uGGC6EFeRgTz5agTcw"}
+            ]
+            set a2_nbp_variant_i to 0
+            while a2_nbp_variant_i < length(a2_nbp_variants)
+                set a2_nbp_variant to a2_nbp_variants[a2_nbp_variant_i]
+                set a2_nbp_kat_check to _a2_native_kat_check(backend.crypto, backend.argon, a2_nbp_variant.type, a2_nbp_variant.hash, a2_nbp_variant.encoded, "binding probe")
+                if a2_nbp_kat_check.ok is not yes then
+                    give back {ok: no, reason: a2_nbp_kat_check.reason}
+                end
+                set a2_nbp_variant_i to a2_nbp_variant_i + 1
             end
             set a2_nbp_cleanse to _a2_native_probe_cleanse(backend.crypto)
             if a2_nbp_cleanse.ok is not yes then
@@ -887,6 +971,81 @@ module crypto_argon2
             give back {ok: yes, reason: ""}
         catch problem
             give back {ok: no, reason: _a2_error_message(problem)}
+        end
+    end
+
+    to _a2_native_recover_orphan_allocs(crypto_lib, expected_len, label)
+        import crypto_argon2_ffi_bridge to bridge
+        // Bridge allocation contract recovery: if an allocation wrapper throws
+        // after native allocation, the bridge retains the pointer in its
+        // orphan ledger. Cleanse the exact known allocation size and free it
+        // before propagating the failure.
+        set a2_nroa_list to nothing
+        try
+            set a2_nroa_list to bridge.take_orphan_allocs()
+        catch problem
+            give back {ok: no, reason: "native backend orphan allocation recovery failed: " + _a2_error_message(problem)}
+        end
+        if not is_list(a2_nroa_list) then
+            give back {ok: no, reason: "native backend orphan allocation report was malformed"}
+        end
+        set a2_nroa_reason to ""
+        set a2_nroa_i to 0
+        while a2_nroa_i < length(a2_nroa_list)
+            set a2_nroa_entry to a2_nroa_list[a2_nroa_i]
+            set a2_nroa_ptr to nothing
+            try
+                if is_record(a2_nroa_entry) then
+                    set a2_nroa_ptr to a2_nroa_entry.ptr
+                else
+                    if is_number(a2_nroa_entry) then
+                        set a2_nroa_ptr to a2_nroa_entry
+                    end
+                end
+            catch problem
+                set a2_nroa_ptr to nothing
+            end
+            if a2_nroa_ptr is not nothing then
+                try
+                    set a2_nroa_cleanup to _a2_native_cleanse_free(crypto_lib, a2_nroa_ptr, expected_len, label + " orphan cleanse")
+                    if a2_nroa_cleanup.ok is not yes then
+                        if a2_nroa_reason is "" then
+                            set a2_nroa_reason to a2_nroa_cleanup.reason
+                        else
+                            set a2_nroa_reason to a2_nroa_reason + "; " + a2_nroa_cleanup.reason
+                        end
+                    end
+                catch problem
+                    if a2_nroa_reason is "" then
+                        set a2_nroa_reason to "native backend orphan allocation cleanup failed: " + _a2_error_message(problem)
+                    else
+                        set a2_nroa_reason to a2_nroa_reason + "; native backend orphan allocation cleanup failed: " + _a2_error_message(problem)
+                    end
+                end
+            else
+                if a2_nroa_reason is "" then
+                    set a2_nroa_reason to "native backend orphan allocation entry was malformed"
+                end
+            end
+            set a2_nroa_i to a2_nroa_i + 1
+        end
+        if a2_nroa_reason is "" then
+            give back {ok: yes, reason: ""}
+        end
+        give back {ok: no, reason: a2_nroa_reason}
+    end
+
+    to _a2_native_alloc_call(crypto_lib, sym, signature, args, label, cleanse_len)
+        import crypto_argon2_ffi_bridge to bridge
+        try
+            give back bridge.alloc_call(sym, signature, args)
+        catch problem
+            set a2_nac_reason to "native backend " + label + " invocation unavailable: " + _a2_error_message(problem)
+            set a2_nac_recover to _a2_native_recover_orphan_allocs(crypto_lib, cleanse_len, label)
+            if a2_nac_recover.ok is not yes then
+                give back _a2_fail("native_backend_error", "native backend cleanup failed: " + a2_nac_recover.reason)
+            end
+            give back _a2_fail("native_backend_unavailable", a2_nac_reason)
         end
     end
 
@@ -904,7 +1063,7 @@ module crypto_argon2
         end
         set a2_na_size to math.floor(size)
         set a2_na_sym to _a2_native_symbol(crypto_lib, "CRYPTO_malloc")
-        set a2_na_ptr to _a2_native_call(a2_na_sym, "void*(long,char*,int)", [a2_na_size, "crypto_argon2", 0], label + " allocation")
+        set a2_na_ptr to _a2_native_alloc_call(crypto_lib, a2_na_sym, "void*(long,char*,int)", [a2_na_size, "crypto_argon2", 0], label + " allocation", a2_na_size)
         if a2_na_ptr is nothing then
             give back _a2_fail("native_backend_error", "native backend could not allocate " + label)
         end
@@ -967,12 +1126,27 @@ module crypto_argon2
     end
 
     to _a2_native_bytes_ptr(crypto_lib, data, label)
+        // Validate the complete byte transport before any FFI hex conversion
+        // so malformed lists, non-byte entries, or oversized inputs fail closed.
+        if not is_list(data) then
+            give back _a2_fail("native_backend_error", "native backend " + label + " transport must be a byte list")
+        end
+        if length(data) > _a2_native_max_alloc_bytes then
+            give back _a2_fail("native_backend_error", "native backend " + label + " transport exceeds the allocation cap")
+        end
         if length(data) is 0 then
             give back nothing
         end
+        set a2_nbp_i to 0
+        while a2_nbp_i < length(data)
+            if not _a2_native_is_byte(data[a2_nbp_i]) then
+                give back _a2_fail("native_backend_error", "native backend " + label + " transport contains a non-byte entry")
+            end
+            set a2_nbp_i to a2_nbp_i + 1
+        end
         set a2_nbp_sym to _a2_native_symbol(crypto_lib, "OPENSSL_hexstr2buf")
         set a2_nbp_hex to hex.encode(data)
-        set a2_nbp_ptr to _a2_native_call(a2_nbp_sym, "void*(char*,void*)", [a2_nbp_hex, nothing], label + " allocation")
+        set a2_nbp_ptr to _a2_native_alloc_call(crypto_lib, a2_nbp_sym, "void*(char*,void*)", [a2_nbp_hex, nothing], label + " allocation", length(data))
         if a2_nbp_ptr is nothing then
             give back _a2_fail("native_backend_error", "native backend could not allocate " + label)
         end
@@ -980,15 +1154,32 @@ module crypto_argon2
     end
 
     to _a2_native_ptr_bytes(crypto_lib, ptr, byte_length, label)
+        // Fail closed at the FFI boundary: null pointers, non-finite,
+        // fractional, zero/negative, or oversized hex-transport lengths must
+        // never reach OPENSSL_buf2hexstr or OPENSSL_cleanse.
+        if ptr is nothing then
+            give back _a2_fail("native_backend_error", "native backend rejected null " + label + " buffer")
+        end
+        if not _a2_is_finite_number(byte_length) then
+            give back _a2_fail("native_backend_error", "native backend rejected invalid " + label + " byte length")
+        end
+        if math.floor(byte_length) is not byte_length then
+            give back _a2_fail("native_backend_error", "native backend rejected fractional " + label + " byte length")
+        end
+        if byte_length < 1 or byte_length > math.floor(_a2_native_max_alloc_bytes / 3) then
+            give back _a2_fail("native_backend_error", "native backend rejected out-of-range " + label + " byte length")
+        end
+        set a2_npb_len to math.floor(byte_length)
         set a2_npb_sym to _a2_native_symbol(crypto_lib, "OPENSSL_buf2hexstr")
-        set a2_npb_ptr to _a2_native_call(a2_npb_sym, "void*(void*,long)", [ptr, byte_length], label + " hex export")
+        set a2_npb_ptr to _a2_native_alloc_call(crypto_lib, a2_npb_sym, "void*(void*,long)", [ptr, a2_npb_len], label + " hex export", a2_npb_len * 3)
         if a2_npb_ptr is nothing then
             give back _a2_fail("native_backend_error", "native backend could not export " + label)
         end
-        set a2_npb_hex_len to byte_length * 3 - 1
-        if a2_npb_hex_len < 0 then
-            set a2_npb_hex_len to 0
-        end
+        // OPENSSL_buf2hexstr allocates the canonical colon-separated string
+        // (3*N-1 characters) plus its NUL terminator, exactly 3*N bytes.
+        set a2_npb_hex_len to a2_npb_len * 3 - 1
+        set a2_npb_alloc_len to a2_npb_len * 3
+        set a2_npb_cleanse_len to a2_npb_alloc_len
         set a2_npb_holder to nothing
         set a2_npb_owned_ptr to a2_npb_ptr
         set a2_npb_transferred to no
@@ -1004,15 +1195,43 @@ module crypto_argon2
                     set a2_npb_failed to yes
                 else
                     set a2_npb_set0 to _a2_native_symbol(crypto_lib, "ASN1_STRING_set0")
-                    // Only mark ownership transferred after the native call
-                    // returns successfully. If the call or symbol binding
-                    // throws, this function still owns and frees the buffer.
-                    _a2_native_call(a2_npb_set0, "void(void*,void*,int)", [a2_npb_holder, a2_npb_owned_ptr, a2_npb_hex_len], label + " holder bind")
-                    set a2_npb_transferred to yes
+                    // Ownership transitions in native code. On a throwing call
+                    // determine whether the holder actually adopted the buffer
+                    // (post-call throw) via get0_data before cleanup; never free
+                    // the same buffer through both holder and CRYPTO_free.
+                    set a2_npb_set0_ok to no
+                    try
+                        set a2_npb_set0_ignored to _a2_native_call(a2_npb_set0, "void(void*,void*,int)", [a2_npb_holder, a2_npb_owned_ptr, a2_npb_hex_len], label + " holder bind")
+                        set a2_npb_set0_ok to yes
+                    catch a2_npb_set0_problem
+                        set a2_npb_failed to yes
+                    end
+                    if a2_npb_set0_ok is yes then
+                        set a2_npb_transferred to yes
+                    else
+                        set a2_npb_probe_get to nothing
+                        set a2_npb_probe_raw to nothing
+                        try
+                            set a2_npb_probe_get to _a2_native_symbol(crypto_lib, "ASN1_STRING_get0_data")
+                            set a2_npb_probe_raw to _a2_native_call(a2_npb_probe_get, "char*(void*)", [a2_npb_holder], label + " holder ownership probe")
+                        catch a2_npb_probe_problem
+                            set a2_npb_probe_raw to nothing
+                        end
+                        if is_text(a2_npb_probe_raw) then
+                            set a2_npb_transferred to yes
+                        end
+                    end
                     set a2_npb_get to _a2_native_symbol(crypto_lib, "ASN1_STRING_get0_data")
                     set a2_npb_raw to _a2_native_call(a2_npb_get, "char*(void*)", [a2_npb_holder], label + " hex read")
                     if is_text(a2_npb_raw) then
                         set a2_npb_text to a2_npb_raw
+                        // Always cleanse the exact known OPENSSL_buf2hexstr
+                        // allocation (3*N bytes: canonical colon hex plus
+                        // terminator), never a length derived from untrusted
+                        // observed output text. A short/empty/malformed
+                        // return is rejected, but its full allocation is still
+                        // cleansed before free.
+                        set a2_npb_cleanse_len to a2_npb_alloc_len
                     else
                         set a2_npb_failed to yes
                     end
@@ -1021,54 +1240,67 @@ module crypto_argon2
                 set a2_npb_failed to yes
             end
         finally
-            // Cleanse the reversible hex export buffer before any free path.
+            // Cleanse only the validated 3*N allocation (canonical colon hex
+            // plus terminator); a contiguous 2*N transport is rejected below
+            // and must never widen this cleanse.
             if a2_npb_owned_ptr is not nothing then
-                set a2_npb_cleanse_res to _a2_native_cleanse_only(crypto_lib, a2_npb_owned_ptr, a2_npb_hex_len + 1, label + " hex cleanse")
+                set a2_npb_cleanse_res to _a2_native_cleanse_only(crypto_lib, a2_npb_owned_ptr, a2_npb_cleanse_len, label + " hex cleanse")
                 if a2_npb_cleanse_res.ok is not yes then
                     set a2_npb_cleanup_failed to yes
                     set a2_npb_cleanup_reason to a2_npb_cleanse_res.reason
                 end
             end
-            // Release the holder. On success ASN1_STRING_free releases both
-            // holder and transferred buffer. If it throws, the holder did not
-            // take the buffer in the mock/host failure path, so explicitly
-            // free the transferred buffer and then the holder via CRYPTO_free
-            // to avoid either leaking or double-freeing.
             if a2_npb_holder is not nothing then
                 set a2_npb_holder_freed to no
+                set a2_npb_holder_free_unresolved to no
                 try
                     set a2_npb_free to _a2_native_symbol(crypto_lib, "ASN1_STRING_free")
                     set a2_npb_free_ignored to _a2_native_call(a2_npb_free, "void(void*)", [a2_npb_holder], label + " holder free")
                     set a2_npb_holder_freed to yes
                 catch problem
+                    // ASN1_STRING_free may have freed before throwing. Never
+                    // follow a throwing owner-free with manual frees of either
+                    // the holder or its transferred buffer: relinquish both
+                    // to avoid a double free and surface a hard cleanup
+                    // failure. If the buffer never transferred, only the
+                    // holder free is unresolved and the buffer is still ours.
+                    set a2_npb_holder_free_unresolved to yes
+                    if a2_npb_transferred is yes then
+                        set a2_npb_owned_ptr to nothing
+                    end
                     if a2_npb_cleanup_failed is not yes then
                         set a2_npb_cleanup_failed to yes
                         set a2_npb_cleanup_reason to "native backend " + label + " holder free failed: " + _a2_error_message(problem)
                     end
                 end
                 if a2_npb_holder_freed is yes then
+                    // Holder released; if it owned the buffer, that released
+                    // the buffer too, so drop our duplicate ownership.
                     if a2_npb_transferred is yes then
                         set a2_npb_owned_ptr to nothing
                     end
                     set a2_npb_holder to nothing
                 else
-                    if a2_npb_transferred is yes and a2_npb_owned_ptr is not nothing then
-                        set a2_npb_fallback_buf to _a2_native_free(crypto_lib, a2_npb_owned_ptr)
-                        if a2_npb_fallback_buf.ok is not yes and a2_npb_cleanup_failed is not yes then
-                            set a2_npb_cleanup_failed to yes
-                            set a2_npb_cleanup_reason to a2_npb_fallback_buf.reason
+                    if a2_npb_holder_free_unresolved is not yes then
+                        if a2_npb_transferred is yes and a2_npb_owned_ptr is not nothing then
+                            set a2_npb_fallback_buf to _a2_native_free(crypto_lib, a2_npb_owned_ptr)
+                            if a2_npb_fallback_buf.ok is not yes and a2_npb_cleanup_failed is not yes then
+                                set a2_npb_cleanup_failed to yes
+                                set a2_npb_cleanup_reason to a2_npb_fallback_buf.reason
+                            end
+                            set a2_npb_owned_ptr to nothing
                         end
-                        set a2_npb_owned_ptr to nothing
+                        set a2_npb_fallback_holder to _a2_native_free(crypto_lib, a2_npb_holder)
+                        if a2_npb_fallback_holder.ok is not yes and a2_npb_cleanup_failed is not yes then
+                            set a2_npb_cleanup_failed to yes
+                            set a2_npb_cleanup_reason to a2_npb_fallback_holder.reason
+                        end
+                        set a2_npb_holder to nothing
                     end
-                    set a2_npb_fallback_holder to _a2_native_free(crypto_lib, a2_npb_holder)
-                    if a2_npb_fallback_holder.ok is not yes and a2_npb_cleanup_failed is not yes then
-                        set a2_npb_cleanup_failed to yes
-                        set a2_npb_cleanup_reason to a2_npb_fallback_holder.reason
-                    end
-                    set a2_npb_holder to nothing
                 end
             end
-            // If ownership never transferred, release the original buffer.
+            // If ownership never transferred and the holder cleanup path did
+            // not already resolve it, release the original buffer exactly once.
             if a2_npb_transferred is not yes and a2_npb_owned_ptr is not nothing then
                 set a2_npb_free_res to _a2_native_free(crypto_lib, a2_npb_owned_ptr)
                 if a2_npb_free_res.ok is not yes and a2_npb_cleanup_failed is not yes then
@@ -1084,17 +1316,56 @@ module crypto_argon2
         if a2_npb_failed is yes then
             give back _a2_fail("native_backend_error", "native backend returned malformed " + label)
         end
-        set a2_npb_text to text.replace(lowercase(a2_npb_text), ":", "")
-        if length(a2_npb_text) is not byte_length * 2 then
+        if not is_text(a2_npb_text) then
+            give back _a2_fail("native_backend_error", "native backend returned malformed " + label + " hex")
+        end
+        // Strictly require OPENSSL_buf2hexstr's canonical colon-separated
+        // byte-pair layout (exact 3*N-1 characters). Arbitrary colon
+        // placement, contiguous alternate transport, non-ASCII, or embedded
+        // separators are malformed transport, not something to strip.
+        set a2_npb_norm to ""
+        set a2_npb_hex_ok to no
+        try
+            set a2_npb_text_len to length(a2_npb_text)
+            if a2_npb_text_len is a2_npb_len * 3 - 1 then
+                set a2_npb_hex_ok to yes
+                set a2_npb_j to 0
+                while a2_npb_j < a2_npb_len
+                    set a2_npb_pos to a2_npb_j * 3
+                    if a2_npb_j > 0 then
+                        set a2_npb_sep to text.slice(a2_npb_text, a2_npb_pos - 1, 1)
+                        if a2_npb_sep is not ":" then
+                            set a2_npb_hex_ok to no
+                            set a2_npb_j to a2_npb_len
+                        end
+                    end
+                    if a2_npb_j < a2_npb_len then
+                        set a2_npb_hi to text.slice(a2_npb_text, a2_npb_pos, 1)
+                        set a2_npb_lo to text.slice(a2_npb_text, a2_npb_pos + 1, 1)
+                        if is_text(a2_npb_hi) and is_text(a2_npb_lo) and length(a2_npb_hi) is 1 and length(a2_npb_lo) is 1 and contains("0123456789abcdefABCDEF", a2_npb_hi) and contains("0123456789abcdefABCDEF", a2_npb_lo) then
+                            set a2_npb_norm to a2_npb_norm + lowercase(a2_npb_hi) + lowercase(a2_npb_lo)
+                        else
+                            set a2_npb_hex_ok to no
+                            set a2_npb_j to a2_npb_len
+                        end
+                    end
+                    set a2_npb_j to a2_npb_j + 1
+                end
+            end
+        catch a2_npb_hex_problem
+            set a2_npb_hex_ok to no
+            set a2_npb_norm to ""
+        end
+        if a2_npb_hex_ok is not yes or length(a2_npb_norm) is not a2_npb_len * 2 then
             give back _a2_fail("native_backend_error", "native backend returned malformed " + label + " hex")
         end
         set a2_npb_out to nothing
         try
-            set a2_npb_out to hex.decode(a2_npb_text)
+            set a2_npb_out to hex.decode(a2_npb_norm)
         catch problem
             give back _a2_fail("native_backend_error", "native backend returned malformed " + label + " bytes")
         end
-        if not is_list(a2_npb_out) or length(a2_npb_out) is not byte_length then
+        if not is_list(a2_npb_out) or length(a2_npb_out) is not a2_npb_len then
             give back _a2_fail("native_backend_error", "native backend returned malformed " + label + " bytes")
         end
         set a2_npb_copy to []
@@ -1268,28 +1539,67 @@ module crypto_argon2
         give back {ok: no, reason: a2_npc_reason}
     end
 
-    to _a2_native_status()
-        import crypto_argon2_ffi_bridge to bridge
-        set a2_ns_token to nothing
-        try
-            set a2_ns_token to to_text(bridge.cache_token())
-        catch problem
-            set a2_ns_token to nothing
+    to _a2_native_identity_text(identity)
+        if not is_record(identity) then
+            give back "none"
         end
-        if a2_ns_token is not nothing and _a2_native_status_cache is not nothing then
-            try
-                if _a2_native_status_cache.token is a2_ns_token then
-                    give back _a2_native_status_cache.status
-                end
-            catch problem
-                set _a2_native_status_cache to nothing
+        try
+            give back to_text(identity.dev) + ":" + to_text(identity.inode) + ":" + to_text(identity.size) + ":" + to_text(identity.uid) + ":" + to_text(identity.mode) + ":" + to_text(identity.mtime) + ":" + to_text(identity.mtime_ns) + ":" + to_text(identity.ctime) + ":" + to_text(identity.ctime_ns)
+        catch problem
+            give back "malformed"
+        end
+    end
+
+    to _a2_native_candidates_identity_text(candidates)
+        set a2_ncit_out to ""
+        set a2_ncit_i to 0
+        while a2_ncit_i < length(candidates)
+            set a2_ncit_candidate to candidates[a2_ncit_i]
+            set a2_ncit_result to _a2_native_is_regular_path(a2_ncit_candidate)
+            set a2_ncit_out to a2_ncit_out + "|" + to_text(a2_ncit_candidate) + "=" + to_text(a2_ncit_result.ok)
+            if a2_ncit_result.ok is yes then
+                set a2_ncit_out to a2_ncit_out + "@" + to_text(a2_ncit_result.path) + "#" + _a2_native_identity_text(a2_ncit_result.identity)
+            else
+                set a2_ncit_out to a2_ncit_out + "!" + to_text(a2_ncit_result.reason)
+            end
+            set a2_ncit_i to a2_ncit_i + 1
+        end
+        give back a2_ncit_out
+    end
+
+    to _a2_native_status_identity_key()
+        import crypto_argon2_ffi_bridge to bridge
+        set a2_nsik_token to "unknown"
+        try
+            set a2_nsik_token to to_text(bridge.cache_token())
+        catch problem
+            set a2_nsik_token to "token-error"
+        end
+        // Validate every fixed candidate's lstat/realpath identity on each
+        // query; no FFI open or KAT runs on a cache hit.
+        set a2_nsik_crypto to _a2_native_candidates_identity_text(_a2_native_crypto_candidates)
+        set a2_nsik_argon to _a2_native_candidates_identity_text(_a2_native_argon2_candidates)
+        give back a2_nsik_token + "||" + a2_nsik_crypto + "||" + a2_nsik_argon
+    end
+
+    to _a2_native_status()
+        // Identity-keyed cache: path/realpath metadata (including mtime/ctime
+        // when exposed by the host), and the bridge token are revalidated on
+        // every call, so any library replacement, removal, or metadata edit
+        // invalidates immediately while repeated queries reuse the last
+        // successful probe without reopening libraries or rerunning KATs.
+        set a2_ns_key to _a2_native_status_identity_key()
+        if _a2_native_status_cache is not nothing then
+            if _a2_native_status_cache.key is a2_ns_key then
+                give back _a2_native_status_cache.status
             end
         end
+        // Never retain or revive a prior success snapshot across a failed
+        // probe, and never cache a failed/transient probe result.
+        set _a2_native_status_cache to nothing
         set a2_ns_status to _a2_native_status_probe()
-        if a2_ns_token is not nothing then
-            set _a2_native_status_cache to {token: a2_ns_token, status: a2_ns_status}
-        else
-            set _a2_native_status_cache to nothing
+        if a2_ns_status.available is yes then
+            set _a2_native_status_cache to {key: a2_ns_key, status: a2_ns_status}
         end
         give back a2_ns_status
     end
@@ -1331,35 +1641,38 @@ module crypto_argon2
             end
             give back a2_nst_out
         end
-        set a2_nst_out.library to a2_nst_argon.path
-        set a2_nst_probe_error to ""
-        set a2_nst_probe_completed to no
         try
+            set a2_nst_out.library to a2_nst_argon.path
+            set a2_nst_probe_error to ""
+            set a2_nst_probe_completed to no
             try
-                set a2_nst_probe to _a2_native_hash_core(a2_nst_crypto.lib, a2_nst_argon.lib, bytes.from_text("password"), bytes.from_text("saltsalt"), 2, 8, 1, 1, 16, yes)
-                set a2_nst_hash_hex to hex.encode(a2_nst_probe.hash)
-                set a2_nst_expected_hash to "fa830f1085352b133cb1b059bb3e15b0"
-                set a2_nst_expected_encoded to "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA"
-                if a2_nst_hash_hex is not a2_nst_expected_hash then
-                    set a2_nst_out.reason to "native backend probe hash mismatch against RFC 9106 KAT/ABI expectation"
-                else
-                    if a2_nst_probe.encoded is not a2_nst_expected_encoded then
-                        set a2_nst_out.reason to "native backend probe encoded output mismatch against canonical PHC expectation"
+                set a2_nst_variants to [
+                    {type: 2, hash: "fa830f1085352b133cb1b059bb3e15b0", encoded: "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA"},
+                    {type: 1, hash: "fd1bf8bfdb39718b1e062c085c122e7a", encoded: "$argon2i$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$/Rv4v9s5cYseBiwIXBIueg"},
+                    {type: 0, hash: "8c7c3bb86182e8415e4604f3e5a81373", encoded: "$argon2d$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$jHw7uGGC6EFeRgTz5agTcw"}
+                ]
+                set a2_nst_variant_i to 0
+                set a2_nst_kat_ok to yes
+                while a2_nst_variant_i < length(a2_nst_variants)
+                    set a2_nst_variant to a2_nst_variants[a2_nst_variant_i]
+                    set a2_nst_kat_check to _a2_native_kat_check(a2_nst_crypto.lib, a2_nst_argon.lib, a2_nst_variant.type, a2_nst_variant.hash, a2_nst_variant.encoded, "probe")
+                    if a2_nst_kat_check.ok is not yes then
+                        set a2_nst_kat_ok to no
+                        set a2_nst_out.reason to a2_nst_kat_check.reason
+                        set a2_nst_variant_i to length(a2_nst_variants)
                     else
-                        set a2_nst_meta to _a2_native_encoded_meta(a2_nst_probe.encoded)
-                        if a2_nst_meta is nothing or a2_nst_meta.type is not 2 or a2_nst_meta.m_cost is not 8 or a2_nst_meta.t_cost is not 1 or a2_nst_meta.parallelism is not 1 or a2_nst_meta.tag_length is not 16 or a2_nst_meta.salt_length is not 8 then
-                            set a2_nst_out.reason to "native backend probe metadata inconsistent with requested parameters"
-                        else
-                            set a2_nst_cleanse_probe to _a2_native_probe_cleanse(a2_nst_crypto.lib)
-                            if a2_nst_cleanse_probe.ok is not yes then
-                                set a2_nst_out.reason to "native backend cleanse probe failed: " + a2_nst_cleanse_probe.reason
-                            else
-                                set a2_nst_out.available to yes
-                                set a2_nst_out.native_temporary_cleansing to yes
-                                set a2_nst_out.native_invocation to yes
-                                set a2_nst_out.reason to ""
-                            end
-                        end
+                        set a2_nst_variant_i to a2_nst_variant_i + 1
+                    end
+                end
+                if a2_nst_kat_ok is yes then
+                    set a2_nst_cleanse_probe to _a2_native_probe_cleanse(a2_nst_crypto.lib)
+                    if a2_nst_cleanse_probe.ok is not yes then
+                        set a2_nst_out.reason to "native backend cleanse probe failed: " + a2_nst_cleanse_probe.reason
+                    else
+                        set a2_nst_out.available to yes
+                        set a2_nst_out.native_temporary_cleansing to yes
+                        set a2_nst_out.native_invocation to yes
+                        set a2_nst_out.reason to ""
                     end
                 end
                 set a2_nst_probe_completed to yes
@@ -1407,7 +1720,7 @@ module crypto_argon2
             end
             set a2_nd_status to _a2_native_text_bytes_status(value, label, maximum, "bad_parameter", yes)
             if a2_nd_status.ok is not yes then
-                if a2_nd_status.error_code is "bad_type" then
+                if a2_nd_status.reason_code is "invalid_text" or a2_nd_status.reason_code is "bad_type" then
                     give back _a2_fail("bad_parameter", label + " is not valid UTF-8 text")
                 end
                 give back _a2_fail("bad_parameter", label + " exceeds the maximum byte length of " + to_text(maximum))
@@ -1975,6 +2288,15 @@ module crypto_argon2
             capability_marker_class: "accidental-use-marker-not-security-isolation",
             capability_unforgeable: no,
             capability_consumer_bound: no,
+            native_diagnostic_probes: [
+                "argon2_native_path_probe",
+                "argon2_native_verify_probe"
+            ],
+            native_diagnostic_probes_capability_gated: yes,
+            native_diagnostic_probes_require_per_call_capability: yes,
+            native_diagnostic_probes_require_hardened_contract_check: yes,
+            native_diagnostic_probes_bypass_production_boundary: no,
+            native_diagnostic_probe_scope: "non-production-test-vector-only",
             production_entry_points_fail_closed: yes,
             production_entry_points: [
                 "argon2_production_hash",
@@ -2444,16 +2766,40 @@ module crypto_argon2
         }
     end
 
-    to argon2_native_path_probe(candidate)
-        // Non-production diagnostic hook for exercising native path trust
-        // rejection branches without enabling any production entry point.
+    to _a2_native_require_probe_capability(capability)
+        // Diagnostic native probes are never exposed as ambient production
+        // oracles: every call requires a structurally valid per-call
+        // non-production capability and rejects any capability that claims
+        // production readiness or the unmet hardened contract.
+        set a2_nrpc_valid to no
+        if is_record(capability) then
+            try
+                if capability.ok is yes and capability.kind is "crypto_argon2_non_production_capability" and capability.version is 1 and capability.scope is "non-production-test-vector-only" and capability.opted_in is yes and capability.explicit_non_production_opt_in is yes and capability.per_call_capability is yes and capability.process_global is no and capability.production_api is no and capability.production_ready is no and _a2_production_hardened_contract_met is not yes then
+                    set a2_nrpc_valid to yes
+                end
+            catch problem
+                set a2_nrpc_valid to no
+            end
+        end
+        if a2_nrpc_valid is not yes then
+            give back _a2_fail("non_production_opt_in_required", "native diagnostic probes require a valid per-call non-production capability and remain outside the fail-closed production hardened contract")
+        end
+        give back yes
+    end
+
+    to argon2_native_path_probe(candidate, capability)
+        // Capability-gated non-production diagnostic hook for exercising
+        // native path trust rejection branches without enabling production.
+        set a2_npp_gate to _a2_native_require_probe_capability(capability)
         give back _a2_native_is_regular_path(candidate)
     end
 
-    to argon2_native_verify_probe(password, encoded, expected_type)
-        // Non-production diagnostic hook: exercises the native verify core
-        // (marshaling, return-code mapping, and password-buffer cleanup)
-        // while production-named verification remains fail-closed.
+    to argon2_native_verify_probe(password, encoded, expected_type, capability)
+        // Capability-gated non-production diagnostic hook: exercises the
+        // native verify core (marshaling, return-code mapping, and
+        // password-buffer cleanup) while production verification stays
+        // fail-closed.
+        set a2_nvp_gate to _a2_native_require_probe_capability(capability)
         set a2_nvp_type to _a2_native_type(expected_type)
         set a2_nvp_encoded_status to _a2_native_strict_ascii_bytes(encoded, _a2_max_encoded_length)
         if a2_nvp_encoded_status.ok is not yes then

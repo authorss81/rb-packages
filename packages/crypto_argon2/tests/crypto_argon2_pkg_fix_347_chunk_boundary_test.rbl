@@ -112,3 +112,149 @@ test "malformed/lone-surrogate and multibyte chunk boundaries cover both modules
         expect support_rejected to be yes
     end
 end
+
+test "deployed native transport handles embedded NUL, malformed bytes, and max caps"
+    import crypto_argon2 to F
+    import crypto_argon2_ffi_bridge to B
+    import crypto_argon2_non_production to A
+    set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
+    to a2_347c_repeat_ascii(chunk, count)
+        set out to ""
+        set block to chunk
+        set remaining to count
+        while remaining > 0
+            if remaining % 2 is 1 then
+                set out to out + block
+            end
+            set remaining to math.floor(remaining / 2)
+            if remaining > 0 then
+                set block to block + block
+            end
+        end
+        give back out
+    end
+    set kat_encoded to "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA"
+    try
+        // Embedded NUL and malformed UTF-8 byte sequences survive byte-list
+        // and text transport exactly to the native FFI boundary without
+        // truncation, NUL stripping, or replacement.
+        set selected to B.test_set_scenario("kat")
+        expect selected to be yes
+        set set_rc to B.test_set_verify_rc(0)
+        expect set_rc to be yes
+        set pwd_list to [112, 0, 115, 115, 119, 111, 114, 100, 0, 255]
+        expect F.argon2_native_verify_probe(pwd_list, kat_encoded, 2, cap) to be yes
+        set summary to B.test_summary()
+        expect summary.verify_count to be 1
+        expect summary.last_verify_password_len to be 10
+        expect summary.last_verify_password_hex to be hex.encode(pwd_list)
+        expect summary.live_count to be 0
+        expect summary.free_count to be summary.alloc_count
+        expect summary.close_count to be summary.open_count
+
+        set selected to B.test_set_scenario("kat")
+        expect selected to be yes
+        set set_rc to B.test_set_verify_rc(0)
+        set pwd_text to "pass" + bytes.text([0]) + "word"
+        expect F.argon2_native_verify_probe(pwd_text, kat_encoded, 2, cap) to be yes
+        set summary to B.test_summary()
+        expect summary.verify_count to be 1
+        expect summary.last_verify_password_len to be 9
+        expect summary.last_verify_password_hex to be hex.encode(bytes.from_text(pwd_text))
+        expect summary.live_count to be 0
+        expect summary.free_count to be summary.alloc_count
+
+        set selected to B.test_set_scenario("kat")
+        expect selected to be yes
+        set set_rc to B.test_set_verify_rc(0)
+        set malformed_list to [237, 160, 128, 0, 255]
+        expect F.argon2_native_verify_probe(malformed_list, kat_encoded, 2, cap) to be yes
+        set summary to B.test_summary()
+        expect summary.last_verify_password_len to be 5
+        expect summary.last_verify_password_hex to be hex.encode(malformed_list)
+        expect summary.live_count to be 0
+        expect summary.free_count to be summary.alloc_count
+
+        // Exact 65536-byte password cap is accepted through chunked text
+        // conversion; one byte over is rejected before any FFI call.
+        set exact_password to a2_347c_repeat_ascii("a", 65536)
+        expect length(bytes.from_text(exact_password)) to be 65536
+        set selected to B.test_set_scenario("kat")
+        expect selected to be yes
+        set set_rc to B.test_set_verify_rc(0)
+        expect F.argon2_native_verify_probe(exact_password, kat_encoded, 2, cap) to be yes
+        set summary to B.test_summary()
+        expect summary.verify_count to be 1
+        expect summary.last_verify_password_len to be 65536
+        expect summary.live_count to be 0
+        expect summary.free_count to be summary.alloc_count
+        expect summary.close_count to be summary.open_count
+
+        set selected to B.test_set_scenario("kat")
+        expect selected to be yes
+        set raised to 0
+        try
+            set ignored to F.argon2_native_verify_probe(exact_password + "a", kat_encoded, 2, cap)
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_argon2: bad_parameter:") to be yes
+            expect contains(problem.message, "exceeds the maximum byte length of 65536") to be yes
+            set raised to raised + 1
+        end
+        expect raised to be 1
+        set rejected_summary to B.test_summary()
+        expect rejected_summary.verify_count to be 0
+        expect rejected_summary.open_count to be 0
+
+        // Invalid byte lists and non-byte/non-list password types fail closed
+        // before opening libraries or binding symbols.
+        set selected to B.test_set_scenario("kat")
+        expect selected to be yes
+        for each bad_password in [[1, 256], [1, -1], [1, 1.5], [1, "a"], [1, nothing], [1, yes], nothing, 7, yes, {}]
+            set raised to 0
+            try
+                set ignored to F.argon2_native_verify_probe(bad_password, kat_encoded, 2, cap)
+            catch error of Runtime problem
+                expect contains(problem.message, "crypto_argon2:") to be yes
+                set raised to raised + 1
+            end
+            expect raised to be 1
+        end
+        set bad_summary to B.test_summary()
+        expect bad_summary.verify_count to be 0
+        expect bad_summary.open_count to be 0
+        expect bad_summary.live_count to be 0
+
+        // Strict-ASCII encoded transport rejects embedded NUL, controls,
+        // non-ASCII, and over-cap PHC text before FFI. Exact 16384-byte ASCII
+        // passes transport then fails metadata deterministically without FFI.
+        set selected to B.test_set_scenario("kat")
+        expect selected to be yes
+        set exact_encoded to a2_347c_repeat_ascii("a", 16384)
+        expect length(bytes.from_text(exact_encoded)) to be 16384
+        expect F.argon2_native_verify_probe("password", exact_encoded, 2, cap) to be no
+        for each bad_encoded in [
+            kat_encoded + bytes.text([0]),
+            kat_encoded + "\n",
+            kat_encoded + "\t",
+            kat_encoded + "é",
+            a2_347c_repeat_ascii("a", 16385)
+        ]
+            set raised to 0
+            try
+                set ignored to F.argon2_native_verify_probe("password", bad_encoded, 2, cap)
+            catch error of Runtime problem
+                expect contains(problem.message, "crypto_argon2: bad_parameter:") to be yes
+                expect contains(problem.message, "bounded printable ASCII text") to be yes
+                set raised to raised + 1
+            end
+            expect raised to be 1
+        end
+        set encoded_summary to B.test_summary()
+        expect encoded_summary.verify_count to be 0
+        expect encoded_summary.open_count to be 0
+        expect encoded_summary.live_count to be 0
+    finally
+        set reset to B.test_set_scenario("real")
+        expect reset to be yes
+    end
+end
