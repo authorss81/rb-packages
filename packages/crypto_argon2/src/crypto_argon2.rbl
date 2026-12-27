@@ -247,11 +247,11 @@ module crypto_argon2
         // unbounded transient allocation, and verifies bytes.text(bytes) is
         // the exact input slice so lossy/replacement hosts fail closed.
         if not is_text(value) then
-            give back {ok: no, bytes: [], length: 0, error_code: "bad_type", error: label + " must be text"}
+            give back {ok: no, bytes: [], length: 0, reason_code: "bad_type", error_code: "bad_type", error: label + " must be text"}
         end
         set a2_ntbs_cp_len to length(value)
         if a2_ntbs_cp_len > maximum then
-            give back {ok: no, bytes: [], length: 0, error_code: too_long_code, error: label + " exceeds the maximum length of " + to_text(maximum) + " bytes"}
+            give back {ok: no, bytes: [], length: 0, reason_code: "too_long", error_code: too_long_code, error: label + " exceeds the maximum length of " + to_text(maximum) + " bytes"}
         end
         if a2_ntbs_cp_len * 4 <= maximum then
             set a2_ntbs_fast_bytes to nothing
@@ -268,15 +268,15 @@ module crypto_argon2
                 set a2_ntbs_fast_ok to no
             end
             if a2_ntbs_fast_ok is not yes or not is_list(a2_ntbs_fast_bytes) then
-                give back {ok: no, bytes: [], length: 0, error_code: "bad_type", error: label + " must be valid UTF-8 text"}
+                give back {ok: no, bytes: [], length: 0, reason_code: "invalid_text", error_code: "bad_type", error: label + " must be valid UTF-8 text"}
             end
             if length(a2_ntbs_fast_bytes) > maximum then
-                give back {ok: no, bytes: [], length: 0, error_code: too_long_code, error: label + " exceeds the maximum length of " + to_text(maximum) + " bytes"}
+                give back {ok: no, bytes: [], length: 0, reason_code: "too_long", error_code: too_long_code, error: label + " exceeds the maximum length of " + to_text(maximum) + " bytes"}
             end
             if keep_bytes is yes then
-                give back {ok: yes, bytes: a2_ntbs_fast_bytes, length: length(a2_ntbs_fast_bytes), error_code: "", error: ""}
+                give back {ok: yes, bytes: a2_ntbs_fast_bytes, length: length(a2_ntbs_fast_bytes), reason_code: "none", error_code: "", error: ""}
             end
-            give back {ok: yes, bytes: [], length: length(a2_ntbs_fast_bytes), error_code: "", error: ""}
+            give back {ok: yes, bytes: [], length: length(a2_ntbs_fast_bytes), reason_code: "none", error_code: "", error: ""}
         end
         set a2_ntbs_chunk_limit to 8192
         set a2_ntbs_cap_chunk to math.floor(maximum / 4)
@@ -327,11 +327,11 @@ module crypto_argon2
                 end
             end
             if a2_ntbs_chunk_bytes is nothing then
-                give back {ok: no, bytes: [], length: 0, error_code: "bad_type", error: label + " must be valid UTF-8 text"}
+                give back {ok: no, bytes: [], length: 0, reason_code: "invalid_text", error_code: "bad_type", error: label + " must be valid UTF-8 text"}
             end
             set a2_ntbs_total to a2_ntbs_total + length(a2_ntbs_chunk_bytes)
             if a2_ntbs_total > maximum then
-                give back {ok: no, bytes: [], length: 0, error_code: too_long_code, error: label + " exceeds the maximum length of " + to_text(maximum) + " bytes"}
+                give back {ok: no, bytes: [], length: 0, reason_code: "too_long", error_code: too_long_code, error: label + " exceeds the maximum length of " + to_text(maximum) + " bytes"}
             end
             if keep_bytes is yes then
                 set a2_ntbs_j to 0
@@ -342,7 +342,7 @@ module crypto_argon2
             end
             set a2_ntbs_i to a2_ntbs_i + a2_ntbs_chunk_len
         end
-        give back {ok: yes, bytes: a2_ntbs_out, length: a2_ntbs_total, error_code: "", error: ""}
+        give back {ok: yes, bytes: a2_ntbs_out, length: a2_ntbs_total, reason_code: "none", error_code: "", error: ""}
     end
 
     to _a2_native_strict_ascii_bytes(value, maximum)
@@ -358,7 +358,7 @@ module crypto_argon2
         end
         set a2_sa_status to _a2_native_text_bytes_status(value, "value", maximum, "bad_parameter", yes)
         if a2_sa_status.ok is not yes then
-            if a2_sa_status.error_code is "bad_parameter" and contains(a2_sa_status.error, "exceeds the maximum") then
+            if a2_sa_status.reason_code is "too_long" then
                 give back {ok: no, bytes: [], reason: "value byte length exceeds the maximum of " + to_text(maximum)}
             end
             give back {ok: no, bytes: [], reason: "value is not valid UTF-8 text"}
@@ -1084,13 +1084,77 @@ module crypto_argon2
         if a2_npb_failed is yes then
             give back _a2_fail("native_backend_error", "native backend returned malformed " + label)
         end
-        set a2_npb_text to text.replace(lowercase(a2_npb_text), ":", "")
-        if length(a2_npb_text) is not byte_length * 2 then
+        // Strictly validate the native hex export before normalization:
+        // accept only exact contiguous 2*N hex characters (mock/alternate
+        // transports) or exact colon-separated byte pairs (OpenSSL
+        // OPENSSL_buf2hexstr canonical 3*N-1 layout). Arbitrary colon placement,
+        // non-ASCII, or embedded separators are malformed transport, not
+        // something to silently strip.
+        if not is_text(a2_npb_text) then
+            give back _a2_fail("native_backend_error", "native backend returned malformed " + label + " hex")
+        end
+        set a2_npb_norm to ""
+        set a2_npb_hex_ok to no
+        try
+            set a2_npb_text_len to length(a2_npb_text)
+            if byte_length is 0 then
+                if a2_npb_text_len is 0 then
+                    set a2_npb_hex_ok to yes
+                end
+            else
+                if a2_npb_text_len is byte_length * 2 then
+                    // Contiguous strict ASCII hex.
+                    set a2_npb_hex_ok to yes
+                    set a2_npb_j to 0
+                    while a2_npb_j < a2_npb_text_len
+                        set a2_npb_ch to text.slice(a2_npb_text, a2_npb_j, 1)
+                        if is_text(a2_npb_ch) and length(a2_npb_ch) is 1 and contains("0123456789abcdefABCDEF", a2_npb_ch) then
+                            set a2_npb_norm to a2_npb_norm + lowercase(a2_npb_ch)
+                        else
+                            set a2_npb_hex_ok to no
+                            set a2_npb_j to a2_npb_text_len
+                        end
+                        set a2_npb_j to a2_npb_j + 1
+                    end
+                else
+                    if a2_npb_text_len is byte_length * 3 - 1 then
+                        // Canonical colon-separated byte-pair hex.
+                        set a2_npb_hex_ok to yes
+                        set a2_npb_j to 0
+                        while a2_npb_j < byte_length
+                            set a2_npb_pos to a2_npb_j * 3
+                            if a2_npb_j > 0 then
+                                set a2_npb_sep to text.slice(a2_npb_text, a2_npb_pos - 1, 1)
+                                if a2_npb_sep is not ":" then
+                                    set a2_npb_hex_ok to no
+                                    set a2_npb_j to byte_length
+                                end
+                            end
+                            if a2_npb_j < byte_length then
+                                set a2_npb_hi to text.slice(a2_npb_text, a2_npb_pos, 1)
+                                set a2_npb_lo to text.slice(a2_npb_text, a2_npb_pos + 1, 1)
+                                if is_text(a2_npb_hi) and is_text(a2_npb_lo) and length(a2_npb_hi) is 1 and length(a2_npb_lo) is 1 and contains("0123456789abcdefABCDEF", a2_npb_hi) and contains("0123456789abcdefABCDEF", a2_npb_lo) then
+                                    set a2_npb_norm to a2_npb_norm + lowercase(a2_npb_hi) + lowercase(a2_npb_lo)
+                                else
+                                    set a2_npb_hex_ok to no
+                                    set a2_npb_j to byte_length
+                                end
+                            end
+                            set a2_npb_j to a2_npb_j + 1
+                        end
+                    end
+                end
+            end
+        catch a2_npb_hex_problem
+            set a2_npb_hex_ok to no
+            set a2_npb_norm to ""
+        end
+        if a2_npb_hex_ok is not yes or length(a2_npb_norm) is not byte_length * 2 then
             give back _a2_fail("native_backend_error", "native backend returned malformed " + label + " hex")
         end
         set a2_npb_out to nothing
         try
-            set a2_npb_out to hex.decode(a2_npb_text)
+            set a2_npb_out to hex.decode(a2_npb_norm)
         catch problem
             give back _a2_fail("native_backend_error", "native backend returned malformed " + label + " bytes")
         end
@@ -1331,10 +1395,10 @@ module crypto_argon2
             end
             give back a2_nst_out
         end
-        set a2_nst_out.library to a2_nst_argon.path
-        set a2_nst_probe_error to ""
-        set a2_nst_probe_completed to no
         try
+            set a2_nst_out.library to a2_nst_argon.path
+            set a2_nst_probe_error to ""
+            set a2_nst_probe_completed to no
             try
                 set a2_nst_probe to _a2_native_hash_core(a2_nst_crypto.lib, a2_nst_argon.lib, bytes.from_text("password"), bytes.from_text("saltsalt"), 2, 8, 1, 1, 16, yes)
                 set a2_nst_hash_hex to hex.encode(a2_nst_probe.hash)
@@ -1407,7 +1471,7 @@ module crypto_argon2
             end
             set a2_nd_status to _a2_native_text_bytes_status(value, label, maximum, "bad_parameter", yes)
             if a2_nd_status.ok is not yes then
-                if a2_nd_status.error_code is "bad_type" then
+                if a2_nd_status.reason_code is "invalid_text" or a2_nd_status.reason_code is "bad_type" then
                     give back _a2_fail("bad_parameter", label + " is not valid UTF-8 text")
                 end
                 give back _a2_fail("bad_parameter", label + " exceeds the maximum byte length of " + to_text(maximum))
