@@ -309,16 +309,27 @@ test "web_router: add_route rejects malformed routers"
     expect caught to be yes
 end
 
-test "web_router: split_segments normalizes empty and repeated separators"
+test "web_router: split_segments requires strict origin-form paths"
     import web_router as R
-    expect R.split_segments("") to be []
     expect R.split_segments("/") to be []
-    expect R.split_segments("///") to be []
-    expect R.split_segments("a") to be ["a"]
     expect R.split_segments("/a") to be ["a"]
     expect R.split_segments("/a/b") to be ["a", "b"]
-    expect R.split_segments("a/b/") to be ["a", "b"]
-    expect R.split_segments("/a//b///c") to be ["a", "b", "c"]
+
+    to wr_split_rejected(value)
+        try
+            R.split_segments(value)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
+        end
+        give back no
+    end
+    expect wr_split_rejected("") to be yes
+    expect wr_split_rejected("///") to be yes
+    expect wr_split_rejected("a") to be yes
+    expect wr_split_rejected("a/b") to be yes
+    expect wr_split_rejected("/a/") to be yes
+    expect wr_split_rejected("//a") to be yes
+    expect wr_split_rejected("/a//b") to be yes
 end
 
 test "web_router: split_segments rejects dot segments and preserves encoded text"
@@ -456,20 +467,25 @@ test "web_router: match_route handles optional trailing parameters"
     expect missing.params.id is nothing to be yes
 end
 
-test "web_router: match_route normalizes trailing and duplicate slashes"
+test "web_router: match_route rejects trailing duplicate and relative targets"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/a/b/", "ab")
     expect R.match_route(router, "GET", "/a/b").matched to be yes
-    expect R.match_route(router, "GET", "/a/b/").matched to be yes
-    expect R.match_route(router, "GET", "//a//b//").matched to be yes
-end
 
-test "web_router: match_route accepts paths without a leading slash"
-    import web_router as R
-    set router to R.new_router()
-    set router to R.add_route(router, "GET", "/a/b", "ab")
-    expect R.match_route(router, "GET", "a/b").matched to be yes
+    to wr_match_rejected(value)
+        try
+            R.match_route(router, "GET", value)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
+        end
+        give back no
+    end
+    expect wr_match_rejected("/a/b/") to be yes
+    expect wr_match_rejected("//a//b//") to be yes
+    expect wr_match_rejected("/a//b") to be yes
+    expect wr_match_rejected("a/b") to be yes
+    expect wr_match_rejected("") to be yes
 end
 
 test "web_router: match_route ignores query strings and fragments"
@@ -637,12 +653,20 @@ test "web_router: custom methods are not promoted by method-looking paths"
     set router to R.add_route(router, "GET", "/BREW", "get-brew")
     set router to R.add_route(router, "BREW", "/GET", "brew-get")
 
-    set positional to R.match_route(router, "BREW", "GET")
+    set positional to R.match_route(router, "BREW", "/GET")
     expect positional.matched to be yes
     expect positional.handler to be "brew-get"
     expect positional.method to be "BREW"
     expect positional.path to be "/GET"
     expect positional.route_method to be "BREW"
+
+    set relative_message to ""
+    try
+        R.match_route(router, "BREW", "GET")
+    catch error of Runtime failure
+        set relative_message to failure.message
+    end
+    expect text.contains(relative_message, "web_router:") to be yes
 
     set swap_message to ""
     try
@@ -661,10 +685,17 @@ test "web_router: a custom method token cannot borrow a GET route"
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/BREW", "get-brew")
 
-    set result to R.match_route(router, "BREW", "GET")
+    set result to R.match_route(router, "BREW", "/GET")
     expect result.matched to be no
     expect result.status to be 404
-    expect R.method_allowed(router, "BREW", "GET") to be no
+    set relative_rejected to no
+    try
+        R.match_route(router, "BREW", "GET")
+    catch error of Runtime failure
+        set relative_rejected to text.contains(failure.message, "web_router:")
+    end
+    expect relative_rejected to be yes
+    expect R.method_allowed(router, "BREW", "/GET") to be no
     expect R.method_allowed(router, "GET", "/BREW") to be yes
 end
 
@@ -853,13 +884,20 @@ test "web_router: wildcard method routes allow arbitrary methods"
     expect R.allowed_methods(router, "/open") to be ["*"]
 end
 
-test "web_router: a query-only request path matches the root route"
+test "web_router: an origin-form query-only request path matches the root route"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/", "home")
-    set result to R.match_route(router, "GET", "?page=2")
+    set result to R.match_route(router, "GET", "/?page=2")
     expect result.matched to be yes
     expect result.path to be "/"
+    set rejected to no
+    try
+        R.match_route(router, "GET", "?page=2")
+    catch error of Runtime failure
+        set rejected to text.contains(failure.message, "web_router:")
+    end
+    expect rejected to be yes
 end
 
 test "web_router: split_segments leaves a query string attached to the segment"
@@ -867,36 +905,41 @@ test "web_router: split_segments leaves a query string attached to the segment"
     expect R.split_segments("/a?x=1") to be ["a?x=1"]
 end
 
-test "web_router: invalid percent-encoded UTF-8 stays literal instead of raising"
+test "web_router: invalid percent-encoded UTF-8 is rejected"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:value", "f")
-    expect R.match_route(router, "GET", "/f/%FF").params.value to be "%FF"
-    expect R.match_route(router, "GET", "/f/%C3").params.value to be "%C3"
-    expect R.match_route(router, "GET", "/f/%80").params.value to be "%80"
-    expect R.match_route(router, "GET", "/f/%C3%28").params.value to be "%C3("
+    for each malformed in ["%FF", "%C3", "%80", "%C3%28", "%FE", "%F8%80%80%80"]
+        set message to ""
+        try
+            R.match_route(router, "GET", "/f/" + malformed)
+        catch error of Runtime failure
+            set message to failure.message
+        end
+        expect text.contains(message, "web_router:") to be yes
+        expect text.contains(message, "percent-encoded UTF-8") to be yes
+    end
     expect R.match_route(router, "GET", "/f/%F0%9F%92%A9").params.value to be "💩"
 end
 
-test "web_router: percent-encoded NUL is sanitized in every capture kind"
+test "web_router: percent-encoded NUL is rejected in every capture kind"
     import web_router as R
-    set replacement to bytes.text([239, 191, 189])
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/p/:value", "p")
     set router to R.add_route(router, "GET", "/o/:value?", "o")
     set router to R.add_route(router, "GET", "/c/*rest", "c")
 
-    set required to R.match_route(router, "GET", "/p/a%00b")
-    expect required.params.value to be "a" + replacement + "b"
-    expect text.contains(required.params.value, bytes.text([0])) to be no
-
-    set optional to R.match_route(router, "GET", "/o/%00")
-    expect optional.params.value to be replacement
-    expect text.contains(optional.params.value, bytes.text([0])) to be no
-
-    set wildcard to R.match_route(router, "GET", "/c/a%00b/c%00")
-    expect wildcard.params.rest to be "a" + replacement + "b/c" + replacement
-    expect text.contains(wildcard.params.rest, bytes.text([0])) to be no
+    to wr_nul_rejected(target)
+        try
+            R.match_route(router, "GET", target)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and text.contains(failure.message, "percent-encoded control")
+        end
+        give back no
+    end
+    expect wr_nul_rejected("/p/a%00b") to be yes
+    expect wr_nul_rejected("/o/%00") to be yes
+    expect wr_nul_rejected("/c/a%00b/c%00") to be yes
 end
 
 test "web_router: an exact route beats a zero-length catch-all in either order"
@@ -1059,12 +1102,16 @@ test "web_router: release_router rejects malformed routers"
     expect caught to be yes
 end
 
-test "web_router: match_route handles empty routers and empty paths"
+test "web_router: match_route handles empty routers and rejects empty paths"
     import web_router as R
     set router to R.new_router()
-    set empty to R.match_route(router, "GET", "")
-    expect empty.matched to be no
-    expect empty.status to be 404
+    set empty_rejected to no
+    try
+        R.match_route(router, "GET", "")
+    catch error of Runtime failure
+        set empty_rejected to text.contains(failure.message, "web_router:")
+    end
+    expect empty_rejected to be yes
     set root to R.match_route(router, "GET", "/")
     expect root.matched to be no
     expect root.status to be 404
@@ -1076,8 +1123,15 @@ test "web_router: a pattern of only slashes matches the root route"
     set router to R.add_route(router, "GET", "///", "root")
     expect router.routes[0].pattern to be "///"
     expect R.match_route(router, "GET", "/").handler to be "root"
-    expect R.match_route(router, "GET", "").handler to be "root"
-    expect R.match_route(router, "GET", "///").handler to be "root"
+    for each bad in ["", "///", "//"]
+        set bad_rejected to no
+        try
+            R.match_route(router, "GET", bad)
+        catch error of Runtime failure
+            set bad_rejected to text.contains(failure.message, "web_router:")
+        end
+        expect bad_rejected to be yes
+    end
 end
 
 test "web_router: add_route rejects route records missing method or path"

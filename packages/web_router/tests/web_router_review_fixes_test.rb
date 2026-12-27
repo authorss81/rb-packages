@@ -57,8 +57,14 @@ test "web_router review: unicode whitespace is not trimmed from methods or targe
     expect R.match_route(trimmed_router, "GET", "/admin").handler to be "admin"
 
     set inner_router to R.new_router()
-    set inner_router to R.add_route(inner_router, "GET", "/a" + nbsp + "b", "inner")
-    expect R.match_route(inner_router, "GET", "/a" + nbsp + "b").handler to be "inner"
+    set inner_rejected to no
+    try
+        R.add_route(inner_router, "GET", "/a" + nbsp + "b", "inner")
+    catch error of Runtime failure
+        set inner_rejected to text.contains(failure.message, "web_router:") and text.contains(failure.message, "Unicode whitespace")
+    end
+    expect inner_rejected to be yes
+    expect R.route_count(inner_router) to be 0
 
     to wr_rev_reject_pattern(value)
         try
@@ -143,47 +149,33 @@ test "web_router review: complete unicode Cf controls are rejected raw"
     end
 end
 
-test "web_router review: complete unicode Cf controls are sanitized when encoded"
+test "web_router review: complete unicode Cf controls are rejected when encoded"
     import web_router as R
-    set replacement to bytes.text([239, 191, 189])
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:v", "f")
 
-    expect R.match_route(router, "GET", "/f/%D8%80").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%D8%81").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%D8%82").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%D8%83").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%D8%84").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%D8%85").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%D8%9C").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%DB%9D").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%DC%8F").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%E0%A2%90").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%E0%A2%91").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%E0%A3%A2").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%E1%A0%8E").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%EF%BF%B9").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%EF%BF%BB").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%F0%91%82%BD").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%F0%91%83%8D").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%F0%93%90%B0").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%F0%93%90%BF").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%F0%9B%B2%A0").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%F0%9B%B2%A3").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%F0%9D%85%B3").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%F0%9D%85%BA").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%F3%A0%80%81").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%F3%A0%80%A0").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%F3%A0%80%A5").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%F3%A0%81%BF").params.v to be replacement
+    to wr_rev_reject_encoded(target)
+        try
+            R.match_route(router, "GET", target)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and text.contains(failure.message, "percent-encoded control")
+        end
+        give back no
+    end
+    for each encoded in ["%D8%80", "%D8%81", "%D8%82", "%D8%83", "%D8%84", "%D8%85", "%D8%9C", "%DB%9D", "%DC%8F", "%E0%A2%90", "%E0%A2%91", "%E0%A3%A2", "%E1%A0%8E", "%EF%BF%B9", "%EF%BF%BB", "%F0%91%82%BD", "%F0%91%83%8D", "%F0%93%90%B0", "%F0%93%90%BF", "%F0%9B%B2%A0", "%F0%9B%B2%A3", "%F0%9D%85%B3", "%F0%9D%85%BA", "%F3%A0%80%81", "%F3%A0%80%A0", "%F3%A0%80%A5", "%F3%A0%81%BF"]
+        expect wr_rev_reject_encoded("/f/" + encoded) to be yes
+    end
+    expect wr_rev_reject_encoded("/f/a%D8%9Cb") to be yes
+    expect wr_rev_reject_encoded("/f/%F3%A0%80%81%F3%A0%81%BF") to be yes
 
-    expect R.match_route(router, "GET", "/f/a%D8%9Cb").params.v to be "a" + replacement + "b"
-    expect R.match_route(router, "GET", "/f/%F3%A0%80%81%F3%A0%81%BF").params.v to be replacement + replacement
-
-    set static_router to R.new_router()
-    set static_router to R.add_route(static_router, "GET", "/cf/%F3%A0%80%81", "tag")
-    expect R.match_route(static_router, "GET", "/cf/%F3%A0%80%81").handler to be "tag"
-    expect R.match_route(static_router, "GET", "/cf/" + replacement).handler to be "tag"
+    set pattern_rejected to no
+    try
+        R.add_route(router, "GET", "/cf/%F3%A0%80%81", "tag")
+    catch error of Runtime failure
+        set pattern_rejected to text.contains(failure.message, "web_router:") and text.contains(failure.message, "percent-encoded control")
+    end
+    expect pattern_rejected to be yes
+    expect R.match_route(router, "GET", "/f/" + bytes.text([239, 191, 189])).params.v to be bytes.text([239, 191, 189])
 end
 
 test "web_router review: hash-containing method tokens stay methods"

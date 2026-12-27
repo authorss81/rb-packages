@@ -2,9 +2,8 @@
 // complete Cf controls, safe method precedence, resource limits, immutable
 // integrity-bound snapshots, fixed-point traversal checks, and precise errors.
 
-test "web_router review2: U+0601-U+0604 Cf controls reject raw and sanitize encoded"
+test "web_router review2: U+0601-U+0604 Cf controls reject raw and percent-encoded"
     import web_router as R
-    set replacement to bytes.text([239, 191, 189])
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/cf/:v", "cf")
 
@@ -27,10 +26,25 @@ test "web_router review2: U+0601-U+0604 Cf controls reject raw and sanitize enco
         expect text.contains(target_message, "web_router:") to be yes
     end
 
-    expect R.match_route(router, "GET", "/cf/%D8%81").params.v to be replacement
-    expect R.match_route(router, "GET", "/cf/%D8%82").params.v to be replacement
-    expect R.match_route(router, "GET", "/cf/%D8%83").params.v to be replacement
-    expect R.match_route(router, "GET", "/cf/%D8%84").params.v to be replacement
+    for each encoded in ["/cf/%D8%81", "/cf/%D8%82", "/cf/%D8%83", "/cf/%D8%84"]
+        set encoded_message to ""
+        try
+            R.match_route(router, "GET", encoded)
+        catch error of Runtime failure
+            set encoded_message to failure.message
+        end
+        expect text.contains(encoded_message, "web_router:") to be yes
+        expect text.contains(encoded_message, "percent-encoded control") to be yes
+        set pattern_message to ""
+        try
+            R.add_route(router, "GET", encoded, "bad")
+        catch error of Runtime failure
+            set pattern_message to failure.message
+        end
+        expect text.contains(pattern_message, "web_router:") to be yes
+        expect text.contains(pattern_message, "percent-encoded control") to be yes
+    end
+    expect R.route_count(router) to be 1
 end
 
 test "web_router review2: request target validation rejects path spaces but ignores query spaces"
@@ -360,6 +374,121 @@ test "web_router review2: configurable resource limits reject before allocation 
     end
     expect text.contains(huge_limit_message, "web_router:") to be yes
     expect text.contains(huge_limit_message, "resource limit") to be yes
+end
+
+test "web_router review2: aggregate segment budget and wide static map stay bounded"
+    import web_router as R
+    set limited to R.new_router({max_total_segments: 4})
+    set limited to R.add_route(limited, "GET", "/a/b", "ab")
+    set limited to R.add_route(limited, "GET", "/c", "c")
+    expect limited.route_count to be 2
+    set budget_message to ""
+    try
+        R.add_route(limited, "GET", "/d/e", "de")
+    catch error of Runtime failure
+        set budget_message to failure.message
+    end
+    expect text.contains(budget_message, "web_router:") to be yes
+    expect text.contains(budget_message, "aggregate segment") to be yes
+    expect R.route_count(limited) to be 2
+    expect R.match_route(limited, "GET", "/d/e").status to be 404
+    set cleared to R.clear_routes(limited)
+    set cleared to R.add_route(cleared, "GET", "/x/y/z/w", "xyzw")
+    expect cleared.route_count to be 1
+    expect R.match_route(cleared, "GET", "/x/y/z/w").handler to be "xyzw"
+
+    set bad_total to ""
+    try
+        R.new_router({max_total_segments: 0})
+    catch error of Runtime failure
+        set bad_total to failure.message
+    end
+    expect text.contains(bad_total, "web_router:") to be yes
+    set bad_total to ""
+    try
+        R.new_router({max_total_segments: 1048577})
+    catch error of Runtime failure
+        set bad_total to failure.message
+    end
+    expect text.contains(bad_total, "web_router:") to be yes
+
+    set wide to R.new_router()
+    set index to 0
+    while index < 300
+        set key to "bucket-child-" + to_text(index)
+        set wide to R.add_route(wide, "GET", "/wide/" + key, key)
+        set index to index + 1
+    end
+    expect wide.route_count to be 300
+    set check to 0
+    while check < 300
+        set key to "bucket-child-" + to_text(check)
+        set matched to R.match_route(wide, "GET", "/wide/" + key)
+        expect matched.matched to be yes
+        expect matched.handler to be key
+        set check to check + 1
+    end
+    expect R.match_route(wide, "GET", "/wide/missing").status to be 404
+end
+
+test "web_router review2: oversized handlers and names reject before task enqueue"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/base", "base")
+
+    set huge to []
+    set index to 0
+    while index < 100001
+        set huge to push(huge, index)
+        set index to index + 1
+    end
+    set handler_message to ""
+    try
+        R.add_route(router, "GET", "/huge-handler", huge)
+    catch error of Runtime failure
+        set handler_message to failure.message
+    end
+    expect text.contains(handler_message, "web_router:") to be yes
+    expect text.contains(handler_message, "too large") to be yes
+    expect R.route_count(router) to be 1
+
+    set name_message to ""
+    try
+        R.add_route(router, "GET", "/huge-name", "ok", huge)
+    catch error of Runtime failure
+        set name_message to failure.message
+    end
+    expect text.contains(name_message, "web_router:") to be yes
+    expect text.contains(name_message, "too large") to be yes
+    expect R.route_count(router) to be 1
+    expect R.match_route(router, "GET", "/huge-handler").status to be 404
+    expect R.match_route(router, "GET", "/base").handler to be "base"
+end
+
+test "web_router review2: request targets require strict origin-form separators"
+    import web_router as R
+    set router to R.new_router()
+    set router to R.add_route(router, "GET", "/admin", "admin")
+    set router to R.add_route(router, "GET", "/admin/login", "login")
+
+    expect R.match_route(router, "GET", "/admin").handler to be "admin"
+    expect R.match_route(router, "GET", "/admin/login?x=1").handler to be "login"
+
+    to wr_r2_reject_target(value)
+        try
+            R.match_route(router, "GET", value)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
+        end
+        give back no
+    end
+    expect wr_r2_reject_target("//admin") to be yes
+    expect wr_r2_reject_target("/admin/") to be yes
+    expect wr_r2_reject_target("admin") to be yes
+    expect wr_r2_reject_target("/admin//login") to be yes
+    expect wr_r2_reject_target("/admin/login/") to be yes
+    expect wr_r2_reject_target("") to be yes
+    expect wr_r2_reject_target("?x=1") to be yes
 end
 
 test "web_router review2: hyphenated parameter names work for required, optional and wildcard params"

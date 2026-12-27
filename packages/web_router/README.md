@@ -32,6 +32,7 @@ supported fields:
 | `max_segments` | `1024` | Maximum segments in a pattern or request path. |
 | `max_params` | `256` | Maximum parameter captures in one pattern. |
 | `max_routes` | `4096` | Maximum routes per router. |
+| `max_total_segments` | `65536` | Maximum aggregate route segments/index nodes across the router (`max_index_nodes` accepted as an alias). |
 | `max_methods` | `256` | Maximum methods in a route method list. |
 | `max_method_length` | `262144` | Maximum method token length. |
 
@@ -82,7 +83,12 @@ is removed and the handle then behaves as a stable snapshot that is no longer
 updated by later adds. The released id may be reused for a future router, but
 the old handle keeps its original generation and is never revived by that reuse.
 This keeps long-lived processes and tests from accumulating routers or retired
-ids indefinitely.
+ids indefinitely. Released snapshots are kept in a bounded fixed-capacity
+registry that evicts the oldest derived snapshots first and then the oldest
+root snapshots, so repeated released-handle mutation cannot grow memory without
+bound while a healthy retained window stays stable. Internal registries grow
+dynamically with bounded fail-closed capacity. Exported route records and match
+handlers remain isolated from caller-side mutation.
 
 ```redblue
 set router to R.new_router()
@@ -101,8 +107,13 @@ Pattern segments:
 | `*path` | Catch-all that captures the remaining segments, joined by `/`. It must be the final segment. |
 | `*` | Catch-all with the default parameter name `wildcard`. |
 
-Repeated and trailing slashes are ignored. A catch-all may capture zero
-segments, in which case its value is `""`. Static segments take precedence over
+Patterns normalize repeated and trailing slashes, while request targets must
+use strict origin-form: a leading `/` is required and repeated or trailing
+slashes are rejected so they cannot alias another route. A catch-all may
+capture zero segments, in which case its value is `""`. With
+`decode_separators: yes`, wildcard captures reject decoded separator bytes
+that would collapse segment boundaries; single parameter captures keep their
+decoded value. Static segments take precedence over
 parameters, and parameters take precedence over a catch-all. When the match
 score and static-segment count tie, routes with fewer parameters and no
 catch-all win, so an exact route is never shadowed by a zero-length catch-all or
@@ -114,16 +125,17 @@ hijacking HEAD requests that already have a GET handler.
 
 ### `split_segments(path)`
 
-Splits a path into its non-empty segments. Leading, trailing, and repeated
-slashes are dropped. Dot segments, including dot segments hidden behind
-repeated percent-encoding, are rejected rather than preserved. The function
-does not percent-decode captured text and does not remove a query string or
-fragment. It does not trim surrounding ASCII spaces and rejects raw spaces or
+Splits a strict origin-form path into its segments. A leading `/` is required
+and repeated or trailing slashes are rejected. The root path `/` returns an
+empty list. Dot segments, including dot segments hidden behind repeated
+percent-encoding, are rejected rather than preserved. The function does not
+percent-decode captured text and does not remove a query string or fragment.
+It does not trim surrounding ASCII spaces and rejects raw spaces or
 backslashes.
 
 ```redblue
-R.split_segments("/users//42/")   // ["users", "42"]
-R.split_segments("/")             // []
+R.split_segments("/users/42")   // ["users", "42"]
+R.split_segments("/")           // []
 ```
 
 ### `match_route(router, method, path)`
@@ -163,7 +175,9 @@ percent-decoded for comparison, as is the request target, so `/café` matches
 collision-free token encoding, so nested percent escapes do not alias an
 encoded slash: `/a%252Fb` matches only `/a%252Fb`, while `/a%2Fb` matches only
 `/a%2Fb`. An encoded slash such as `%2F` stays within one segment, so `/a%2Fb`
-does not match `/a/b`. A path without a leading slash is accepted.
+does not match `/a/b`. Request targets must be strict origin-form: a path
+without a leading slash, or with repeated or trailing slashes, is rejected.
+Deep-copy node budgets are checked before child tasks are enqueued.
 
 ```redblue
 set router to R.new_router()
@@ -241,7 +255,9 @@ verified rather than trusted. Capabilities use the canonical
 `wr2|<id>|<generation>|<serial>|<hmac>` form with strict decimal fields and a
 fixed-length MAC comparison; malformed or fabricated tokens are rejected. Later `add_route` or `clear_routes` calls through
 a released handle return a new handle with a fresh capability and no longer
-affect the original snapshot or live routers. The id may later be reused for a
+affect the original snapshot or live routers. Snapshot retention is bounded:
+derived snapshots from repeated mutation are evicted oldest-first before
+original released roots, and both queues share a fixed registry capacity. The id may later be reused for a
 new router, but the released handle keeps its original generation, so it remains
 detached from that new router. Call this in long-lived servers and test suites to
 avoid keeping every router alive for the lifetime of the process. Mutating
@@ -266,10 +282,13 @@ empty or duplicate parameter names; misplaced optional or catch-all segments;
 and patterns containing `#`; non-finite, fractional or out-of-range limits;
 values exceeding configured length, segment, parameter, method, route or
 registry limits; ambiguous argument forms; and traversal hidden behind repeated
-percent-encoding. Percent-encoded controls
-such as `%09`, `%7F`, `%C2%85` or `%E2%80%AE` are decoded and sanitized to
-U+FFFD inside captures; only raw control characters in the method, pattern or
-request target are rejected. Only route registration methods and patterns trim
+percent-encoding. Raw control characters and percent-encoded controls such as
+`%09`, `%7F`, `%C2%85`, `%E2%80%AE`, `%00` or encoded Cf sequences are rejected
+in methods, patterns and request targets/decoding contexts before
+canonicalization, rather than being rewritten to U+FFFD inside captures.
+Capability tokens are bounded to 128 bytes and validated before hashing or
+splitting, and deep-copy handler/name payloads bound scalar and total bytes.
+Only route registration methods and patterns trim
 surrounding ASCII spaces; request methods and request targets never trim them,
 so `" GET "`, `" /admin"` and `"/admin "` are rejected. Other Unicode whitespace
 is neither trimmed nor treated as a separator, and leading or trailing Unicode

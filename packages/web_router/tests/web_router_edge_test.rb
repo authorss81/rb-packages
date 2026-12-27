@@ -109,39 +109,52 @@ test "web_router edge: raw Unicode Cc and Cf controls are rejected"
     end
 end
 
-test "web_router edge: percent-encoded controls are sanitized in captures"
+test "web_router edge: percent-encoded ASCII controls are rejected in captures"
     import web_router as R
-    set replacement to bytes.text([239, 191, 189])
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:v", "f")
 
-    expect R.match_route(router, "GET", "/f/%09").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%7F").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%1F").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%0D%0A").params.v to be replacement + replacement
-    expect text.contains(R.match_route(router, "GET", "/f/%0D%0A").params.v, bytes.text([13, 10])) to be no
-    expect text.contains(R.match_route(router, "GET", "/f/%00").params.v, bytes.text([0])) to be no
+    to wr_edge_reject_encoded(target)
+        try
+            R.match_route(router, "GET", target)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and text.contains(failure.message, "percent-encoded control")
+        end
+        give back no
+    end
+    expect wr_edge_reject_encoded("/f/%09") to be yes
+    expect wr_edge_reject_encoded("/f/%7F") to be yes
+    expect wr_edge_reject_encoded("/f/%1F") to be yes
+    expect wr_edge_reject_encoded("/f/%0D%0A") to be yes
+    expect wr_edge_reject_encoded("/f/%00") to be yes
+    expect wr_edge_reject_encoded("/f/a%00b") to be yes
 end
 
-test "web_router edge: encoded C1, separator and bidi controls are sanitized"
+test "web_router edge: encoded C1, separator and bidi controls are rejected"
     import web_router as R
-    set replacement to bytes.text([239, 191, 189])
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:v", "f")
 
-    expect R.match_route(router, "GET", "/f/%C2%85").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%C2%9F").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%E2%80%A8").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%E2%80%A9").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%E2%80%AA").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%E2%80%AE").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%E2%81%A6").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%E2%81%A9").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%E2%80%8B").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/%EF%BB%BF").params.v to be replacement
-    expect R.match_route(router, "GET", "/f/a%C2%85b").params.v to be "a" + replacement + "b"
-    expect R.match_route(router, "GET", "/f/%C2%85%E2%80%A8").params.v to be replacement + replacement
-    expect text.contains(R.match_route(router, "GET", "/f/%E2%80%AE").params.v, bytes.text([226, 128, 174])) to be no
+    to wr_edge_reject_encoded_cf(target)
+        try
+            R.match_route(router, "GET", target)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and text.contains(failure.message, "percent-encoded control")
+        end
+        give back no
+    end
+    expect wr_edge_reject_encoded_cf("/f/%C2%85") to be yes
+    expect wr_edge_reject_encoded_cf("/f/%C2%9F") to be yes
+    expect wr_edge_reject_encoded_cf("/f/%E2%80%A8") to be yes
+    expect wr_edge_reject_encoded_cf("/f/%E2%80%A9") to be yes
+    expect wr_edge_reject_encoded_cf("/f/%E2%80%AA") to be yes
+    expect wr_edge_reject_encoded_cf("/f/%E2%80%AE") to be yes
+    expect wr_edge_reject_encoded_cf("/f/%E2%81%A6") to be yes
+    expect wr_edge_reject_encoded_cf("/f/%E2%81%A9") to be yes
+    expect wr_edge_reject_encoded_cf("/f/%E2%80%8B") to be yes
+    expect wr_edge_reject_encoded_cf("/f/%EF%BB%BF") to be yes
+    expect wr_edge_reject_encoded_cf("/f/a%C2%85b") to be yes
+    expect wr_edge_reject_encoded_cf("/f/%C2%85%E2%80%A8") to be yes
 end
 
 test "web_router edge: percent escapes decode at every boundary position"
@@ -434,14 +447,22 @@ test "web_router edge: interleaved escapes decode per octet"
     expect text.slice(result.params.v, 0, 8) to be "AxAxAxAx"
     expect text.slice(result.params.v, 120, 8) to be "AxAxAxAx"
 
-    expect R.match_route(router, "GET", "/f/%C3x%41").params.v to be "%C3xA"
-    expect R.match_route(router, "GET", "/f/%41x%C3%42").params.v to be "Ax%C3B"
+    to wr_edge_reject_malformed(target)
+        try
+            R.match_route(router, "GET", target)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and text.contains(failure.message, "percent-encoded UTF-8")
+        end
+        give back no
+    end
     expect R.match_route(router, "GET", "/f/%41%42x%43").params.v to be "ABxC"
-    expect R.match_route(router, "GET", "/f/%41%FF%42").params.v to be "A%FFB"
-    expect R.match_route(router, "GET", "/f/%41%C3").params.v to be "A%C3"
-    expect R.match_route(router, "GET", "/f/%C3%41").params.v to be "%C3A"
-    expect R.match_route(router, "GET", "/f/%FF%41").params.v to be "%FFA"
     expect R.match_route(router, "GET", "/f/%c3%a9%41").params.v to be "éA"
+    expect wr_edge_reject_malformed("/f/%C3x%41") to be yes
+    expect wr_edge_reject_malformed("/f/%41x%C3%42") to be yes
+    expect wr_edge_reject_malformed("/f/%41%FF%42") to be yes
+    expect wr_edge_reject_malformed("/f/%41%C3") to be yes
+    expect wr_edge_reject_malformed("/f/%C3%41") to be yes
+    expect wr_edge_reject_malformed("/f/%FF%41") to be yes
 end
 
 test "web_router edge: malformed UTF-8 runs recover per octet at every boundary"
@@ -449,18 +470,19 @@ test "web_router edge: malformed UTF-8 runs recover per octet at every boundary"
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:v", "f")
 
-    expect R.match_route(router, "GET", "/f/%C3%28").params.v to be "%C3("
-    expect R.match_route(router, "GET", "/f/%41%C3").params.v to be "A%C3"
     expect R.match_route(router, "GET", "/f/%E2%82%AC").params.v to be "€"
-    expect R.match_route(router, "GET", "/f/%E2%82%41").params.v to be "%E2%82A"
     expect R.match_route(router, "GET", "/f/%E2%82%AC%41").params.v to be "€A"
     expect R.match_route(router, "GET", "/f/%F0%9F%92%A9").params.v to be "💩"
-    expect R.match_route(router, "GET", "/f/%F0%9F%92%41").params.v to be "%F0%9F%92A"
-    expect R.match_route(router, "GET", "/f/%F0%9F%92").params.v to be "%F0%9F%92"
-    expect R.match_route(router, "GET", "/f/%C3%FF").params.v to be "%C3%FF"
-    expect R.match_route(router, "GET", "/f/%80%80").params.v to be "%80%80"
-    expect R.match_route(router, "GET", "/f/%C0%AF").params.v to be "%C0%AF"
-    expect R.match_route(router, "GET", "/f/%ED%A0%80").params.v to be "%ED%A0%80"
+    for each malformed in ["%C3%28", "%41%C3", "%E2%82%41", "%F0%9F%92%41", "%F0%9F%92", "%C3%FF", "%80%80", "%C0%AF", "%ED%A0%80"]
+        set malformed_message to ""
+        try
+            R.match_route(router, "GET", "/f/" + malformed)
+        catch error of Runtime failure
+            set malformed_message to failure.message
+        end
+        expect text.contains(malformed_message, "web_router:") to be yes
+        expect text.contains(malformed_message, "percent-encoded UTF-8") to be yes
+    end
 end
 
 test "web_router edge: large escaped payloads decode completely under the step budget"
@@ -515,15 +537,23 @@ test "web_router edge: long parameter names and catch-all stars register linearl
     expect R.match_route(router, "GET", "/any/deep").handler to be "stars"
 end
 
-test "web_router edge: trailing and repeated slashes normalize"
+test "web_router edge: trailing and repeated request slashes reject"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/a/", "a")
 
     expect R.match_route(router, "GET", "/a").handler to be "a"
-    expect R.match_route(router, "GET", "/a/").handler to be "a"
-    expect R.match_route(router, "GET", "//a///").handler to be "a"
-    expect R.match_route(router, "GET", "///").status to be 404
+    to wr_edge_reject_slash(value)
+        try
+            R.match_route(router, "GET", value)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
+        end
+        give back no
+    end
+    expect wr_edge_reject_slash("/a/") to be yes
+    expect wr_edge_reject_slash("//a///") to be yes
+    expect wr_edge_reject_slash("///") to be yes
 end
 
 test "web_router edge: path-only and nil-method request forms"
@@ -554,27 +584,50 @@ test "web_router edge: encoded pattern first segment matches both hex cases"
     expect R.match_route(router, "GET", "/a%23b/1?x=1").handler to be "h"
 end
 
-test "web_router edge: malformed UTF-8 sequences remain literal"
+test "web_router edge: malformed UTF-8 sequences are rejected"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:v", "f")
 
-    expect R.match_route(router, "GET", "/f/%C0%AF").params.v to be "%C0%AF"
-    expect R.match_route(router, "GET", "/f/%ED%A0%80").params.v to be "%ED%A0%80"
-    expect R.match_route(router, "GET", "/f/%80").params.v to be "%80"
-    expect R.match_route(router, "GET", "/f/%C3").params.v to be "%C3"
+    for each malformed in ["%C0%AF", "%ED%A0%80", "%F0%80%80%AF", "%F4%90%80%80"]
+        set malformed_message to ""
+        try
+            R.match_route(router, "GET", "/f/" + malformed)
+        catch error of Runtime failure
+            set malformed_message to failure.message
+        end
+        expect text.contains(malformed_message, "web_router:") to be yes
+        expect text.contains(malformed_message, "percent-encoded UTF-8") to be yes
+    end
+    for each malformed in ["%80", "%C3", "%FF", "%FE", "%F8%80%80%80"]
+        set message to ""
+        try
+            R.match_route(router, "GET", "/f/" + malformed)
+        catch error of Runtime failure
+            set message to failure.message
+        end
+        expect text.contains(message, "web_router:") to be yes
+        expect text.contains(message, "percent-encoded UTF-8") to be yes
+    end
 end
 
-test "web_router edge: NUL is sanitized in optional and wildcard captures"
+test "web_router edge: NUL is rejected in optional and wildcard captures"
     import web_router as R
-    set replacement to bytes.text([239, 191, 189])
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/o/:v?", "o")
     set router to R.add_route(router, "GET", "/w/*rest", "w")
 
-    expect R.match_route(router, "GET", "/o/a%00b").params.v to be "a" + replacement + "b"
-    expect R.match_route(router, "GET", "/w/a%00b").params.rest to be "a" + replacement + "b"
-    expect text.contains(R.match_route(router, "GET", "/w/%00").params.rest, bytes.text([0])) to be no
+    to wr_edge_reject_nul(target)
+        try
+            R.match_route(router, "GET", target)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and text.contains(failure.message, "percent-encoded control")
+        end
+        give back no
+    end
+    expect wr_edge_reject_nul("/o/a%00b") to be yes
+    expect wr_edge_reject_nul("/w/a%00b") to be yes
+    expect wr_edge_reject_nul("/w/%00") to be yes
 end
 
 test "web_router edge: matrix parameters stay inside their segment"

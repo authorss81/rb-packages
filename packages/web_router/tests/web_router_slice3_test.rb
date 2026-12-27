@@ -24,15 +24,15 @@ test "web_router slice3: numeric case_sensitive options and invalid values"
     expect wr_s3_reject_option("maybe") to be yes
 end
 
-test "web_router slice3: whitespace-only patterns trim to root while raw space targets reject"
+test "web_router slice3: whitespace-only patterns trim to root while raw space and relative targets reject"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "   ", "root")
     expect router.routes[0].pattern to be "/"
-    expect R.match_route(router, "GET", "").handler to be "root"
-    expect R.match_route(router, "GET", "?#frag").handler to be "root"
+    expect R.match_route(router, "GET", "/").handler to be "root"
+    expect R.match_route(router, "GET", "/?#frag").handler to be "root"
 
-    for each raw in ["   ", " / "]
+    for each raw in ["   ", " / ", "", "?#frag"]
         set message to ""
         try
             R.match_route(router, "GET", raw)
@@ -43,26 +43,37 @@ test "web_router slice3: whitespace-only patterns trim to root while raw space t
     end
 end
 
-test "web_router slice3: encoded controls match encoded static routes"
+test "web_router slice3: encoded controls are rejected in patterns and targets"
     import web_router as R
-    set replacement to bytes.text([239, 191, 189])
     set router to R.new_router()
-    set router to R.add_route(router, "GET", "/%09", "tab")
-    set router to R.add_route(router, "GET", "/a%00b", "nul")
+    set router to R.add_route(router, "GET", "/safe/:id", "safe")
 
-    expect R.match_route(router, "GET", "/%09").handler to be "tab"
-    expect R.match_route(router, "GET", "/a%00b").handler to be "nul"
-    expect R.match_route(router, "GET", "/a" + replacement + "b").handler to be "nul"
-
-    set router to R.add_route(router, "GET", "/c1/%C2%85", "nel")
-    set router to R.add_route(router, "GET", "/sep/%E2%80%A8", "ls")
-    set router to R.add_route(router, "GET", "/bidi/%E2%80%AE", "rlo")
-    set router to R.add_route(router, "GET", "/%C2%85/:id", "nel-first")
-    expect R.match_route(router, "GET", "/c1/%C2%85").handler to be "nel"
-    expect R.match_route(router, "GET", "/sep/%E2%80%A8").handler to be "ls"
-    expect R.match_route(router, "GET", "/bidi/%E2%80%AE").handler to be "rlo"
-    expect R.match_route(router, "GET", "/%C2%85/7").handler to be "nel-first"
-    expect R.match_route(router, "GET", "/%C2%85/7").params.id to be "7"
+    to wr_s3_reject_add(method, pattern)
+        try
+            R.add_route(router, method, pattern, "bad")
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and text.contains(failure.message, "percent-encoded control")
+        end
+        give back no
+    end
+    to wr_s3_reject_match(value)
+        try
+            R.match_route(router, "GET", value)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and text.contains(failure.message, "percent-encoded control")
+        end
+        give back no
+    end
+    expect wr_s3_reject_add("GET", "/%09") to be yes
+    expect wr_s3_reject_add("GET", "/a%00b") to be yes
+    expect wr_s3_reject_add("GET", "/c1/%C2%85") to be yes
+    expect wr_s3_reject_add("GET", "/sep/%E2%80%A8") to be yes
+    expect wr_s3_reject_add("GET", "/bidi/%E2%80%AE") to be yes
+    expect wr_s3_reject_add("GET", "/%C2%85/:id") to be yes
+    expect wr_s3_reject_match("/safe/%09") to be yes
+    expect wr_s3_reject_match("/safe/%C2%85") to be yes
+    expect R.route_count(router) to be 1
+    expect R.match_route(router, "GET", "/safe/ok").handler to be "safe"
 
     to wr_s3_reject_raw(value)
         try
@@ -94,7 +105,6 @@ end
 
 test "web_router slice3: malformed escape runs keep valid boundaries"
     import web_router as R
-    set replacement to bytes.text([239, 191, 189])
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:v", "f")
 
@@ -102,8 +112,20 @@ test "web_router slice3: malformed escape runs keep valid boundaries"
     expect R.match_route(router, "GET", "/f/%41%4%42").params.v to be "A%4B"
     expect R.match_route(router, "GET", "/f/%41%42%").params.v to be "AB%"
     expect R.match_route(router, "GET", "/f/%25%34%31").params.v to be "%41"
-    expect R.match_route(router, "GET", "/f/%41%C3").params.v to be "A%C3"
-    expect R.match_route(router, "GET", "/f/%00%41").params.v to be replacement + "A"
+    set malformed_rejected to no
+    try
+        R.match_route(router, "GET", "/f/%41%C3")
+    catch error of Runtime failure
+        set malformed_rejected to text.contains(failure.message, "web_router:") and text.contains(failure.message, "percent-encoded UTF-8")
+    end
+    expect malformed_rejected to be yes
+    set nul_rejected to no
+    try
+        R.match_route(router, "GET", "/f/%00%41")
+    catch error of Runtime failure
+        set nul_rejected to text.contains(failure.message, "web_router:")
+    end
+    expect nul_rejected to be yes
 end
 
 test "web_router slice3: encoded slash route does not match root or split path"
@@ -114,7 +136,13 @@ test "web_router slice3: encoded slash route does not match root or split path"
     expect R.match_route(router, "GET", "/%2F").handler to be "slash"
     expect R.match_route(router, "GET", "/%2f").handler to be "slash"
     expect R.match_route(router, "GET", "/").status to be 404
-    expect R.match_route(router, "GET", "//").status to be 404
+    set repeated_rejected to no
+    try
+        R.match_route(router, "GET", "//")
+    catch error of Runtime failure
+        set repeated_rejected to text.contains(failure.message, "web_router:")
+    end
+    expect repeated_rejected to be yes
 end
 
 test "web_router slice3: unknown custom methods report 405 with sorted allowed methods"

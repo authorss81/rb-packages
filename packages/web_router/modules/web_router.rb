@@ -21,12 +21,15 @@ module web_router
     constant WR_NUL to bytes.text([0])
     constant WR_REPLACEMENT to bytes.text([239, 191, 189])
     constant WR_KNOWN_METHODS to ["GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH", "PROPFIND", "PROPPATCH", "MKCOL", "COPY", "MOVE", "LOCK", "UNLOCK", "PURGE"]
-    constant WR_INDEX_BUCKETS to 4096
+    constant WR_INDEX_BUCKETS to 65536
+    constant WR_DEEP_COPY_MAX_NODES to 100000
+    constant WR_DEEP_COPY_MAX_DEPTH to 64
     constant WR_DEFAULT_MAX_PATTERN_LENGTH to 262144
     constant WR_DEFAULT_MAX_PATH_LENGTH to 262144
     constant WR_DEFAULT_MAX_SEGMENTS to 1024
     constant WR_DEFAULT_MAX_PARAMS to 256
     constant WR_DEFAULT_MAX_ROUTES to 4096
+    constant WR_DEFAULT_MAX_TOTAL_SEGMENTS to 65536
     constant WR_DEFAULT_MAX_METHODS to 256
     constant WR_DEFAULT_MAX_METHOD_LENGTH to 262144
     constant WR_MAX_PATTERN_LENGTH to 1048576
@@ -34,15 +37,29 @@ module web_router
     constant WR_MAX_SEGMENTS to 16384
     constant WR_MAX_PARAMS to 4096
     constant WR_MAX_ROUTES to 65536
+    constant WR_MAX_TOTAL_SEGMENTS to 1048576
     constant WR_MAX_METHODS to 4096
     constant WR_MAX_METHOD_LENGTH to 1048576
     constant WR_MAX_ACTIVE_ROUTERS to 4096
-    constant WR_MAX_SNAPSHOTS to 4096
-    constant WR_MAX_DECODE_PASSES to 32
+    constant WR_MAX_RELEASED_SNAPSHOTS to 4160
+    constant WR_MAX_DERIVED_PER_ORIGIN to 2048
+    constant WR_MAX_DERIVED_SNAPSHOTS to 4096
+    constant WR_MATCH_MAX_TRIE_NODES to 65536
+    constant WR_MATCH_MAX_CANDIDATES to 65536
+    constant WR_MATCH_MAX_SEGMENT_STEPS to 65536
+    constant WR_MAX_DECODE_PASSES to 64
+    constant WR_MAX_CAPABILITY_BYTES to 128
+    constant WR_DEEP_COPY_MAX_SCALAR_BYTES to 65536
+    constant WR_DEEP_COPY_MAX_TOTAL_SCALAR_BYTES to 1048576
+    constant WR_ROUTE_VERIFY_FINGERPRINT_MAX to 128
 
-    set _wr_states to {buckets: [[], [], [], [], [], [], [], []], count: 0}
-    set _wr_id_states to {buckets: [[], [], [], [], [], [], [], []], count: 0}
-    set _wr_snapshots to {buckets: [[], [], [], [], [], [], [], []], count: 0}
+    set _wr_states to {buckets: [[], [], [], [], [], [], [], []], count: 0, max_buckets: WR_INDEX_BUCKETS, jump: 512}
+    set _wr_id_states to {buckets: [[], [], [], [], [], [], [], []], count: 0, max_buckets: WR_INDEX_BUCKETS, jump: 512}
+    set _wr_snapshots to {buckets: [[], [], [], [], [], [], [], []], count: 0, max_buckets: WR_INDEX_BUCKETS, jump: 512}
+    set _wr_snapshot_roots to []
+    set _wr_snapshot_roots_head to 0
+    set _wr_snapshot_derived_queues to []
+    set _wr_snapshot_derived_count to 0
     set _wr_released_ids to []
     set _wr_next_id to 1
     set _wr_next_order to 1
@@ -51,26 +68,11 @@ module web_router
     // independent UUIDs are stretched through SHA-256 and kept in this module
     // private variable; internal helpers are not exported.
     set _wr_secret to hash.sha256("web_router:capability:v2:" + uuid.generate() + ":" + uuid.generate() + ":" + uuid.generate() + ":" + uuid.generate())
-    set _wr_traversal_compat to [
-        {bytes: [239, 188, 142], replacement: [46]},
-        {bytes: [239, 188, 143], replacement: [47]},
-        {bytes: [239, 188, 155], replacement: [59]},
-        {bytes: [239, 188, 188], replacement: [92]},
-        {bytes: [239, 185, 146], replacement: [46]},
-        {bytes: [239, 185, 148], replacement: [59]},
-        {bytes: [239, 185, 168], replacement: [92]},
-        {bytes: [239, 189, 161], replacement: [46]},
-        {bytes: [227, 128, 130], replacement: [46]},
-        {bytes: [226, 128, 164], replacement: [46]},
-        {bytes: [226, 128, 165], replacement: [46, 46]},
-        {bytes: [226, 128, 166], replacement: [46, 46, 46]},
-        {bytes: [226, 128, 167], replacement: [46]},
-        {bytes: [226, 136, 149], replacement: [47]},
-        {bytes: [226, 129, 132], replacement: [47]},
-        {bytes: [226, 167, 184], replacement: [47]},
-        {bytes: [226, 167, 181], replacement: [92]},
-        {bytes: [205, 190], replacement: [59]}
-    ]
+    set _wr_secret_probe to hex.decode(_wr_secret)
+    set _wr_hash_seed_a to _wr_secret_probe[0] * 16777216 + _wr_secret_probe[1] * 65536 + _wr_secret_probe[2] * 256 + _wr_secret_probe[3]
+    set _wr_hash_seed_b to _wr_secret_probe[8] * 16777216 + _wr_secret_probe[9] * 65536 + _wr_secret_probe[10] * 256 + _wr_secret_probe[11]
+    set _wr_hmac_ipad to nothing
+    set _wr_hmac_opad to nothing
 
     to _wr_fail(reason)
         assert(no, "web_router: " + reason)
@@ -96,21 +98,33 @@ module web_router
     end
 
     to _wr_hmac_sha256(key_text, message_text)
-        set wr_hm_key to bytes.from_text(key_text)
-        if length(wr_hm_key) > 64 then
-            set wr_hm_key to hex.decode(hash.sha256(key_text))
-        end
-        set wr_hm_ipad to []
-        set wr_hm_opad to []
-        set wr_hm_index to 0
-        while wr_hm_index < 64
-            set wr_hm_key_byte to 0
-            if wr_hm_index < length(wr_hm_key) then
-                set wr_hm_key_byte to wr_hm_key[wr_hm_index]
+        // The module capability key is fixed for the process lifetime, so its
+        // padded key blocks are computed once and reused by every mint or
+        // verify operation instead of running 128 per-bit XOR loops per call.
+        if key_text is _wr_secret and _wr_hmac_ipad is not nothing then
+            set wr_hm_ipad to _wr_hmac_ipad
+            set wr_hm_opad to _wr_hmac_opad
+        else
+            set wr_hm_key to bytes.from_text(key_text)
+            if length(wr_hm_key) > 64 then
+                set wr_hm_key to hex.decode(hash.sha256(key_text))
             end
-            set wr_hm_ipad to push(wr_hm_ipad, _wr_xor_byte(wr_hm_key_byte, 54))
-            set wr_hm_opad to push(wr_hm_opad, _wr_xor_byte(wr_hm_key_byte, 92))
-            set wr_hm_index to wr_hm_index + 1
+            set wr_hm_ipad to []
+            set wr_hm_opad to []
+            set wr_hm_index to 0
+            while wr_hm_index < 64
+                set wr_hm_key_byte to 0
+                if wr_hm_index < length(wr_hm_key) then
+                    set wr_hm_key_byte to wr_hm_key[wr_hm_index]
+                end
+                set wr_hm_ipad to push(wr_hm_ipad, _wr_xor_byte(wr_hm_key_byte, 54))
+                set wr_hm_opad to push(wr_hm_opad, _wr_xor_byte(wr_hm_key_byte, 92))
+                set wr_hm_index to wr_hm_index + 1
+            end
+            if key_text is _wr_secret then
+                set _wr_hmac_ipad to wr_hm_ipad
+                set _wr_hmac_opad to wr_hm_opad
+            end
         end
         set wr_hm_inner_bytes to []
         for each wr_hm_byte in wr_hm_ipad
@@ -203,6 +217,9 @@ module web_router
         if key is "max_routes" then
             give back WR_MAX_ROUTES
         end
+        if key is "max_total_segments" then
+            give back WR_MAX_TOTAL_SEGMENTS
+        end
         if key is "max_methods" then
             give back WR_MAX_METHODS
         end
@@ -226,6 +243,30 @@ module web_router
         give back math.floor(wr_lv_value)
     end
 
+    to _wr_limit_alias_value(options, key, aliases, fallback, maximum)
+        if is_record(options) and key is in keys(options) then
+            give back _wr_limit_value(options, key, fallback, maximum)
+        end
+        if is_record(options) then
+            for each wr_lav_alias in aliases
+                if wr_lav_alias is in keys(options) then
+                    set wr_lav_value to collections.field(options, wr_lav_alias)
+                    if not _wr_is_finite_number(wr_lav_value) then
+                        _wr_fail(key + " must be a positive finite integer limit")
+                    end
+                    if wr_lav_value < 1 or wr_lav_value > maximum then
+                        _wr_fail(key + " must be between 1 and " + to_text(maximum))
+                    end
+                    if not _wr_is_positive_integer(wr_lav_value) then
+                        _wr_fail(key + " must be a positive integer limit")
+                    end
+                    give back math.floor(wr_lav_value)
+                end
+            end
+        end
+        give back _wr_limit_value(options, key, fallback, maximum)
+    end
+
     to _wr_control_sequence_length(byte_list, index)
         set wr_csl_total to length(byte_list)
         set wr_csl_first to byte_list[index]
@@ -237,6 +278,10 @@ module web_router
                         give back 2
                     end
                     if wr_csl_second is 173 then
+                        give back 2
+                    end
+                else if wr_csl_first is 205 then
+                    if wr_csl_second is 143 then
                         give back 2
                     end
                 else if wr_csl_first is 216 then
@@ -272,8 +317,10 @@ module web_router
                         give back 3
                     end
                 else if wr_csl_first is 225 then
-                    if wr_csl_second is 160 and wr_csl_third is 142 then
-                        give back 3
+                    if wr_csl_second is 160 then
+                        if wr_csl_third >= 139 and wr_csl_third <= 143 then
+                            give back 3
+                        end
                     end
                 else if wr_csl_first is 226 then
                     if wr_csl_second is 128 then
@@ -290,6 +337,11 @@ module web_router
                         end
                     end
                 else if wr_csl_first is 239 then
+                    if wr_csl_second is 184 then
+                        if wr_csl_third >= 128 and wr_csl_third <= 143 then
+                            give back 3
+                        end
+                    end
                     if wr_csl_second is 187 and wr_csl_third is 191 then
                         give back 3
                     end
@@ -321,6 +373,11 @@ module web_router
                             give back 4
                         end
                     end
+                    if wr_csl_second is 147 and wr_csl_third is 145 then
+                        if wr_csl_fourth >= 128 and wr_csl_fourth <= 159 then
+                            give back 4
+                        end
+                    end
                     if wr_csl_second is 155 and wr_csl_third is 178 then
                         if wr_csl_fourth >= 160 and wr_csl_fourth <= 163 then
                             give back 4
@@ -333,16 +390,18 @@ module web_router
                     end
                 else if wr_csl_first is 243 then
                     if wr_csl_second is 160 then
-                        if wr_csl_third is 128 then
-                            if wr_csl_fourth is 129 then
-                                give back 4
-                            end
-                            if wr_csl_fourth >= 160 and wr_csl_fourth <= 191 then
+                        if wr_csl_third is 128 or wr_csl_third is 129 then
+                            if wr_csl_fourth >= 128 and wr_csl_fourth <= 191 then
                                 give back 4
                             end
                         end
-                        if wr_csl_third is 129 then
+                        if wr_csl_third is 132 or wr_csl_third is 133 or wr_csl_third is 134 then
                             if wr_csl_fourth >= 128 and wr_csl_fourth <= 191 then
+                                give back 4
+                            end
+                        end
+                        if wr_csl_third is 135 then
+                            if wr_csl_fourth >= 128 and wr_csl_fourth <= 175 then
                                 give back 4
                             end
                         end
@@ -383,8 +442,11 @@ module web_router
         if text.contains(value, WR_NUL) then
             _wr_fail(label + " must not contain a NUL character")
         end
+        if _wr_has_unicode_space(value) then
+            _wr_fail(label + " must not contain Unicode whitespace")
+        end
         if _wr_has_control_byte(value) then
-            _wr_fail(label + " must not contain ASCII control characters")
+            _wr_fail(label + " must not contain control or Unicode format characters")
         end
         give back value
     end
@@ -436,7 +498,7 @@ module web_router
         set wr_uss_first to byte_list[index]
         if wr_uss_first is 194 then
             if index + 1 < wr_uss_total then
-                if byte_list[index + 1] is 160 then
+                if byte_list[index + 1] is 160 or byte_list[index + 1] is 133 then
                     give back 2
                 end
             end
@@ -456,6 +518,9 @@ module web_router
                 set wr_uss_third to byte_list[index + 2]
                 if wr_uss_second is 128 then
                     if wr_uss_third >= 128 and wr_uss_third <= 138 then
+                        give back 3
+                    end
+                    if wr_uss_third is 168 or wr_uss_third is 169 then
                         give back 3
                     end
                     if wr_uss_third is 175 then
@@ -481,30 +546,27 @@ module web_router
         give back 0
     end
 
-    to _wr_has_unicode_edge_space(value)
-        set wr_hues_bytes to bytes.from_text(value)
-        set wr_hues_total to length(wr_hues_bytes)
-        if wr_hues_total is 0 then
-            give back no
-        end
-        if _wr_unicode_space_sequence_length(wr_hues_bytes, 0) > 0 then
-            give back yes
-        end
-        if wr_hues_total >= 2 then
-            if _wr_unicode_space_sequence_length(wr_hues_bytes, wr_hues_total - 2) is 2 then
-                give back yes
+    to _wr_has_unicode_space(value)
+        set wr_hus_bytes to bytes.from_text(value)
+        set wr_hus_total to length(wr_hus_bytes)
+        set wr_hus_index to 0
+        while wr_hus_index < wr_hus_total
+            if wr_hus_bytes[wr_hus_index] >= 194 then
+                if _wr_unicode_space_sequence_length(wr_hus_bytes, wr_hus_index) > 0 then
+                    give back yes
+                end
             end
-        end
-        if wr_hues_total >= 3 then
-            if _wr_unicode_space_sequence_length(wr_hues_bytes, wr_hues_total - 3) is 3 then
-                give back yes
-            end
+            set wr_hus_index to wr_hus_index + 1
         end
         give back no
     end
 
     to _wr_map_empty()
-        give back {buckets: [[], [], [], [], [], [], [], []], count: 0}
+        give back {buckets: [[], [], [], [], [], [], [], []], count: 0, max_buckets: WR_INDEX_BUCKETS, jump: 0}
+    end
+
+    to _wr_map_empty_index()
+        give back {buckets: [[], [], [], [], [], [], [], []], count: 0, max_buckets: WR_INDEX_BUCKETS, jump: 0}
     end
 
     to _wr_hash_key(key, bucket_count)
@@ -512,11 +574,17 @@ module web_router
         if not is_text(key) then
             set wr_hk_text to to_text(key)
         end
-        set wr_hk_hash to 5381
+        // Keyed dual-polynomial hash. The runtime-random secret seed prevents
+        // adversarial buckets from being precomputed offline while keeping
+        // every lookup free of host calls or allocation.
+        set wr_hk_hash_a to _wr_hash_seed_a
+        set wr_hk_hash_b to _wr_hash_seed_b
         for each wr_hk_byte in bytes.from_text(wr_hk_text)
-            set wr_hk_hash to (wr_hk_hash * 33 + wr_hk_byte) % 1000003
+            set wr_hk_hash_a to (wr_hk_hash_a * 131 + wr_hk_byte + 1) % 2147483647
+            set wr_hk_hash_b to (wr_hk_hash_b * 257 + wr_hk_byte + 17) % 2147483647
         end
-        give back wr_hk_hash % bucket_count
+        set wr_hk_mixed to (wr_hk_hash_a * 65537 + wr_hk_hash_b) % 2147483647
+        give back wr_hk_mixed % bucket_count
     end
 
     to _wr_vec_set(values, target, replacement)
@@ -549,18 +617,24 @@ module web_router
         set wr_min_bucket to map.buckets[wr_min_index]
         set wr_min_bucket to push(wr_min_bucket, [key, value])
         set wr_min_buckets to _wr_vec_set(map.buckets, wr_min_index, wr_min_bucket)
-        give back {buckets: wr_min_buckets, count: map.count + 1}
+        give back {buckets: wr_min_buckets, count: map.count + 1, max_buckets: map.max_buckets, jump: map.jump}
     end
 
     to _wr_map_grow(map)
         set wr_mgr_buckets to []
         set wr_mgr_count to length(map.buckets) * 2
+        if map.jump > wr_mgr_count then
+            set wr_mgr_count to map.jump
+        end
+        if wr_mgr_count > map.max_buckets then
+            set wr_mgr_count to map.max_buckets
+        end
         set wr_mgr_index to 0
         while wr_mgr_index < wr_mgr_count
             set wr_mgr_buckets to push(wr_mgr_buckets, [])
             set wr_mgr_index to wr_mgr_index + 1
         end
-        set wr_mgr_map to {buckets: wr_mgr_buckets, count: 0}
+        set wr_mgr_map to {buckets: wr_mgr_buckets, count: 0, max_buckets: map.max_buckets, jump: map.jump}
         set wr_mgr_bucket_index to 0
         while wr_mgr_bucket_index < length(map.buckets)
             for each wr_mgr_entry in map.buckets[wr_mgr_bucket_index]
@@ -575,21 +649,39 @@ module web_router
         set wr_mp_index to _wr_hash_key(key, length(map.buckets))
         set wr_mp_bucket to map.buckets[wr_mp_index]
         set wr_mp_found to no
-        set wr_mp_replacement to []
-        for each wr_mp_entry in wr_mp_bucket
-            if wr_mp_entry[0] is key then
-                set wr_mp_replacement to push(wr_mp_replacement, [key, value])
+        set wr_mp_entry_index to 0
+        while wr_mp_entry_index < length(wr_mp_bucket)
+            if wr_mp_bucket[wr_mp_entry_index][0] is key then
                 set wr_mp_found to yes
-            else
-                set wr_mp_replacement to push(wr_mp_replacement, wr_mp_entry)
+                break
             end
+            set wr_mp_entry_index to wr_mp_entry_index + 1
         end
         if wr_mp_found then
+            set wr_mp_replacement to []
+            set wr_mp_entry_index to 0
+            while wr_mp_entry_index < length(wr_mp_bucket)
+                if wr_mp_bucket[wr_mp_entry_index][0] is key then
+                    set wr_mp_replacement to push(wr_mp_replacement, [key, value])
+                else
+                    set wr_mp_replacement to push(wr_mp_replacement, wr_mp_bucket[wr_mp_entry_index])
+                end
+                set wr_mp_entry_index to wr_mp_entry_index + 1
+            end
             set wr_mp_buckets to _wr_vec_set(map.buckets, wr_mp_index, wr_mp_replacement)
-            give back {buckets: wr_mp_buckets, count: map.count}
+            give back {buckets: wr_mp_buckets, count: map.count, max_buckets: map.max_buckets, jump: map.jump}
         end
-        if map.count + 1 > length(map.buckets) * 4 and length(map.buckets) < 2048 then
-            give back _wr_map_put(_wr_map_grow(map), key, value)
+        set wr_mp_load to 4
+        if map.jump > 0 then
+            set wr_mp_load to 16
+        end
+        if map.count + 1 > length(map.buckets) * wr_mp_load then
+            if length(map.buckets) < map.max_buckets then
+                give back _wr_map_put(_wr_map_grow(map), key, value)
+            end
+            if map.max_buckets >= WR_INDEX_BUCKETS and map.count + 1 > map.max_buckets * 4 then
+                _wr_fail("internal index exceeded its bounded bucket capacity")
+            end
         end
         give back _wr_map_insert_new(map, key, value)
     end
@@ -610,7 +702,36 @@ module web_router
             give back map
         end
         set wr_mw_buckets to _wr_vec_set(map.buckets, wr_mw_index, wr_mw_replacement)
-        give back {buckets: wr_mw_buckets, count: map.count - 1}
+        give back {buckets: wr_mw_buckets, count: map.count - 1, max_buckets: map.max_buckets, jump: map.jump}
+    end
+
+    to _wr_map_without_keys(map, keys)
+        if length(keys) is 0 then
+            give back map
+        end
+        set wr_mwk_remove to _wr_map_empty()
+        for each wr_mwk_key in keys
+            set wr_mwk_remove to _wr_map_put(wr_mwk_remove, wr_mwk_key, yes)
+        end
+        set wr_mwk_buckets to []
+        set wr_mwk_removed to 0
+        set wr_mwk_bucket_index to 0
+        while wr_mwk_bucket_index < length(map.buckets)
+            set wr_mwk_bucket to []
+            for each wr_mwk_entry in map.buckets[wr_mwk_bucket_index]
+                if _wr_map_get(wr_mwk_remove, wr_mwk_entry[0]) is nothing then
+                    set wr_mwk_bucket to push(wr_mwk_bucket, wr_mwk_entry)
+                else
+                    set wr_mwk_removed to wr_mwk_removed + 1
+                end
+            end
+            set wr_mwk_buckets to push(wr_mwk_buckets, wr_mwk_bucket)
+            set wr_mwk_bucket_index to wr_mwk_bucket_index + 1
+        end
+        if wr_mwk_removed is 0 then
+            give back map
+        end
+        give back {buckets: wr_mwk_buckets, count: map.count - wr_mwk_removed, max_buckets: map.max_buckets, jump: map.jump}
     end
 
     to _wr_id_state(id)
@@ -682,6 +803,9 @@ module web_router
         if not is_text(router.capability) or not _wr_is_positive_integer(router.id) or not _wr_is_positive_integer(router.generation) then
             _wr_fail_router()
         end
+        if length(router.capability) > WR_MAX_CAPABILITY_BYTES or length(bytes.from_text(router.capability)) > WR_MAX_CAPABILITY_BYTES then
+            _wr_fail("malformed router capability token")
+        end
         if not is_list(router.routes) then
             _wr_fail("a router must contain a routes list")
         end
@@ -694,7 +818,7 @@ module web_router
         if not (router.decode_separators is yes or router.decode_separators is no) then
             _wr_fail("a router handle has an invalid decode_separators flag")
         end
-        for each wr_rkv_key in ["max_pattern_length", "max_path_length", "max_segments", "max_params", "max_routes", "max_methods", "max_method_length"]
+        for each wr_rkv_key in ["max_pattern_length", "max_path_length", "max_segments", "max_params", "max_routes", "max_total_segments", "max_methods", "max_method_length"]
             if not (wr_rkv_key is in keys(router)) then
                 _wr_fail("a router handle is missing its resource limits")
             end
@@ -710,6 +834,9 @@ module web_router
     to _wr_verify_capability(router)
         if not is_text(router.capability) then
             _wr_fail_router()
+        end
+        if length(router.capability) > WR_MAX_CAPABILITY_BYTES or length(bytes.from_text(router.capability)) > WR_MAX_CAPABILITY_BYTES then
+            _wr_fail("malformed router capability token")
         end
         set wr_vc_parts to text.split(router.capability, "|")
         if length(wr_vc_parts) is not 5 then
@@ -746,6 +873,123 @@ module web_router
         give back yes
     end
 
+    to _wr_deep_copy(value)
+        if not is_list(value) and not is_record(value) then
+            if is_number(value) and not _wr_is_finite_number(value) then
+                _wr_fail("route handler or name must not contain non-finite numbers")
+            end
+            if is_text(value) then
+                if length(bytes.from_text(value)) > WR_DEEP_COPY_MAX_SCALAR_BYTES then
+                    _wr_fail("route handler or name is too deeply nested or too large")
+                end
+            end
+            give back value
+        end
+        // Iterative post-order copy avoids recursion-depth and shared-local
+        // hazards while bounding total nodes and container nesting.
+        set wr_dc_tasks to [{kind: "visit", value: value, depth: 0}]
+        set wr_dc_results to []
+        set wr_dc_remaining to WR_DEEP_COPY_MAX_NODES - 1
+        set wr_dc_scalar_remaining to WR_DEEP_COPY_MAX_TOTAL_SCALAR_BYTES
+        while length(wr_dc_tasks) > 0
+            set wr_dc_last to length(wr_dc_tasks) - 1
+            set wr_dc_task to wr_dc_tasks[wr_dc_last]
+            set wr_dc_tasks to take(wr_dc_tasks, wr_dc_last)
+            if wr_dc_task.kind is "visit" then
+                if wr_dc_task.depth > WR_DEEP_COPY_MAX_DEPTH then
+                    _wr_fail("route handler or name is too deeply nested or too large")
+                end
+                if is_text(wr_dc_task.value) then
+                    set wr_dc_text_bytes to length(bytes.from_text(wr_dc_task.value))
+                    if wr_dc_text_bytes > WR_DEEP_COPY_MAX_SCALAR_BYTES or wr_dc_text_bytes > wr_dc_scalar_remaining then
+                        _wr_fail("route handler or name is too deeply nested or too large")
+                    end
+                    set wr_dc_scalar_remaining to wr_dc_scalar_remaining - wr_dc_text_bytes
+                end
+                if is_list(wr_dc_task.value) then
+                    set wr_dc_count to length(wr_dc_task.value)
+                    if wr_dc_count > wr_dc_remaining or wr_dc_count > WR_DEEP_COPY_MAX_NODES then
+                        _wr_fail("route handler or name is too deeply nested or too large")
+                    end
+                    set wr_dc_remaining to wr_dc_remaining - wr_dc_count
+                    set wr_dc_tasks to push(wr_dc_tasks, {kind: "build_list", count: wr_dc_count})
+                    set wr_dc_index to wr_dc_count - 1
+                    while wr_dc_index >= 0
+                        set wr_dc_tasks to push(wr_dc_tasks, {kind: "visit", value: wr_dc_task.value[wr_dc_index], depth: wr_dc_task.depth + 1})
+                        set wr_dc_index to wr_dc_index - 1
+                    end
+                else if is_record(wr_dc_task.value) then
+                    set wr_dc_keys to keys(wr_dc_task.value)
+                    set wr_dc_count to length(wr_dc_keys)
+                    if wr_dc_count > wr_dc_remaining or wr_dc_count > WR_DEEP_COPY_MAX_NODES then
+                        _wr_fail("route handler or name is too deeply nested or too large")
+                    end
+                    for each wr_dc_key in wr_dc_keys
+                        if is_text(wr_dc_key) then
+                            set wr_dc_key_bytes to length(bytes.from_text(wr_dc_key))
+                            if wr_dc_key_bytes > WR_DEEP_COPY_MAX_SCALAR_BYTES or wr_dc_key_bytes > wr_dc_scalar_remaining then
+                                _wr_fail("route handler or name is too deeply nested or too large")
+                            end
+                            set wr_dc_scalar_remaining to wr_dc_scalar_remaining - wr_dc_key_bytes
+                        end
+                    end
+                    set wr_dc_remaining to wr_dc_remaining - wr_dc_count
+                    set wr_dc_tasks to push(wr_dc_tasks, {kind: "build_record", keys: wr_dc_keys, count: wr_dc_count})
+                    set wr_dc_index to wr_dc_count - 1
+                    while wr_dc_index >= 0
+                        set wr_dc_tasks to push(wr_dc_tasks, {kind: "visit", value: collections.field(wr_dc_task.value, wr_dc_keys[wr_dc_index]), depth: wr_dc_task.depth + 1})
+                        set wr_dc_index to wr_dc_index - 1
+                    end
+                else
+                    if is_number(wr_dc_task.value) and not _wr_is_finite_number(wr_dc_task.value) then
+                        _wr_fail("route handler or name must not contain non-finite numbers")
+                    end
+                    set wr_dc_results to push(wr_dc_results, wr_dc_task.value)
+                end
+            else if wr_dc_task.kind is "build_list" then
+                set wr_dc_count to wr_dc_task.count
+                set wr_dc_base to length(wr_dc_results) - wr_dc_count
+                set wr_dc_out to []
+                set wr_dc_index to 0
+                while wr_dc_index < wr_dc_count
+                    set wr_dc_out to push(wr_dc_out, wr_dc_results[wr_dc_base + wr_dc_index])
+                    set wr_dc_index to wr_dc_index + 1
+                end
+                if wr_dc_base is 0 then
+                    set wr_dc_results to []
+                else
+                    set wr_dc_results to take(wr_dc_results, wr_dc_base)
+                end
+                set wr_dc_results to push(wr_dc_results, wr_dc_out)
+            else
+                set wr_dc_count to wr_dc_task.count
+                set wr_dc_base to length(wr_dc_results) - wr_dc_count
+                set wr_dc_values to []
+                set wr_dc_index to 0
+                while wr_dc_index < wr_dc_count
+                    set wr_dc_values to push(wr_dc_values, wr_dc_results[wr_dc_base + wr_dc_index])
+                    set wr_dc_index to wr_dc_index + 1
+                end
+                if wr_dc_base is 0 then
+                    set wr_dc_results to []
+                else
+                    set wr_dc_results to take(wr_dc_results, wr_dc_base)
+                end
+                set wr_dc_copy to nothing
+                try
+                    set wr_dc_copy to collections.namedtuple(wr_dc_task.keys, wr_dc_values)
+                catch wr_dc_problem
+                    _wr_fail("route handler or name is too deeply nested or too large")
+                end
+                if not is_record(wr_dc_copy) then
+                    _wr_fail("route handler or name is too deeply nested or too large")
+                end
+                set wr_dc_results to push(wr_dc_results, wr_dc_copy)
+            end
+        end
+        give back wr_dc_results[length(wr_dc_results) - 1]
+    end
+
     to _wr_copy_route(route)
         set wr_cpr_methods to []
         for each wr_cpr_method in route.methods
@@ -772,40 +1016,89 @@ module web_router
             static_count: route.static_count,
             param_count: route.param_count,
             has_wildcard: route.has_wildcard,
+            // Route payloads are deep-copied once when registered. Exported
+            // views only duplicate route metadata and share the validated
+            // payload values; Redblue's copy-on-write assignment semantics keep
+            // every handle isolated without re-copying handlers per mutation.
             handler: route.handler,
             name: route.name,
             order: route.order
         }
     end
 
-    to _wr_routes_equal(first, second)
-        if not is_list(first) or not is_list(second) then
-            give back no
+    to _wr_route_fingerprint(route)
+        if not is_record(route) then
+            give back nothing
         end
-        if length(first) is not length(second) then
-            give back no
-        end
-        set wr_re_index to 0
-        while wr_re_index < length(first)
-            if first[wr_re_index] is not second[wr_re_index] then
-                give back no
+        for each wr_rf_field in ["methods", "pattern", "segments", "param_names", "static_count", "param_count", "has_wildcard", "handler", "name", "order"]
+            if not (wr_rf_field is in keys(route)) then
+                give back nothing
             end
-            set wr_re_index to wr_re_index + 1
         end
-        give back yes
+        if length(keys(route)) is not 10 then
+            give back nothing
+        end
+        // Fixed-field, type-tagged JSON serialization of the complete route
+        // (including the full handler and name) feeds a collision-resistant
+        // digest. Unlike to_text, JSON distinguishes text/numbers/booleans/nil
+        // and lists/records, and it traverses the entire nested payload in
+        // native code. The route-list root below binds this digest chain with
+        // the process secret, so no sampled/bounded traversal can be bypassed.
+        set wr_rf_payload to {
+            methods: route.methods,
+            pattern: route.pattern,
+            segments: route.segments,
+            param_names: route.param_names,
+            static_count: route.static_count,
+            param_count: route.param_count,
+            has_wildcard: route.has_wildcard,
+            handler: route.handler,
+            name: route.name,
+            order: route.order
+        }
+        give back hash.sha256(json.stringify(wr_rf_payload))
+    end
+
+    to _wr_empty_routes_fingerprint()
+        give back _wr_hmac_sha256(_wr_secret, "web_router:routes:v2:empty")
+    end
+
+    to _wr_extend_routes_fingerprint(previous, route)
+        if not is_text(previous) then
+            give back nothing
+        end
+        set wr_erf_route to _wr_route_fingerprint(route)
+        if wr_erf_route is nothing then
+            give back nothing
+        end
+        give back _wr_hmac_sha256(_wr_secret, "web_router:routes:v2:" + previous + "|" + wr_erf_route)
+    end
+
+    to _wr_routes_fingerprint(routes)
+        if not is_list(routes) then
+            give back nothing
+        end
+        set wr_rfs_fingerprint to _wr_empty_routes_fingerprint()
+        for each wr_rfs_route in routes
+            set wr_rfs_fingerprint to _wr_extend_routes_fingerprint(wr_rfs_fingerprint, wr_rfs_route)
+            if wr_rfs_fingerprint is nothing then
+                give back nothing
+            end
+        end
+        give back wr_rfs_fingerprint
     end
 
     to _wr_public_router(state)
-        set wr_pr_routes to []
-        for each wr_pr_route in state.routes
-            set wr_pr_routes to push(wr_pr_routes, _wr_copy_route(wr_pr_route))
-        end
+        // State snapshots keep a prebuilt exported route list updated in O(1)
+        // per route addition; returning it avoids re-copying every existing
+        // route/handler on each mutation or release.
         give back {
             id: state.id,
             generation: state.generation,
             capability: state.capability,
-            routes: wr_pr_routes,
-            route_count: length(wr_pr_routes),
+            routes_fingerprint: state.routes_fingerprint,
+            routes: state.public_routes,
+            route_count: length(state.public_routes),
             case_sensitive: state.case_sensitive,
             decode_separators: state.decode_separators,
             max_pattern_length: state.max_pattern_length,
@@ -813,6 +1106,8 @@ module web_router
             max_segments: state.max_segments,
             max_params: state.max_params,
             max_routes: state.max_routes,
+            max_total_segments: state.max_total_segments,
+            total_segments: state.total_segments,
             max_methods: state.max_methods,
             max_method_length: state.max_method_length
         }
@@ -825,7 +1120,7 @@ module web_router
         if state.decode_separators is not router.decode_separators then
             give back no
         end
-        for each wr_cm_key in ["max_pattern_length", "max_path_length", "max_segments", "max_params", "max_routes", "max_methods", "max_method_length"]
+        for each wr_cm_key in ["max_pattern_length", "max_path_length", "max_segments", "max_params", "max_routes", "max_total_segments", "max_methods", "max_method_length"]
             if collections.field(state, wr_cm_key) is not collections.field(router, wr_cm_key) then
                 give back no
             end
@@ -837,19 +1132,150 @@ module web_router
         give back _wr_map_get(_wr_snapshots, capability)
     end
 
-    to _wr_check_snapshot_capacity(capability)
-        if _wr_map_get(_wr_snapshots, capability) is nothing then
-            if _wr_snapshots.count >= WR_MAX_SNAPSHOTS then
-                _wr_fail("snapshot registry limit reached; release routers before creating more")
-            end
+    to _wr_snapshot_compact_queue(queue, head)
+        set wr_scq_out to []
+        set wr_scq_index to head
+        while wr_scq_index < length(queue)
+            set wr_scq_out to push(wr_scq_out, queue[wr_scq_index])
+            set wr_scq_index to wr_scq_index + 1
         end
-        give back yes
+        give back {items: wr_scq_out, head: 0}
     end
 
-    to _wr_store_snapshot(state)
-        _wr_check_snapshot_capacity(state.capability)
-        set _wr_snapshots to _wr_map_put(_wr_snapshots, state.capability, state)
-        give back state
+    to _wr_snapshot_take_derived(queue, head)
+        if head >= length(queue) then
+            give back {capability: nothing, items: [], head: 0}
+        end
+        set wr_std_capability to queue[head]
+        set wr_std_head to head + 1
+        if wr_std_head >= 512 and wr_std_head * 2 >= length(queue) then
+            set wr_std_compacted to _wr_snapshot_compact_queue(queue, wr_std_head)
+            give back {capability: wr_std_capability, items: wr_std_compacted.items, head: wr_std_compacted.head}
+        end
+        give back {capability: wr_std_capability, items: queue, head: wr_std_head}
+    end
+
+    to _wr_snapshot_take_root(queue, head)
+        if head >= length(queue) then
+            give back {capability: nothing, items: [], head: 0}
+        end
+        set wr_str_capability to queue[head]
+        set wr_str_head to head + 1
+        if wr_str_head >= 512 and wr_str_head * 2 >= length(queue) then
+            set wr_str_compacted to _wr_snapshot_compact_queue(queue, wr_str_head)
+            give back {capability: wr_str_capability, items: wr_str_compacted.items, head: wr_str_compacted.head}
+        end
+        give back {capability: wr_str_capability, items: queue, head: wr_str_head}
+    end
+
+    to _wr_snapshot_origin_of(state)
+        if "snapshot_origin" is in keys(state) then
+            give back state.snapshot_origin
+        end
+        give back state.capability
+    end
+
+    to _wr_snapshot_purge_origin(queues, snapshots, origin, derived_count)
+        // Root eviction must also retire every derived snapshot that belongs
+        // to that root origin, otherwise those map entries and queue slots
+        // leak until the global derived-snapshot limit is permanently consumed.
+        set wr_spo_queues to []
+        set wr_spo_keys to []
+        for each wr_spo_queue in queues
+            if wr_spo_queue.origin is origin then
+                set wr_spo_index to wr_spo_queue.head
+                while wr_spo_index < length(wr_spo_queue.items)
+                    set wr_spo_capability to wr_spo_queue.items[wr_spo_index]
+                    if _wr_map_get(snapshots, wr_spo_capability) is not nothing then
+                        set wr_spo_keys to push(wr_spo_keys, wr_spo_capability)
+                    end
+                    set wr_spo_index to wr_spo_index + 1
+                end
+            else
+                set wr_spo_queues to push(wr_spo_queues, wr_spo_queue)
+            end
+        end
+        set wr_spo_snapshots to _wr_map_without_keys(snapshots, wr_spo_keys)
+        give back {queues: wr_spo_queues, snapshots: wr_spo_snapshots, count: derived_count - length(wr_spo_keys)}
+    end
+
+    to _wr_store_snapshot(state, root)
+        // Released capabilities are stable snapshots in bounded registries.
+        // Original roots and derived snapshots are accounted separately so a
+        // released handle cannot evict other handles simply by mutating
+        // repeatedly. Every change is staged locally and committed only after
+        // all validation succeeds.
+        if _wr_map_get(_wr_snapshots, state.capability) is not nothing then
+            give back state
+        end
+        set wr_ss_state to state
+        if root is yes then
+            set wr_ss_state.snapshot_origin to state.capability
+        end
+        set wr_ss_snapshots to _wr_snapshots
+        set wr_ss_derived_queues to _wr_snapshot_derived_queues
+        set wr_ss_derived_count to _wr_snapshot_derived_count
+        set wr_ss_roots to _wr_snapshot_roots
+        set wr_ss_roots_head to _wr_snapshot_roots_head
+        if root is yes then
+            set wr_ss_root_count to length(wr_ss_roots) - wr_ss_roots_head
+            if wr_ss_root_count >= WR_MAX_RELEASED_SNAPSHOTS then
+                set wr_ss_root_take to _wr_snapshot_take_root(wr_ss_roots, wr_ss_roots_head)
+                set wr_ss_victim to wr_ss_root_take.capability
+                set wr_ss_roots to wr_ss_root_take.items
+                set wr_ss_roots_head to wr_ss_root_take.head
+                if wr_ss_victim is nothing then
+                    _wr_fail("released snapshot registry is inconsistent")
+                end
+                set wr_ss_snapshots to _wr_map_without(wr_ss_snapshots, wr_ss_victim)
+                set wr_ss_purged to _wr_snapshot_purge_origin(wr_ss_derived_queues, wr_ss_snapshots, wr_ss_victim, wr_ss_derived_count)
+                set wr_ss_derived_queues to wr_ss_purged.queues
+                set wr_ss_snapshots to wr_ss_purged.snapshots
+                set wr_ss_derived_count to wr_ss_purged.count
+            end
+            set wr_ss_snapshots to _wr_map_put(wr_ss_snapshots, wr_ss_state.capability, wr_ss_state)
+            set wr_ss_roots to push(wr_ss_roots, wr_ss_state.capability)
+        else
+            set wr_ss_origin to _wr_snapshot_origin_of(wr_ss_state)
+            set wr_ss_found_origin to no
+            set wr_ss_items to []
+            set wr_ss_qhead to 0
+            set wr_ss_queues_next to []
+            for each wr_ss_queue in wr_ss_derived_queues
+                if wr_ss_found_origin is no and wr_ss_queue.origin is wr_ss_origin then
+                    set wr_ss_found_origin to yes
+                    set wr_ss_items to wr_ss_queue.items
+                    set wr_ss_qhead to wr_ss_queue.head
+                else
+                    set wr_ss_queues_next to push(wr_ss_queues_next, wr_ss_queue)
+                end
+            end
+            if length(wr_ss_items) - wr_ss_qhead >= WR_MAX_DERIVED_PER_ORIGIN then
+                set wr_ss_take to _wr_snapshot_take_derived(wr_ss_items, wr_ss_qhead)
+                set wr_ss_victim to wr_ss_take.capability
+                set wr_ss_items to wr_ss_take.items
+                set wr_ss_qhead to wr_ss_take.head
+                if wr_ss_victim is nothing then
+                    _wr_fail("released derived snapshot registry is inconsistent")
+                end
+                set wr_ss_snapshots to _wr_map_without(wr_ss_snapshots, wr_ss_victim)
+                set wr_ss_derived_count to wr_ss_derived_count - 1
+            end
+            if wr_ss_derived_count >= WR_MAX_DERIVED_SNAPSHOTS then
+                _wr_fail("released derived snapshot registry limit reached")
+            end
+            set wr_ss_snapshots to _wr_map_put(wr_ss_snapshots, wr_ss_state.capability, wr_ss_state)
+            set wr_ss_items to push(wr_ss_items, wr_ss_state.capability)
+            set wr_ss_queues_next to push(wr_ss_queues_next, {origin: wr_ss_origin, items: wr_ss_items, head: wr_ss_qhead})
+            set wr_ss_derived_queues to wr_ss_queues_next
+            set wr_ss_derived_count to wr_ss_derived_count + 1
+        end
+        set _wr_snapshots to wr_ss_snapshots
+        set _wr_snapshot_derived_queues to wr_ss_derived_queues
+        set _wr_snapshot_derived_count to wr_ss_derived_count
+        set _wr_snapshot_roots to wr_ss_roots
+        set _wr_snapshot_roots_head to wr_ss_roots_head
+        give back wr_ss_state
     end
 
     to _wr_resolve_router(router)
@@ -875,7 +1301,24 @@ module web_router
         if not _wr_config_matches(wr_rr_snapshot, router) then
             _wr_fail("a router handle configuration was modified")
         end
-        if not _wr_routes_equal(wr_rr_snapshot.routes, router.routes) then
+        if not ("routes_fingerprint" is in keys(router)) or not is_text(router.routes_fingerprint) then
+            _wr_fail("a router handle routes were modified")
+        end
+        if length(router.routes_fingerprint) > WR_ROUTE_VERIFY_FINGERPRINT_MAX or length(bytes.from_text(router.routes_fingerprint)) > WR_ROUTE_VERIFY_FINGERPRINT_MAX then
+            _wr_fail("a router handle routes were modified")
+        end
+        if router.routes_fingerprint is not wr_rr_snapshot.routes_fingerprint then
+            _wr_fail("a router handle routes were modified")
+        end
+        // Recompute the secret-keyed canonical MAC over every exposed route and
+        // handler value. Sampling or shallow checks can be bypassed by mutating
+        // an unsampled route or a deep/large payload while keeping the public
+        // fingerprint string unchanged; the canonical MAC covers all bytes.
+        set wr_rr_handle_fingerprint to _wr_routes_fingerprint(router.routes)
+        if wr_rr_handle_fingerprint is nothing then
+            _wr_fail("a router handle routes were modified")
+        end
+        if wr_rr_handle_fingerprint is not wr_rr_snapshot.routes_fingerprint then
             _wr_fail("a router handle routes were modified")
         end
         give back {live: no, state: wr_rr_snapshot}
@@ -895,9 +1338,10 @@ module web_router
         set wr_rr_resolved to _wr_resolve_router(router)
         if wr_rr_resolved.live is yes then
             set wr_rr_state to wr_rr_resolved.state
-            _wr_check_snapshot_capacity(wr_rr_state.capability)
+            // Persist the snapshot before detaching the live state so a failed
+            // snapshot insertion leaves the live router fully usable.
+            _wr_store_snapshot(wr_rr_state, yes)
             _wr_remove_state(wr_rr_state)
-            _wr_store_snapshot(wr_rr_state)
             set wr_rr_id_state to _wr_id_state(wr_rr_state.id)
             if wr_rr_id_state is not nothing then
                 if wr_rr_state.generation is wr_rr_id_state.generation then
@@ -909,7 +1353,7 @@ module web_router
             end
             give back _wr_public_router(wr_rr_state)
         end
-        _wr_store_snapshot(wr_rr_resolved.state)
+        _wr_store_snapshot(wr_rr_resolved.state, no)
         give back _wr_public_router(wr_rr_resolved.state)
     end
 
@@ -1036,7 +1480,7 @@ module web_router
         if not is_text(method) then
             _wr_fail("a route method must be text")
         end
-        if length(method) > max_length then
+        if length(method) > max_length or length(bytes.from_text(method)) > max_length then
             _wr_fail("a method exceeds the configured length limit")
         end
         set wr_nm_text to _wr_require_text(method, "a route method")
@@ -1062,7 +1506,7 @@ module web_router
     to _wr_normalize_methods(method, max_methods, max_length)
         set wr_nms_result to []
         if is_text(method) then
-            if length(method) > max_length then
+            if length(method) > max_length or length(bytes.from_text(method)) > max_length then
                 _wr_fail("a method exceeds the configured length limit")
             end
             set wr_nms_result to push(wr_nms_result, _wr_normalize_method(_wr_trim_ascii_sp(method), max_length))
@@ -1077,7 +1521,7 @@ module web_router
                 if not is_text(wr_nms_item) then
                     _wr_fail("a route method must be text or a list of methods")
                 end
-                if length(wr_nms_item) > max_length then
+                if length(wr_nms_item) > max_length or length(bytes.from_text(wr_nms_item)) > max_length then
                     _wr_fail("a method exceeds the configured length limit")
                 end
                 set wr_nms_result to push(wr_nms_result, _wr_normalize_method(_wr_trim_ascii_sp(wr_nms_item), max_length))
@@ -1109,22 +1553,22 @@ module web_router
         if not is_text(pattern) then
             _wr_fail("a route pattern must be text")
         end
-        if length(pattern) > max_pattern_length then
+        if length(pattern) > max_pattern_length or length(bytes.from_text(pattern)) > max_pattern_length then
             _wr_fail("a route pattern exceeds the configured length limit")
         end
         set wr_pp_text to _wr_require_text(pattern, "a route pattern")
         set wr_pp_text to _wr_trim_ascii_sp(wr_pp_text)
-        if length(wr_pp_text) > max_pattern_length then
+        if length(wr_pp_text) > max_pattern_length or length(bytes.from_text(wr_pp_text)) > max_pattern_length then
             _wr_fail("a route pattern exceeds the configured length limit")
-        end
-        if _wr_has_unicode_edge_space(wr_pp_text) then
-            _wr_fail("a route pattern must not start or end with Unicode whitespace")
         end
         if wr_pp_text is "" then
             set wr_pp_text to "/"
         end
         if not starts_with(wr_pp_text, "/") then
             set wr_pp_text to "/" + wr_pp_text
+        end
+        if length(wr_pp_text) > max_pattern_length or length(bytes.from_text(wr_pp_text)) > max_pattern_length then
+            _wr_fail("a route pattern exceeds the configured length limit")
         end
         if text.contains(wr_pp_text, "#") then
             _wr_fail("a route pattern must not contain '#'")
@@ -1251,6 +1695,105 @@ module web_router
         give back nothing
     end
 
+    to _wr_percent_escape_byte_at(byte_list, index)
+        if index < 0 or index + 2 >= length(byte_list) then
+            give back nothing
+        end
+        if byte_list[index] is not 37 then
+            give back nothing
+        end
+        set wr_peba_high to _wr_hex_byte(byte_list[index + 1])
+        set wr_peba_low to _wr_hex_byte(byte_list[index + 2])
+        if wr_peba_high is nothing or wr_peba_low is nothing then
+            give back nothing
+        end
+        give back wr_peba_high * 16 + wr_peba_low
+    end
+
+    to _wr_percent_is_continuation(byte)
+        if byte is nothing then
+            give back no
+        end
+        give back byte >= 128 and byte <= 191
+    end
+
+    to _wr_reject_invalid_percent_utf8(byte_list)
+        // Every percent-encoded octet >= 0x80 must belong to a complete,
+        // well-formed UTF-8 sequence made only of consecutive percent escapes.
+        // Incomplete, overlong, surrogate, out-of-range and isolated
+        // continuation octets all fail closed before any decoder can interpret
+        // them differently. Malformed escape syntax (e.g. %ZZ or %) remains a
+        // literal character and is handled by the caller's literal pass-through.
+        set wr_ripu_total to length(byte_list)
+        set wr_ripu_index to 0
+        while wr_ripu_index < wr_ripu_total
+            if byte_list[wr_ripu_index] is not 37 then
+                set wr_ripu_index to wr_ripu_index + 1
+            else
+                set wr_ripu_lead to _wr_percent_escape_byte_at(byte_list, wr_ripu_index)
+                if wr_ripu_lead is nothing then
+                    set wr_ripu_index to wr_ripu_index + 1
+                else if wr_ripu_lead < 128 then
+                    set wr_ripu_index to wr_ripu_index + 3
+                else
+                    set wr_ripu_need to _wr_utf8_sequence_length(wr_ripu_lead)
+                    if wr_ripu_need is nothing then
+                        _wr_fail("invalid percent-encoded UTF-8 sequence")
+                    end
+                    if wr_ripu_need < 2 then
+                        _wr_fail("invalid percent-encoded UTF-8 sequence")
+                    end
+                    if wr_ripu_index + wr_ripu_need * 3 > wr_ripu_total then
+                        _wr_fail("invalid percent-encoded UTF-8 sequence")
+                    end
+                    set wr_ripu_candidate to []
+                    set wr_ripu_cursor to wr_ripu_index
+                    set wr_ripu_k to 0
+                    while wr_ripu_k < wr_ripu_need
+                        set wr_ripu_byte to _wr_percent_escape_byte_at(byte_list, wr_ripu_cursor)
+                        if wr_ripu_byte is nothing then
+                            _wr_fail("invalid percent-encoded UTF-8 sequence")
+                        end
+                        append("wr_ripu_candidate", wr_ripu_byte)
+                        set wr_ripu_cursor to wr_ripu_cursor + 3
+                        set wr_ripu_k to wr_ripu_k + 1
+                    end
+                    set wr_ripu_b1 to wr_ripu_candidate[1]
+                    if wr_ripu_need is 2 then
+                        if wr_ripu_b1 < 128 or wr_ripu_b1 > 191 then
+                            _wr_fail("invalid percent-encoded UTF-8 sequence")
+                        end
+                    else if wr_ripu_need is 3 then
+                        set wr_ripu_b2 to wr_ripu_candidate[2]
+                        if wr_ripu_b1 < 128 or wr_ripu_b1 > 191 or wr_ripu_b2 < 128 or wr_ripu_b2 > 191 then
+                            _wr_fail("invalid percent-encoded UTF-8 sequence")
+                        end
+                        if wr_ripu_lead is 224 and wr_ripu_b1 < 160 then
+                            _wr_fail("invalid percent-encoded UTF-8 sequence")
+                        end
+                        if wr_ripu_lead is 237 and wr_ripu_b1 > 159 then
+                            _wr_fail("invalid percent-encoded UTF-8 sequence")
+                        end
+                    else
+                        set wr_ripu_b2 to wr_ripu_candidate[2]
+                        set wr_ripu_b3 to wr_ripu_candidate[3]
+                        if wr_ripu_b1 < 128 or wr_ripu_b1 > 191 or wr_ripu_b2 < 128 or wr_ripu_b2 > 191 or wr_ripu_b3 < 128 or wr_ripu_b3 > 191 then
+                            _wr_fail("invalid percent-encoded UTF-8 sequence")
+                        end
+                        if wr_ripu_lead is 240 and wr_ripu_b1 < 144 then
+                            _wr_fail("invalid percent-encoded UTF-8 sequence")
+                        end
+                        if wr_ripu_lead is 244 and wr_ripu_b1 > 143 then
+                            _wr_fail("invalid percent-encoded UTF-8 sequence")
+                        end
+                    end
+                    set wr_ripu_index to wr_ripu_cursor
+                end
+            end
+        end
+        give back yes
+    end
+
     to _wr_bytes_to_text_or_nothing(byte_list)
         try
             give back bytes.text(byte_list)
@@ -1280,6 +1823,7 @@ module web_router
             give back value
         end
         set wr_pds_bytes to bytes.from_text(value)
+        _wr_reject_invalid_percent_utf8(wr_pds_bytes)
         set wr_pds_total to length(wr_pds_bytes)
         set wr_pds_tokens to []
         set wr_pds_index to 0
@@ -1355,6 +1899,9 @@ module web_router
                             append("wr_pds_output", wr_pds_token.low)
                             set wr_pds_cursor to wr_pds_cursor + 1
                         else
+                            if _wr_has_control_byte(wr_pds_decoded) or _wr_has_unicode_space(wr_pds_decoded) then
+                                _wr_fail("percent-encoded control characters or Unicode whitespace are not allowed")
+                            end
                             for each wr_pds_decoded_byte in bytes.from_text(wr_pds_decoded)
                                 append("wr_pds_output", wr_pds_decoded_byte)
                             end
@@ -1451,6 +1998,18 @@ module web_router
     end
 
     to _wr_traversal_percent_bytes(source)
+        set wr_tpb_has_percent to no
+        set wr_tpb_scan to 0
+        while wr_tpb_scan < length(source)
+            if source[wr_tpb_scan] is 37 then
+                set wr_tpb_has_percent to yes
+                break
+            end
+            set wr_tpb_scan to wr_tpb_scan + 1
+        end
+        if wr_tpb_has_percent is no then
+            give back source
+        end
         set wr_tpb_out to []
         set wr_tpb_total to length(source)
         set wr_tpb_index to 0
@@ -1474,22 +2033,12 @@ module web_router
         give back wr_tpb_out
     end
 
-    to _wr_bytes_start_match(byte_list, start, pattern)
-        if start + length(pattern) > length(byte_list) then
-            give back no
-        end
-        set wr_bsm_index to 0
-        while wr_bsm_index < length(pattern)
-            if byte_list[start + wr_bsm_index] is not pattern[wr_bsm_index] then
-                give back no
-            end
-            set wr_bsm_index to wr_bsm_index + 1
-        end
-        give back yes
-    end
-
     to _wr_traversal_canonical_once(source)
         set wr_tco_decoded to _wr_traversal_percent_bytes(source)
+        set wr_tco_changed to no
+        if wr_tco_decoded is not source then
+            set wr_tco_changed to yes
+        end
         set wr_tco_out to []
         set wr_tco_total to length(wr_tco_decoded)
         set wr_tco_index to 0
@@ -1500,16 +2049,15 @@ module web_router
                 set wr_tco_index to wr_tco_index + 1
             else
                 set wr_tco_matched to no
+                set wr_tco_consume to 1
+                set wr_tco_rep to nothing
 
-                // Decode overlong UTF-8 encodings of ASCII delimiters such as
-                // %C0%AE (overlong dot) and %C0%AF (overlong slash).
                 if wr_tco_b0 is 192 or wr_tco_b0 is 193 then
                     if wr_tco_index + 1 < wr_tco_total then
                         set wr_tco_b1 to wr_tco_decoded[wr_tco_index + 1]
                         if wr_tco_b1 >= 128 and wr_tco_b1 <= 191 then
-                            set wr_tco_value to (wr_tco_b0 - 192) * 64 + (wr_tco_b1 - 128)
-                            set wr_tco_out to push(wr_tco_out, wr_tco_value)
-                            set wr_tco_index to wr_tco_index + 2
+                            set wr_tco_rep to [(wr_tco_b0 - 192) * 64 + (wr_tco_b1 - 128)]
+                            set wr_tco_consume to 2
                             set wr_tco_matched to yes
                         end
                     end
@@ -1522,8 +2070,8 @@ module web_router
                         if wr_tco_b1 >= 128 and wr_tco_b1 <= 159 and wr_tco_b2 >= 128 and wr_tco_b2 <= 191 then
                             set wr_tco_value to (wr_tco_b1 - 128) * 64 + (wr_tco_b2 - 128)
                             if wr_tco_value <= 127 then
-                                set wr_tco_out to push(wr_tco_out, wr_tco_value)
-                                set wr_tco_index to wr_tco_index + 3
+                                set wr_tco_rep to [wr_tco_value]
+                                set wr_tco_consume to 3
                                 set wr_tco_matched to yes
                             end
                         end
@@ -1538,42 +2086,128 @@ module web_router
                         if wr_tco_b1 >= 128 and wr_tco_b1 <= 143 and wr_tco_b2 >= 128 and wr_tco_b2 <= 191 and wr_tco_b3 >= 128 and wr_tco_b3 <= 191 then
                             set wr_tco_value to (wr_tco_b1 - 128) * 4096 + (wr_tco_b2 - 128) * 64 + (wr_tco_b3 - 128)
                             if wr_tco_value <= 127 then
-                                set wr_tco_out to push(wr_tco_out, wr_tco_value)
-                                set wr_tco_index to wr_tco_index + 4
+                                set wr_tco_rep to [wr_tco_value]
+                                set wr_tco_consume to 4
                                 set wr_tco_matched to yes
                             end
                         end
                     end
                 end
 
-                // Canonicalize fullwidth and NFKC-compatible dot, slash,
-                // backslash and matrix-parameter delimiters for traversal
-                // detection only; captures and route fields stay untouched.
+                // Lead-byte indexed compatibility dispatch for fullwidth and
+                // NFKC-compatible dot, slash, backslash and matrix delimiters.
                 if wr_tco_matched is no then
-                    for each wr_tco_pattern in _wr_traversal_compat
-                        if _wr_bytes_start_match(wr_tco_decoded, wr_tco_index, wr_tco_pattern.bytes) then
-                            for each wr_tco_replacement_byte in wr_tco_pattern.replacement
-                                set wr_tco_out to push(wr_tco_out, wr_tco_replacement_byte)
+                    if wr_tco_b0 is 239 and wr_tco_index + 2 < wr_tco_total then
+                        set wr_tco_b1 to wr_tco_decoded[wr_tco_index + 1]
+                        set wr_tco_b2 to wr_tco_decoded[wr_tco_index + 2]
+                        if wr_tco_b1 is 188 then
+                            if wr_tco_b2 is 133 or wr_tco_b2 is 142 or wr_tco_b2 is 143 or wr_tco_b2 is 155 or wr_tco_b2 is 188 then
+                                set wr_tco_matched to yes
+                                set wr_tco_consume to 3
+                                if wr_tco_b2 is 133 then
+                                    set wr_tco_rep to [37]
+                                else if wr_tco_b2 is 142 then
+                                    set wr_tco_rep to [46]
+                                else if wr_tco_b2 is 143 then
+                                    set wr_tco_rep to [47]
+                                else if wr_tco_b2 is 155 then
+                                    set wr_tco_rep to [59]
+                                else
+                                    set wr_tco_rep to [92]
+                                end
                             end
-                            set wr_tco_index to wr_tco_index + length(wr_tco_pattern.bytes)
+                        else if wr_tco_b1 is 185 then
+                            if wr_tco_b2 is 146 or wr_tco_b2 is 148 or wr_tco_b2 is 168 or wr_tco_b2 is 170 then
+                                set wr_tco_matched to yes
+                                set wr_tco_consume to 3
+                                if wr_tco_b2 is 170 then
+                                    set wr_tco_rep to [37]
+                                else if wr_tco_b2 is 146 then
+                                    set wr_tco_rep to [46]
+                                else if wr_tco_b2 is 148 then
+                                    set wr_tco_rep to [59]
+                                else
+                                    set wr_tco_rep to [92]
+                                end
+                            end
+                        else if wr_tco_b1 is 189 and wr_tco_b2 is 161 then
                             set wr_tco_matched to yes
-                            break
+                            set wr_tco_consume to 3
+                            set wr_tco_rep to [46]
+                        end
+                    else if wr_tco_b0 is 227 and wr_tco_index + 2 < wr_tco_total then
+                        if wr_tco_decoded[wr_tco_index + 1] is 128 and wr_tco_decoded[wr_tco_index + 2] is 130 then
+                            set wr_tco_matched to yes
+                            set wr_tco_consume to 3
+                            set wr_tco_rep to [46]
+                        end
+                    else if wr_tco_b0 is 226 and wr_tco_index + 2 < wr_tco_total then
+                        set wr_tco_b1 to wr_tco_decoded[wr_tco_index + 1]
+                        set wr_tco_b2 to wr_tco_decoded[wr_tco_index + 2]
+                        if wr_tco_b1 is 128 then
+                            if wr_tco_b2 is 164 or wr_tco_b2 is 165 or wr_tco_b2 is 166 or wr_tco_b2 is 167 then
+                                set wr_tco_matched to yes
+                                set wr_tco_consume to 3
+                                if wr_tco_b2 is 165 then
+                                    set wr_tco_rep to [46, 46]
+                                else if wr_tco_b2 is 166 then
+                                    set wr_tco_rep to [46, 46, 46]
+                                else
+                                    set wr_tco_rep to [46]
+                                end
+                            end
+                        else if wr_tco_b1 is 136 and wr_tco_b2 is 149 then
+                            set wr_tco_matched to yes
+                            set wr_tco_consume to 3
+                            set wr_tco_rep to [47]
+                        else if wr_tco_b1 is 129 and wr_tco_b2 is 132 then
+                            set wr_tco_matched to yes
+                            set wr_tco_consume to 3
+                            set wr_tco_rep to [47]
+                        else if wr_tco_b1 is 167 then
+                            if wr_tco_b2 is 184 then
+                                set wr_tco_matched to yes
+                                set wr_tco_consume to 3
+                                set wr_tco_rep to [47]
+                            else if wr_tco_b2 is 181 then
+                                set wr_tco_matched to yes
+                                set wr_tco_consume to 3
+                                set wr_tco_rep to [92]
+                            end
+                        end
+                    else if wr_tco_b0 is 205 and wr_tco_index + 1 < wr_tco_total then
+                        if wr_tco_decoded[wr_tco_index + 1] is 190 then
+                            set wr_tco_matched to yes
+                            set wr_tco_consume to 2
+                            set wr_tco_rep to [59]
                         end
                     end
                 end
 
-                if wr_tco_matched is no then
+                if wr_tco_matched then
+                    for each wr_tco_replacement_byte in wr_tco_rep
+                        set wr_tco_out to push(wr_tco_out, wr_tco_replacement_byte)
+                    end
+                    set wr_tco_index to wr_tco_index + wr_tco_consume
+                    set wr_tco_changed to yes
+                else
                     set wr_tco_out to push(wr_tco_out, wr_tco_b0)
                     set wr_tco_index to wr_tco_index + 1
                 end
             end
         end
+        if wr_tco_changed is no then
+            give back source
+        end
         give back wr_tco_out
     end
 
     to _wr_has_dot_segment_bytes(byte_list)
-        set wr_hdsb_current to []
         set wr_hdsb_total to length(byte_list)
+        set wr_hdsb_segment_length to 0
+        set wr_hdsb_first to -1
+        set wr_hdsb_second to -1
+        set wr_hdsb_semicolon to no
         set wr_hdsb_index to 0
         while wr_hdsb_index <= wr_hdsb_total
             set wr_hdsb_split to no
@@ -1586,30 +2220,27 @@ module web_router
                 end
             end
             if wr_hdsb_split then
-                set wr_hdsb_path_part to []
-                set wr_hdsb_part_index to 0
-                while wr_hdsb_part_index < length(wr_hdsb_current)
-                    if wr_hdsb_current[wr_hdsb_part_index] is 59 then
-                        break
-                    end
-                    set wr_hdsb_path_part to push(wr_hdsb_path_part, wr_hdsb_current[wr_hdsb_part_index])
-                    set wr_hdsb_part_index to wr_hdsb_part_index + 1
+                if wr_hdsb_segment_length is 1 and wr_hdsb_first is 46 then
+                    give back yes
                 end
-                if length(wr_hdsb_path_part) is 1 then
-                    if wr_hdsb_path_part[0] is 46 then
-                        give back yes
-                    end
+                if wr_hdsb_segment_length is 2 and wr_hdsb_first is 46 and wr_hdsb_second is 46 then
+                    give back yes
                 end
-                if length(wr_hdsb_path_part) is 2 then
-                    if wr_hdsb_path_part[0] is 46 then
-                        if wr_hdsb_path_part[1] is 46 then
-                            give back yes
-                        end
-                    end
-                end
-                set wr_hdsb_current to []
+                set wr_hdsb_segment_length to 0
+                set wr_hdsb_first to -1
+                set wr_hdsb_second to -1
+                set wr_hdsb_semicolon to no
             else
-                set wr_hdsb_current to push(wr_hdsb_current, byte_list[wr_hdsb_index])
+                if wr_hdsb_byte is 59 then
+                    set wr_hdsb_semicolon to yes
+                else if wr_hdsb_semicolon is no then
+                    if wr_hdsb_segment_length is 0 then
+                        set wr_hdsb_first to wr_hdsb_byte
+                    else if wr_hdsb_segment_length is 1 then
+                        set wr_hdsb_second to wr_hdsb_byte
+                    end
+                    set wr_hdsb_segment_length to wr_hdsb_segment_length + 1
+                end
             end
             set wr_hdsb_index to wr_hdsb_index + 1
         end
@@ -1618,8 +2249,14 @@ module web_router
 
     to _wr_has_dot_segment(value)
         set wr_hds_bytes to bytes.from_text(value)
+        set wr_hds_budget to length(wr_hds_bytes) * 8 + 64
         set wr_hds_pass to 0
         while wr_hds_pass < WR_MAX_DECODE_PASSES
+            set wr_hds_cost to length(wr_hds_bytes) + 1
+            if wr_hds_budget < wr_hds_cost then
+                give back yes
+            end
+            set wr_hds_budget to wr_hds_budget - wr_hds_cost
             set wr_hds_canonical to _wr_traversal_canonical_once(wr_hds_bytes)
             if _wr_has_dot_segment_bytes(wr_hds_canonical) then
                 give back yes
@@ -1637,10 +2274,16 @@ module web_router
         if not is_text(path) then
             _wr_fail("a request path must be text")
         end
-        if length(path) > max_path_length then
+        if length(path) > max_path_length or length(bytes.from_text(path)) > max_path_length then
             _wr_fail("a request path exceeds the configured length limit")
         end
-        set wr_po_text to _wr_require_text(path, "a request path")
+        if text.contains(path, WR_NUL) then
+            _wr_fail("a request path must not contain a NUL character")
+        end
+        if _wr_has_control_byte(path) and not _wr_has_unicode_space(path) then
+            _wr_fail("a request path must not contain control or Unicode format characters")
+        end
+        set wr_po_text to path
         set wr_po_cut to nothing
         set wr_po_question to text.index_of(wr_po_text, "?")
         if wr_po_question is not nothing then
@@ -1657,17 +2300,21 @@ module web_router
         if wr_po_cut is not nothing then
             set wr_po_text to text.slice(wr_po_text, 0, wr_po_cut)
         end
-        if length(wr_po_text) > max_path_length then
+        set wr_po_text to _wr_require_text(wr_po_text, "a request path")
+        if length(wr_po_text) > max_path_length or length(bytes.from_text(wr_po_text)) > max_path_length then
             _wr_fail("a request path exceeds the configured length limit")
         end
         if _wr_has_raw_space_or_backslash(wr_po_text) then
             _wr_fail("a request path must not contain raw spaces or backslashes")
         end
-        if _wr_has_unicode_edge_space(wr_po_text) then
-            _wr_fail("a request path must not start or end with Unicode whitespace")
+        if not starts_with(wr_po_text, "/") then
+            _wr_fail("a request path must be origin-form starting with '/'")
         end
-        if wr_po_text is "" then
-            set wr_po_text to "/"
+        if text.contains(wr_po_text, "//") then
+            _wr_fail("a request path must not contain repeated slashes")
+        end
+        if length(wr_po_text) > 1 and ends_with(wr_po_text, "/") then
+            _wr_fail("a request path must not contain a trailing slash")
         end
         give back wr_po_text
     end
@@ -1819,7 +2466,11 @@ module web_router
             set wr_ms_rest_raw to []
             set wr_ms_rest_index to wr_ms_required
             while wr_ms_rest_index < wr_ms_request_count
-                set wr_ms_rest_decoded to push(wr_ms_rest_decoded, request_captures[wr_ms_rest_index])
+                set wr_ms_rest_capture to request_captures[wr_ms_rest_index]
+                if text.contains(wr_ms_rest_capture, "/") or text.contains(wr_ms_rest_capture, bytes.text([92])) then
+                    give back {matched: no}
+                end
+                set wr_ms_rest_decoded to push(wr_ms_rest_decoded, wr_ms_rest_capture)
                 set wr_ms_rest_raw to push(wr_ms_rest_raw, request_raw[wr_ms_rest_index])
                 set wr_ms_rest_index to wr_ms_rest_index + 1
             end
@@ -1863,7 +2514,49 @@ module web_router
     end
 
     to _wr_route_view(route)
-        give back _wr_copy_route(route)
+        // Matching exposes a shallow route view. Handlers/names are immutable
+        // values from the router's perspective, so traversing (and duplicating)
+        // potentially 100000-node handlers on every request is unnecessary and
+        // would turn route matching into a per-request CPU/memory amplifier.
+        set wr_rv_methods to []
+        for each wr_rv_method in route.methods
+            set wr_rv_methods to push(wr_rv_methods, wr_rv_method)
+        end
+        set wr_rv_segments to []
+        for each wr_rv_segment in route.segments
+            set wr_rv_segments to push(wr_rv_segments, {
+                kind: wr_rv_segment.kind,
+                name: wr_rv_segment.name,
+                value: wr_rv_segment.value,
+                key: wr_rv_segment.key
+            })
+        end
+        set wr_rv_names to []
+        for each wr_rv_name in route.param_names
+            set wr_rv_names to push(wr_rv_names, wr_rv_name)
+        end
+        give back {
+            methods: wr_rv_methods,
+            pattern: route.pattern,
+            segments: wr_rv_segments,
+            param_names: wr_rv_names,
+            static_count: route.static_count,
+            param_count: route.param_count,
+            has_wildcard: route.has_wildcard,
+            handler: route.handler,
+            name: route.name,
+            order: route.order
+        }
+    end
+
+    to _wr_trie_copy_node(node)
+        give back {
+            routes: node.routes,
+            wildcard_routes: node.wildcard_routes,
+            optional_routes: node.optional_routes,
+            static_children: node.static_children,
+            param_child: node.param_child
+        }
     end
 
     to _wr_new_trie_node()
@@ -1871,7 +2564,7 @@ module web_router
             routes: [],
             wildcard_routes: [],
             optional_routes: [],
-            static_children: _wr_map_empty(),
+            static_children: _wr_map_empty_index(),
             param_child: nothing
         }
     end
@@ -1880,8 +2573,8 @@ module web_router
         set wr_tar_segments to route.segments
         set wr_tar_count to length(wr_tar_segments)
         if wr_tar_count is 0 then
-            set wr_tar_root to root
-            set wr_tar_root.routes to push(wr_tar_root.routes, route)
+            set wr_tar_root to _wr_trie_copy_node(root)
+            set wr_tar_root.routes to push(root.routes, route)
             give back wr_tar_root
         end
         set wr_tar_last to wr_tar_segments[wr_tar_count - 1]
@@ -1913,24 +2606,26 @@ module web_router
             set wr_tar_index to wr_tar_index + 1
         end
         set wr_tar_leaf to wr_tar_nodes[length(wr_tar_nodes) - 1]
+        set wr_tar_new_leaf to _wr_trie_copy_node(wr_tar_leaf)
         if wr_tar_last.kind is "wildcard" then
-            set wr_tar_leaf.wildcard_routes to push(wr_tar_leaf.wildcard_routes, route)
+            set wr_tar_new_leaf.wildcard_routes to push(wr_tar_leaf.wildcard_routes, route)
         else if wr_tar_last.kind is "optional" then
-            set wr_tar_leaf.optional_routes to push(wr_tar_leaf.optional_routes, route)
+            set wr_tar_new_leaf.optional_routes to push(wr_tar_leaf.optional_routes, route)
         else
-            set wr_tar_leaf.routes to push(wr_tar_leaf.routes, route)
+            set wr_tar_new_leaf.routes to push(wr_tar_leaf.routes, route)
         end
-        set wr_tar_child to wr_tar_leaf
+        set wr_tar_child to wr_tar_new_leaf
         set wr_tar_index to length(wr_tar_edges) - 1
         while wr_tar_index >= 0
             set wr_tar_edge to wr_tar_edges[wr_tar_index]
             set wr_tar_parent_node to wr_tar_nodes[wr_tar_index]
+            set wr_tar_new_parent to _wr_trie_copy_node(wr_tar_parent_node)
             if wr_tar_edge.kind is "static" then
-                set wr_tar_parent_node.static_children to _wr_map_put(wr_tar_parent_node.static_children, wr_tar_edge.key, wr_tar_child)
+                set wr_tar_new_parent.static_children to _wr_map_put(wr_tar_parent_node.static_children, wr_tar_edge.key, wr_tar_child)
             else
-                set wr_tar_parent_node.param_child to wr_tar_child
+                set wr_tar_new_parent.param_child to wr_tar_child
             end
-            set wr_tar_child to wr_tar_parent_node
+            set wr_tar_child to wr_tar_new_parent
             set wr_tar_index to wr_tar_index - 1
         end
         give back wr_tar_child
@@ -1948,20 +2643,34 @@ module web_router
         set wr_cmr_candidates to []
         set wr_cmr_frontier to [root]
         set wr_cmr_depth to 0
+        set wr_cmr_nodes to 0
         while length(wr_cmr_frontier) > 0
             set wr_cmr_next to []
             for each wr_cmr_node in wr_cmr_frontier
+                set wr_cmr_nodes to wr_cmr_nodes + 1
+                if wr_cmr_nodes > WR_MATCH_MAX_TRIE_NODES then
+                    _wr_fail("request matching exceeds the configured trie node budget")
+                end
                 for each wr_cmr_wildcard in wr_cmr_node.wildcard_routes
                     set wr_cmr_candidates to push(wr_cmr_candidates, wr_cmr_wildcard)
+                    if length(wr_cmr_candidates) > WR_MATCH_MAX_CANDIDATES then
+                        _wr_fail("request matching exceeds the configured candidate budget")
+                    end
                 end
                 if wr_cmr_depth is wr_cmr_needed then
                     for each wr_cmr_exact in wr_cmr_node.routes
                         set wr_cmr_candidates to push(wr_cmr_candidates, wr_cmr_exact)
+                        if length(wr_cmr_candidates) > WR_MATCH_MAX_CANDIDATES then
+                            _wr_fail("request matching exceeds the configured candidate budget")
+                        end
                     end
                 end
                 if wr_cmr_depth is wr_cmr_needed or wr_cmr_depth + 1 is wr_cmr_needed then
                     for each wr_cmr_optional in wr_cmr_node.optional_routes
                         set wr_cmr_candidates to push(wr_cmr_candidates, wr_cmr_optional)
+                        if length(wr_cmr_candidates) > WR_MATCH_MAX_CANDIDATES then
+                            _wr_fail("request matching exceeds the configured candidate budget")
+                        end
                     end
                 end
                 if wr_cmr_depth < wr_cmr_needed then
@@ -1980,16 +2689,52 @@ module web_router
         give back wr_cmr_candidates
     end
 
+    to _wr_derive_state(state, routes, capability, total_segments, route_trie, public_routes, routes_fingerprint)
+        set wr_ds_origin to capability
+        if "snapshot_origin" is in keys(state) then
+            set wr_ds_origin to state.snapshot_origin
+        end
+        give back {
+            id: state.id,
+            generation: state.generation,
+            capability: capability,
+            snapshot_origin: wr_ds_origin,
+            routes_fingerprint: routes_fingerprint,
+            routes: routes,
+            public_routes: public_routes,
+            route_count: length(routes),
+            case_sensitive: state.case_sensitive,
+            decode_separators: state.decode_separators,
+            max_pattern_length: state.max_pattern_length,
+            max_path_length: state.max_path_length,
+            max_segments: state.max_segments,
+            max_params: state.max_params,
+            max_routes: state.max_routes,
+            max_total_segments: state.max_total_segments,
+            total_segments: total_segments,
+            max_methods: state.max_methods,
+            max_method_length: state.max_method_length,
+            route_trie: route_trie
+        }
+    end
+
     to _wr_clone_state(state)
         set wr_cs_routes to []
+        set wr_cs_public_routes to []
         for each wr_cs_route in state.routes
-            set wr_cs_routes to push(wr_cs_routes, _wr_copy_route(wr_cs_route))
+            set wr_cs_route_copy to _wr_copy_route(wr_cs_route)
+            set wr_cs_routes to push(wr_cs_routes, wr_cs_route_copy)
+            set wr_cs_public_routes to push(wr_cs_public_routes, _wr_copy_route(wr_cs_route_copy))
         end
+        set wr_cs_origin to _wr_snapshot_origin_of(state)
         set wr_cs_clone to {
             id: state.id,
             generation: state.generation,
             capability: state.capability,
+            snapshot_origin: wr_cs_origin,
+            routes_fingerprint: state.routes_fingerprint,
             routes: wr_cs_routes,
+            public_routes: wr_cs_public_routes,
             route_count: length(wr_cs_routes),
             case_sensitive: state.case_sensitive,
             decode_separators: state.decode_separators,
@@ -1998,6 +2743,8 @@ module web_router
             max_segments: state.max_segments,
             max_params: state.max_params,
             max_routes: state.max_routes,
+            max_total_segments: state.max_total_segments,
+            total_segments: state.total_segments,
             max_methods: state.max_methods,
             max_method_length: state.max_method_length,
             route_trie: _wr_new_trie_node()
@@ -2026,6 +2773,7 @@ module web_router
         set wr_new_max_segments to _wr_limit_value(wr_new_options, "max_segments", WR_DEFAULT_MAX_SEGMENTS, WR_MAX_SEGMENTS)
         set wr_new_max_params to _wr_limit_value(wr_new_options, "max_params", WR_DEFAULT_MAX_PARAMS, WR_MAX_PARAMS)
         set wr_new_max_routes to _wr_limit_value(wr_new_options, "max_routes", WR_DEFAULT_MAX_ROUTES, WR_MAX_ROUTES)
+        set wr_new_max_total_segments to _wr_limit_alias_value(wr_new_options, "max_total_segments", ["max_index_nodes", "max_total_nodes", "max_segments_total"], WR_DEFAULT_MAX_TOTAL_SEGMENTS, WR_MAX_TOTAL_SEGMENTS)
         set wr_new_max_methods to _wr_limit_value(wr_new_options, "max_methods", WR_DEFAULT_MAX_METHODS, WR_MAX_METHODS)
         set wr_new_max_method_length to _wr_limit_value(wr_new_options, "max_method_length", WR_DEFAULT_MAX_METHOD_LENGTH, WR_MAX_METHOD_LENGTH)
         set wr_new_reusable to _wr_reusable_id_state()
@@ -2045,7 +2793,10 @@ module web_router
             id: wr_new_id,
             generation: wr_new_generation,
             capability: wr_new_capability,
+            snapshot_origin: wr_new_capability,
+            routes_fingerprint: _wr_empty_routes_fingerprint(),
             routes: [],
+            public_routes: [],
             route_count: 0,
             case_sensitive: wr_new_case_sensitive,
             decode_separators: wr_new_decode_separators,
@@ -2054,6 +2805,8 @@ module web_router
             max_segments: wr_new_max_segments,
             max_params: wr_new_max_params,
             max_routes: wr_new_max_routes,
+            max_total_segments: wr_new_max_total_segments,
+            total_segments: 0,
             max_methods: wr_new_max_methods,
             max_method_length: wr_new_max_method_length,
             route_trie: _wr_new_trie_node()
@@ -2103,15 +2856,15 @@ module web_router
 
         set wr_ar_resolved to _wr_resolve_router(router)
         set wr_ar_state to wr_ar_resolved.state
-        if wr_ar_resolved.live is no then
-            set wr_ar_state to _wr_clone_state(wr_ar_state)
-            set wr_ar_state.capability to _wr_mint_capability(wr_ar_state.id, wr_ar_state.generation)
-        end
         if length(wr_ar_state.routes) >= wr_ar_state.max_routes then
             _wr_fail("a router exceeds the configured route limit")
         end
         set wr_ar_methods to _wr_normalize_methods(wr_ar_method, wr_ar_state.max_methods, wr_ar_state.max_method_length)
         set wr_ar_parsed to _wr_parse_pattern(wr_ar_pattern, wr_ar_state.case_sensitive, wr_ar_state.max_pattern_length, wr_ar_state.max_segments, wr_ar_state.max_params)
+        set wr_ar_segment_count to length(wr_ar_parsed.segments)
+        if wr_ar_state.total_segments + wr_ar_segment_count > wr_ar_state.max_total_segments then
+            _wr_fail("a router exceeds the configured aggregate segment limit")
+        end
         set wr_ar_route to {
             methods: wr_ar_methods,
             pattern: wr_ar_parsed.pattern,
@@ -2120,35 +2873,59 @@ module web_router
             static_count: wr_ar_parsed.static_count,
             param_count: wr_ar_parsed.param_count,
             has_wildcard: wr_ar_parsed.has_wildcard,
-            handler: wr_ar_handler,
-            name: wr_ar_name,
+            handler: _wr_deep_copy(wr_ar_handler),
+            name: _wr_deep_copy(wr_ar_name),
             order: _wr_next_order
         }
-        set _wr_next_order to _wr_next_order + 1
-        set wr_ar_state.routes to push(wr_ar_state.routes, wr_ar_route)
-        set wr_ar_state.route_count to length(wr_ar_state.routes)
-        set wr_ar_state to _wr_index_route(wr_ar_state, wr_ar_route)
-        if wr_ar_resolved.live is yes then
-            _wr_store_state(wr_ar_state)
-        else
-            _wr_store_snapshot(wr_ar_state)
+        set wr_ar_public_route to _wr_copy_route(wr_ar_route)
+        // Index into a fresh persistent route trie first. Nothing on the live
+        // or snapshot state is mutated until the candidate state has been
+        // stored successfully, so any indexing/map failure rolls back cleanly.
+        set wr_ar_trie to _wr_new_trie_node()
+        if "route_trie" is in keys(wr_ar_state) and is_record(wr_ar_state.route_trie) then
+            set wr_ar_trie to _wr_trie_add_route(wr_ar_state.route_trie, wr_ar_route)
         end
-        give back _wr_public_router(wr_ar_state)
+        set wr_ar_capability to wr_ar_state.capability
+        if wr_ar_resolved.live is no then
+            set wr_ar_capability to _wr_mint_capability(wr_ar_state.id, wr_ar_state.generation)
+        end
+        set wr_ar_public_routes to push(wr_ar_state.public_routes, wr_ar_public_route)
+        set wr_ar_fingerprint to _wr_extend_routes_fingerprint(wr_ar_state.routes_fingerprint, wr_ar_route)
+        if wr_ar_fingerprint is nothing then
+            _wr_fail("route handler or name must not contain non-finite numbers")
+        end
+        set wr_ar_candidate to _wr_derive_state(wr_ar_state, push(wr_ar_state.routes, wr_ar_route), wr_ar_capability, wr_ar_state.total_segments + wr_ar_segment_count, wr_ar_trie, wr_ar_public_routes, wr_ar_fingerprint)
+        if wr_ar_resolved.live is yes then
+            _wr_store_state(wr_ar_candidate)
+        else
+            _wr_store_snapshot(wr_ar_candidate, no)
+        end
+        set _wr_next_order to _wr_next_order + 1
+        give back _wr_public_router(wr_ar_candidate)
     end
 
     to _wr_split_segments_limited(path, max_length, max_segments)
         if not is_text(path) then
             _wr_fail("a path must be text")
         end
-        if length(path) > max_length then
+        if length(path) > max_length or length(bytes.from_text(path)) > max_length then
             _wr_fail("a path exceeds the configured length limit")
         end
         set wr_ss_text to _wr_require_text(path, "a path")
         if _wr_has_raw_space_or_backslash(wr_ss_text) then
             _wr_fail("a path must not contain raw spaces or backslashes")
         end
+        if not starts_with(wr_ss_text, "/") then
+            _wr_fail("a path must be origin-form starting with '/'")
+        end
+        if text.contains(wr_ss_text, "//") then
+            _wr_fail("a path must not contain repeated slashes")
+        end
+        if length(wr_ss_text) > 1 and ends_with(wr_ss_text, "/") then
+            _wr_fail("a path must not contain a trailing slash")
+        end
         set wr_ss_segments to []
-        if wr_ss_text is "" then
+        if wr_ss_text is "/" then
             give back wr_ss_segments
         end
         for each wr_ss_part in text.split(wr_ss_text, "/")
@@ -2207,6 +2984,9 @@ module web_router
             set wr_mr_candidates to wr_mr_state.routes
         end
         set wr_mr_total to length(wr_mr_candidates)
+        if wr_mr_total > WR_MATCH_MAX_CANDIDATES then
+            _wr_fail("request matching exceeds the configured candidate budget")
+        end
 
         set wr_mr_allowed_list to []
         set wr_mr_allowed_seen to collections.defaultdict(no)
@@ -2230,9 +3010,15 @@ module web_router
         set wr_mr_any_wildcard to no
         set wr_mr_any_order to 0
 
+        set wr_mr_segment_steps_left to WR_MATCH_MAX_SEGMENT_STEPS
         set wr_mr_candidate_index to 0
         while wr_mr_candidate_index < wr_mr_total
             set wr_mr_route to wr_mr_candidates[wr_mr_candidate_index]
+            set wr_mr_trial_cost to length(wr_mr_route.segments) + length(wr_mr_segments) + 1
+            if wr_mr_segment_steps_left < wr_mr_trial_cost then
+                _wr_fail("request matching exceeds the configured segment work budget")
+            end
+            set wr_mr_segment_steps_left to wr_mr_segment_steps_left - wr_mr_trial_cost
             set wr_mr_trial to _wr_match_segments(wr_mr_route, wr_mr_segments, wr_mr_request_keys, wr_mr_request_captures)
             if wr_mr_trial.matched is yes then
                 if wr_mr_allowed_wildcard is no then
@@ -2322,7 +3108,7 @@ module web_router
                 route_method: wr_mr_best_method,
                 head_fallback: wr_mr_best_head_fallback,
                 route: wr_mr_route_view,
-                handler: wr_mr_route_view.handler,
+                handler: wr_mr_best_route.handler,
                 params: wr_mr_params,
                 raw_params: wr_mr_raw_params,
                 allowed_methods: wr_mr_allowed_sorted
@@ -2400,21 +3186,18 @@ module web_router
 
     to clear_routes(router)
         set wr_cr_resolved to _wr_resolve_router(router)
-        if wr_cr_resolved.live is yes then
-            set wr_cr_router to wr_cr_resolved.state
-        else
-            set wr_cr_router to _wr_clone_state(wr_cr_resolved.state)
-            set wr_cr_router.capability to _wr_mint_capability(wr_cr_router.id, wr_cr_router.generation)
+        set wr_cr_state to wr_cr_resolved.state
+        set wr_cr_capability to wr_cr_state.capability
+        if wr_cr_resolved.live is no then
+            set wr_cr_capability to _wr_mint_capability(wr_cr_state.id, wr_cr_state.generation)
         end
-        set wr_cr_router.routes to []
-        set wr_cr_router.route_count to 0
-        set wr_cr_router.route_trie to _wr_new_trie_node()
+        set wr_cr_candidate to _wr_derive_state(wr_cr_state, [], wr_cr_capability, 0, _wr_new_trie_node(), [], _wr_empty_routes_fingerprint())
         if wr_cr_resolved.live is yes then
-            _wr_store_state(wr_cr_router)
+            _wr_store_state(wr_cr_candidate)
         else
-            _wr_store_snapshot(wr_cr_router)
+            _wr_store_snapshot(wr_cr_candidate, no)
         end
-        give back _wr_public_router(wr_cr_router)
+        give back _wr_public_router(wr_cr_candidate)
     end
 
     export new_router, add_route, match_route, method_allowed, allowed_methods, route_count, clear_routes, release_router, forget_router, split_segments

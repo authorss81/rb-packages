@@ -22,18 +22,32 @@ test "web_router rbl: method lists dedupe before wildcard expansion"
     expect R.allowed_methods(wild, "/w") to be ["*"]
 end
 
-test "web_router rbl: malformed octets stay literal while valid neighbours decode"
+test "web_router rbl: malformed octets reject while valid neighbours decode"
     import web_router as R
-    set replacement to bytes.text([239, 191, 189])
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:v", "f")
 
-    expect R.match_route(router, "GET", "/f/%41%42%C3").params.v to be "AB%C3"
-    expect R.match_route(router, "GET", "/f/%C3%28%42").params.v to be "%C3(B"
+    for each malformed in ["%41%42%C3", "%C3%28%42", "%41%80", "%FF"]
+        set message to ""
+        try
+            R.match_route(router, "GET", "/f/" + malformed)
+        catch error of Runtime failure
+            set message to failure.message
+        end
+        expect text.contains(message, "web_router:") to be yes
+        expect text.contains(message, "percent-encoded UTF-8") to be yes
+    end
     expect R.match_route(router, "GET", "/f/%E2%82%AC%41").params.v to be "€A"
     expect R.match_route(router, "GET", "/f/%F0%9F%92%A9").params.v to be "💩"
-    expect R.match_route(router, "GET", "/f/%7f%20").params.v to be replacement + " "
+    expect R.match_route(router, "GET", "/f/%41%42").params.v to be "AB"
     expect R.match_route(router, "GET", "/f/%%34%31").params.v to be "%41"
+    set encoded_control_rejected to no
+    try
+        R.match_route(router, "GET", "/f/%7f%20")
+    catch error of Runtime failure
+        set encoded_control_rejected to text.contains(failure.message, "web_router:")
+    end
+    expect encoded_control_rejected to be yes
 end
 
 test "web_router rbl: clear_routes rebuilds the static index for new routes"
@@ -132,7 +146,13 @@ test "web_router rbl: raw control bytes are rejected in methods, patterns and ta
 
     set encoded_ok to R.new_router()
     set encoded_ok to R.add_route(encoded_ok, "GET", "/f/:v", "f")
-    expect length(R.match_route(encoded_ok, "GET", "/f/%09").params.v) to be 1
+    set encoded_control_rejected to no
+    try
+        R.match_route(encoded_ok, "GET", "/f/%09")
+    catch error of Runtime failure
+        set encoded_control_rejected to text.contains(failure.message, "web_router:")
+    end
+    expect encoded_control_rejected to be yes
 end
 
 test "web_router rbl: deep catch-all and optional captures stay bounded"
@@ -204,11 +224,18 @@ test "web_router rbl: raw space, backslash and dot traversal are rejected"
     expect wr_rbl_reject_match(router, "/safe/%2e%2e/x") to be yes
     expect wr_rbl_reject_match(router, "/safe/%252E%252E/x") to be yes
     expect wr_rbl_reject_match(router, "/safe/%2F../x") to be yes
+    expect wr_rbl_reject_match(router, "safe/x") to be yes
+    expect wr_rbl_reject_match(router, "/safe//x") to be yes
+    expect wr_rbl_reject_match(router, "/safe/x/") to be yes
+    expect wr_rbl_reject_match(router, "//safe/x") to be yes
 
     expect wr_rbl_reject_split("/a" + space + "b") to be yes
     expect wr_rbl_reject_split("/a" + backslash + "b") to be yes
     expect wr_rbl_reject_split("/a/../b") to be yes
     expect wr_rbl_reject_split("/a/%2E/b") to be yes
+    expect wr_rbl_reject_split("a/b") to be yes
+    expect wr_rbl_reject_split("/a//b") to be yes
+    expect wr_rbl_reject_split("/a/b/") to be yes
 
     set encoded to R.match_route(router, "GET", "/safe/a" + "%20" + "b")
     expect encoded.handler to be "safe"
@@ -257,6 +284,20 @@ test "web_router rbl: encoded separators stay literal unless explicitly decoded"
     set decoded_back to R.match_route(explicit, "GET", "/f/a%5Cb")
     expect decoded_back.params.v to be "a" + backslash + "b"
     expect decoded_back.raw_params.v to be "a%5Cb"
+
+    set explicit to R.add_route(explicit, "GET", "/w/*rest", "w")
+    set explicit to R.add_route(explicit, "GET", "/w/a%2Fb", "static-encoded")
+    set split_wild to R.match_route(explicit, "GET", "/w/a/b")
+    expect split_wild.handler to be "w"
+    expect split_wild.params.rest to be "a/b"
+    expect R.match_route(explicit, "GET", "/w/a%2Fb").handler to be "static-encoded"
+    set escaped_wild to R.match_route(explicit, "GET", "/w/a%2Fb/c")
+    expect escaped_wild.matched to be no
+    set escaped_back_wild to R.match_route(explicit, "GET", "/w/a%5Cb/c")
+    expect escaped_back_wild.matched to be no
+    set literal_percent to R.match_route(explicit, "GET", "/w/a%252Fb")
+    expect literal_percent.matched to be yes
+    expect literal_percent.params.rest to be "a%2Fb"
 
     set bad_option to no
     try

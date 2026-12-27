@@ -2,23 +2,33 @@
 // malformed input, percent decoding, route precedence, method negotiation,
 // registry lifecycle and the static-segment index.
 
-test "web_router hardening: fragment-only request targets normalize to root"
+test "web_router hardening: origin-form fragment-only request targets reach root"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/", "home")
 
-    set fragment to R.match_route(router, "GET", "#top")
+    set fragment to R.match_route(router, "GET", "/#top")
     expect fragment.matched to be yes
     expect fragment.status to be 200
     expect fragment.path to be "/"
     expect fragment.handler to be "home"
 
-    set mixed to R.match_route(router, "GET", "#frag?query=1")
+    set mixed to R.match_route(router, "GET", "/#frag?query=1")
     expect mixed.matched to be yes
     expect mixed.path to be "/"
 
-    expect R.match_route(router, "GET", "#").matched to be yes
-    expect R.match_route(router, "GET", "?#frag").path to be "/"
+    expect R.match_route(router, "GET", "/#").matched to be yes
+    expect R.match_route(router, "GET", "/?#frag").path to be "/"
+
+    for each bad in ["#top", "#frag?query=1", "#", "?#frag"]
+        set rejected to no
+        try
+            R.match_route(router, "GET", bad)
+        catch error of Runtime failure
+            set rejected to text.contains(failure.message, "web_router:")
+        end
+        expect rejected to be yes
+    end
 end
 
 test "web_router hardening: query and fragment are cut at the earliest marker"
@@ -57,15 +67,19 @@ test "web_router hardening: partial escapes keep valid runs and literal tails"
 
     expect R.match_route(router, "GET", "/f/%41%ZZ").params.v to be "A%ZZ"
     expect R.match_route(router, "GET", "/f/%41%").params.v to be "A%"
-    expect R.match_route(router, "GET", "/f/%C3%41").params.v to be "%C3A"
-    expect R.match_route(router, "GET", "/f/%FF%41").params.v to be "%FFA"
-    expect R.match_route(router, "GET", "/f/%41%FF%42").params.v to be "A%FFB"
-    expect R.match_route(router, "GET", "/f/%41%C3").params.v to be "A%C3"
-    expect R.match_route(router, "GET", "/f/%C3%FF%41").params.v to be "%C3%FFA"
-    expect R.match_route(router, "GET", "/f/%E2%82").params.v to be "%E2%82"
     expect R.match_route(router, "GET", "/f/a%2").params.v to be "a%2"
     expect R.match_route(router, "GET", "/f/a%").params.v to be "a%"
     expect R.match_route(router, "GET", "/f/%%41").params.v to be "%A"
+    for each malformed in ["%C3%41", "%FF%41", "%41%FF%42", "%41%C3", "%C3%FF%41", "%E2%82"]
+        set message to ""
+        try
+            R.match_route(router, "GET", "/f/" + malformed)
+        catch error of Runtime failure
+            set message to failure.message
+        end
+        expect text.contains(message, "web_router:") to be yes
+        expect text.contains(message, "percent-encoded UTF-8") to be yes
+    end
 end
 
 test "web_router hardening: static patterns are decoded while matching"
@@ -225,7 +239,13 @@ test "web_router hardening: optional segments accept zero or exactly one segment
     set missing to R.match_route(router, "GET", "/items")
     expect missing.matched to be yes
     expect missing.params.id is nothing to be yes
-    expect R.match_route(router, "GET", "/items/").params.id is nothing to be yes
+    set trailing_rejected to no
+    try
+        R.match_route(router, "GET", "/items/")
+    catch error of Runtime failure
+        set trailing_rejected to text.contains(failure.message, "web_router:")
+    end
+    expect trailing_rejected to be yes
     expect R.match_route(router, "GET", "/items/7").params.id to be "7"
     expect R.match_route(router, "GET", "/items/7/8").matched to be no
 end
@@ -237,12 +257,19 @@ test "web_router hardening: catch-all captures zero or many decoded segments"
     set router to R.add_route(router, "GET", "/*rest", "root-rest")
 
     expect R.match_route(router, "GET", "/files").params.path to be ""
-    expect R.match_route(router, "GET", "/files/").params.path to be ""
     expect R.match_route(router, "GET", "/files/a").params.path to be "a"
     set encoded to R.match_route(router, "GET", "/files/a%2Fb/c%20d")
     expect encoded.params.path to be "a%2Fb/c d"
     expect encoded.raw_params.path to be "a%2Fb/c%20d"
-    expect R.match_route(router, "GET", "/files/a//b///c").params.path to be "a/b/c"
+    for each bad in ["/files/", "/files/a//b///c", "//files/a"]
+        set rejected to no
+        try
+            R.match_route(router, "GET", bad)
+        catch error of Runtime failure
+            set rejected to text.contains(failure.message, "web_router:")
+        end
+        expect rejected to be yes
+    end
     expect R.match_route(router, "GET", "/").params.rest to be ""
 end
 
@@ -376,25 +403,31 @@ test "web_router hardening: malformed paths and routers are rejected"
     expect wr_h_reject_router({routes: "not-a-list"}) to be yes
 end
 
-test "web_router hardening: result paths are canonical slash-normalized"
+test "web_router hardening: request targets reject alias-prone separators"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/admin/secret", "secret")
     set router to R.add_route(router, "GET", "/a/:x/b", "dotted")
 
-    set repeated to R.match_route(router, "GET", "//admin///secret/?x=1")
-    expect repeated.matched to be yes
-    expect repeated.path to be "/admin/secret"
-    expect repeated.raw_path to be "//admin///secret/"
+    set canonical to R.match_route(router, "GET", "/admin/secret?x=1")
+    expect canonical.matched to be yes
+    expect canonical.path to be "/admin/secret"
+    expect canonical.raw_path to be "/admin/secret"
 
-    set relative to R.match_route(router, "GET", "a//b/")
-    expect relative.status to be 404
-    expect relative.path to be "/a/b"
-    expect relative.raw_path to be "a//b/"
-
-    set root to R.match_route(router, "GET", "///")
-    expect root.status to be 404
-    expect root.path to be "/"
+    to wr_h_reject_alias(value)
+        try
+            R.match_route(router, "GET", value)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
+        end
+        give back no
+    end
+    expect wr_h_reject_alias("//admin///secret/?x=1") to be yes
+    expect wr_h_reject_alias("/admin/secret/") to be yes
+    expect wr_h_reject_alias("/admin//secret") to be yes
+    expect wr_h_reject_alias("admin/secret") to be yes
+    expect wr_h_reject_alias("a//b/") to be yes
+    expect wr_h_reject_alias("///") to be yes
 
     to wr_h_reject_dotted(value)
         try
@@ -409,8 +442,6 @@ test "web_router hardening: result paths are canonical slash-normalized"
     expect wr_h_reject_dotted("/a/./b") to be yes
     expect wr_h_reject_dotted("/a b") to be yes
     expect wr_h_reject_dotted("/a\\b") to be yes
-
-    expect R.match_route(router, "//admin//secret/").path to be "/admin/secret"
 end
 
 test "web_router hardening: explicit nil paths are rejected"
