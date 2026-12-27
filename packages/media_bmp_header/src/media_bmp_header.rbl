@@ -9,7 +9,9 @@ module media_bmp_header
     constant BITMAPV5HEADER_SIZE to 124
     constant INT32_MIN to -2147483648
     constant MAX_DIMENSION to 1000000
-    constant MAX_IMAGE_SIZE to 1073741824
+    constant MAX_DECODED_PIXELS to 25000000
+    constant MAX_IMAGE_SIZE to 67108864
+    constant MAX_INPUT_SIZE to 67108864
 
     to _mbh_abort(message)
         // Assertion-independent, structurally non-returning failure guard.
@@ -47,25 +49,45 @@ module media_bmp_header
         give back yes
     end
 
-    to _mbh_bytes(value)
-        if is_text(value) then
-            give back bytes.from_text(value)
+    to _mbh_check_input_size(size)
+        if size > MAX_INPUT_SIZE then
+            _mbh_fail("BMP input exceeds maximum supported size")
         end
-        if not is_list(value) then
-            _mbh_fail("data must be text or a list of byte values")
+        give back nothing
+    end
+
+    to _mbh_text_char_limit()
+        // Worst-case UTF-8 expansion is four bytes per text unit, so bounding
+        // the character count first prevents amplification past MAX_INPUT_SIZE.
+        give back math.floor(MAX_INPUT_SIZE / 4)
+    end
+
+    to _mbh_check_text_size(size)
+        if size > _mbh_text_char_limit() then
+            _mbh_fail("BMP text input exceeds maximum supported size")
         end
-        // Copy so later caller mutation cannot alias the parsed byte list.
-        set mbh_result to []
+        give back nothing
+    end
+
+    to _mbh_header_prefix_limit()
+        // No header field read by the parser lives beyond the largest file +
+        // DIB header (14 + 124 bytes). Bitfield masks end even earlier (70).
+        give back FILE_HEADER_SIZE + BITMAPV5HEADER_SIZE
+    end
+
+    to _mbh_validate_header_prefix(data)
+        set mbh_limit to _mbh_header_prefix_limit()
+        if length(data) < mbh_limit then
+            set mbh_limit to length(data)
+        end
         set mbh_index to 0
-        while mbh_index < length(value)
-            set mbh_item to value[mbh_index]
-            if not _mbh_is_byte(mbh_item) then
+        while mbh_index < mbh_limit
+            if not _mbh_is_byte(data[mbh_index]) then
                 _mbh_fail("byte at index " + to_text(mbh_index) + " must be a whole number between 0 and 255")
             end
-            set mbh_result to push(mbh_result, mbh_item + 0)
             set mbh_index to mbh_index + 1
         end
-        give back mbh_result
+        give back nothing
     end
 
     to _mbh_byte(data, index)
@@ -311,26 +333,39 @@ module media_bmp_header
 
     to is_bmp_signature(value)
         if is_text(value) then
-            set mbh_data to bytes.from_text(value)
-        else if is_list(value) then
-            set mbh_data to value
-        else
+            // Text signature checks inspect only the first two characters and
+            // never materialize the full UTF-8 byte buffer.
+            if length(value) < 2 or length(value) > _mbh_text_char_limit() then
+                give back no
+            end
+            if text.slice(value, 0, 2) is not BMP_SIGNATURE_TEXT then
+                give back no
+            end
+            give back yes
+        end
+        if not is_list(value) then
             give back no
         end
-        if length(mbh_data) < 2 then
+        set mbh_size to length(value)
+        if mbh_size < 2 or mbh_size > MAX_INPUT_SIZE then
             give back no
         end
-        set mbh_index to 0
-        while mbh_index < length(mbh_data)
-            if not _mbh_is_byte(mbh_data[mbh_index]) then
+        if not _mbh_is_byte(value[0]) or not _mbh_is_byte(value[1]) then
+            give back no
+        end
+        if value[0] is not 66 or value[1] is not 77 then
+            give back no
+        end
+        // A BM-prefixed list still validates the remaining entries so a
+        // non-byte value anywhere in the declared payload returns no.
+        set mbh_index to 2
+        while mbh_index < mbh_size
+            if not _mbh_is_byte(value[mbh_index]) then
                 give back no
             end
             set mbh_index to mbh_index + 1
         end
-        if mbh_data[0] is 66 and mbh_data[1] is 77 then
-            give back yes
-        end
-        give back no
+        give back yes
     end
 
     to _mbh_core_info(data)
@@ -367,8 +402,27 @@ module media_bmp_header
         end
     end
 
+    to _mbh_required_image_size(info)
+        // Dimensions are bounded before this call so the arithmetic cannot
+        // overflow host numeric precision.
+        set mbh_row_bits to info.width * info.bit_count
+        set mbh_stride to math.floor((mbh_row_bits + 31) / 32) * 4
+        give back mbh_stride * info.height
+    end
+
     to _mbh_validate_payload(info, compression, data_offset, file_size)
         set mbh_available to file_size - data_offset
+        // Every compression mode decodes to a full stride * height image, so
+        // bound both decoded pixel count and decoded bytes (not just the
+        // possibly tiny compressed payload) before accepting compressed
+        // headers.
+        if info.width * info.height > MAX_DECODED_PIXELS then
+            _mbh_fail("BMP pixel payload exceeds maximum supported size")
+        end
+        set mbh_required to _mbh_required_image_size(info)
+        if mbh_required > MAX_IMAGE_SIZE then
+            _mbh_fail("BMP pixel payload exceeds maximum supported size")
+        end
         if compression is 4 or compression is 5 then
             if info.image_size is 0 then
                 _mbh_fail("BMP JPEG/PNG payload size must be positive")
@@ -385,17 +439,13 @@ module media_bmp_header
             if mbh_available <= 0 then
                 _mbh_fail("BMP pixel payload is truncated")
             end
+            if info.image_size is 0 then
+                _mbh_fail("BMP RLE payload size must be positive")
+            end
             give back nothing
         end
         // Uncompressed RGB, CMYK, and bitfield formats need a full stride *
-        // height buffer. Dimensions are bounded first so the arithmetic cannot
-        // overflow host numeric precision.
-        set mbh_row_bits to info.width * info.bit_count
-        set mbh_stride to math.floor((mbh_row_bits + 31) / 32) * 4
-        set mbh_required to mbh_stride * info.height
-        if mbh_required > MAX_IMAGE_SIZE then
-            _mbh_fail("BMP pixel payload exceeds maximum supported size")
-        end
+        // height buffer.
         if mbh_available < mbh_required then
             _mbh_fail("BMP pixel payload is truncated")
         end
@@ -410,38 +460,75 @@ module media_bmp_header
         give back nothing
     end
 
-    to parse_bmp_header(value)
-        set mbh_data to _mbh_bytes(value)
-        if length(mbh_data) < FILE_HEADER_SIZE then
+    to _mbh_validate_orientation(info)
+        if info.top_down is not yes then
+            give back nothing
+        end
+        // Negative heights (top-down bitmaps) are only valid for uncompressed
+        // and bitfield layouts, not RLE/JPEG/PNG/CMYKRLE streams.
+        if info.compression is not 0 and info.compression is not 3 and info.compression is not 6 and info.compression is not 11 then
+            _mbh_fail("BMP top-down orientation is not valid with compressed pixel data")
+        end
+        give back nothing
+    end
+
+    to _mbh_validate_palette_metadata(info, core, compression)
+        if core is yes then
+            give back nothing
+        end
+        if compression is 4 or compression is 5 then
+            if info.colors_used is not 0 then
+                _mbh_fail("BMP JPEG/PNG color table must be empty")
+            end
+            if info.colors_important is not 0 then
+                _mbh_fail("BMP JPEG/PNG important color count must be zero")
+            end
+            give back nothing
+        end
+        set mbh_effective to info.colors_used
+        if mbh_effective is 0 then
+            set mbh_effective to _mbh_default_palette_entries(info.bit_count)
+        end
+        if info.colors_important > mbh_effective then
+            _mbh_fail("BMP important color count exceeds colors used")
+        end
+        give back nothing
+    end
+
+    to _mbh_parse_header_context(data)
+        _mbh_validate_header_prefix(data)
+        if length(data) < FILE_HEADER_SIZE then
             _mbh_fail("BMP file header requires at least 14 bytes")
         end
-        if not is_bmp_signature(mbh_data) then
+        // Check the first two validated bytes directly instead of rescanning
+        // the entire buffer through is_bmp_signature.
+        if data[0] is not 66 or data[1] is not 77 then
             _mbh_fail("invalid BMP signature; expected BM")
         end
-        if length(mbh_data) < 18 then
+        if length(data) < 18 then
             _mbh_fail("BMP DIB header is truncated")
         end
-        set mbh_file_size to _mbh_u32le(mbh_data, 2)
-        set mbh_reserved1 to _mbh_u16le(mbh_data, 6)
-        set mbh_reserved2 to _mbh_u16le(mbh_data, 8)
-        set mbh_data_offset to _mbh_u32le(mbh_data, 10)
-        set mbh_dib_size to _mbh_u32le(mbh_data, 14)
+        set mbh_file_size to _mbh_u32le(data, 2)
+        set mbh_reserved1 to _mbh_u16le(data, 6)
+        set mbh_reserved2 to _mbh_u16le(data, 8)
+        set mbh_data_offset to _mbh_u32le(data, 10)
+        set mbh_dib_size to _mbh_u32le(data, 14)
         if mbh_reserved1 is not 0 or mbh_reserved2 is not 0 then
             _mbh_fail("BMP reserved fields must be zero")
         end
         set mbh_info to nothing
         set mbh_is_core to no
         if mbh_dib_size is CORE_HEADER_SIZE then
-            if length(mbh_data) < FILE_HEADER_SIZE + CORE_HEADER_SIZE then
+            if length(data) < FILE_HEADER_SIZE + CORE_HEADER_SIZE then
                 _mbh_fail("BMP core header is truncated")
             end
-            set mbh_info to _mbh_core_info(mbh_data)
+            set mbh_info to _mbh_core_info(data)
             set mbh_is_core to yes
         else if mbh_dib_size is INFO_HEADER_SIZE or mbh_dib_size is BITMAPV2INFOHEADER_SIZE or mbh_dib_size is BITMAPV3INFOHEADER_SIZE or mbh_dib_size is BITMAPV4HEADER_SIZE or mbh_dib_size is BITMAPV5HEADER_SIZE then
-            if length(mbh_data) < FILE_HEADER_SIZE + mbh_dib_size then
+            if length(data) < FILE_HEADER_SIZE + mbh_dib_size then
                 _mbh_fail("BMP info header is truncated")
             end
-            set mbh_info to _mbh_info_info(mbh_data)
+            set mbh_info to _mbh_info_info(data)
         else
             _mbh_fail("unsupported BMP DIB header size " + to_text(mbh_dib_size))
         end
@@ -449,13 +536,12 @@ module media_bmp_header
         _mbh_validate_bit_count(mbh_info.bit_count, mbh_is_core)
         if mbh_is_core is no then
             _mbh_validate_compression(mbh_info.compression, mbh_info.bit_count)
-            if mbh_info.colors_important > mbh_info.colors_used then
-                _mbh_fail("BMP important color count exceeds colors used")
-            end
+            _mbh_validate_orientation(mbh_info)
         end
+        _mbh_validate_palette_metadata(mbh_info, mbh_is_core, mbh_info.compression)
         set mbh_palette_bytes to _mbh_palette_bytes(mbh_info, mbh_is_core, mbh_info.compression)
         if mbh_is_core is no then
-            _mbh_validate_bitfield_masks(mbh_data, mbh_info.compression, mbh_info.bit_count)
+            _mbh_validate_bitfield_masks(data, mbh_info.compression, mbh_info.bit_count)
         end
         set mbh_mask_end to _mbh_mask_end(mbh_dib_size, mbh_info.compression)
         set mbh_header_end to FILE_HEADER_SIZE + mbh_dib_size
@@ -466,21 +552,92 @@ module media_bmp_header
         if mbh_data_offset < mbh_min_data_offset then
             _mbh_fail("BMP pixel data offset overlaps header or palette")
         end
-        if mbh_data_offset > length(mbh_data) then
+        give back {file_size: mbh_file_size, reserved1: mbh_reserved1, reserved2: mbh_reserved2, data_offset: mbh_data_offset, dib_size: mbh_dib_size, info: mbh_info}
+    end
+
+    to _mbh_validate_exact_length(ctx, data_length)
+        if ctx.data_offset > data_length then
             _mbh_fail("BMP pixel data offset exceeds available data")
         end
-        if mbh_file_size < mbh_data_offset then
+        if ctx.file_size < ctx.data_offset then
             _mbh_fail("BMP file size is smaller than pixel data offset")
         end
-        if mbh_file_size > length(mbh_data) then
+        if ctx.file_size > data_length then
             _mbh_fail("BMP file size exceeds available data")
         end
-        if length(mbh_data) > mbh_file_size then
+        if data_length > ctx.file_size then
             _mbh_fail("BMP has trailing bytes beyond declared file size")
         end
-        _mbh_validate_dimensions(mbh_info)
-        _mbh_validate_payload(mbh_info, mbh_info.compression, mbh_data_offset, mbh_file_size)
-        give back {signature: BMP_SIGNATURE_TEXT, magic: [66, 77], file_size: mbh_file_size, file_size_bytes: mbh_file_size, reserved1: mbh_reserved1, reserved2: mbh_reserved2, data_offset: mbh_data_offset, pixel_offset: mbh_data_offset, offset: mbh_data_offset, dib_header_size: mbh_dib_size, header_size: mbh_dib_size, width: mbh_info.width, height: mbh_info.height, height_raw: mbh_info.raw_height, top_down: mbh_info.top_down, planes: mbh_info.planes, bit_count: mbh_info.bit_count, bits_per_pixel: mbh_info.bit_count, bpp: mbh_info.bit_count, compression: mbh_info.compression, compression_name: _mbh_compression_name(mbh_info.compression), image_size: mbh_info.image_size, image_size_bytes: mbh_info.image_size, x_pixels_per_meter: mbh_info.x_pixels_per_meter, y_pixels_per_meter: mbh_info.y_pixels_per_meter, colors_used: mbh_info.colors_used, palette_size: mbh_info.colors_used, colors_important: mbh_info.colors_important, important_colors: mbh_info.colors_important}
+        if ctx.file_size > MAX_INPUT_SIZE then
+            _mbh_fail("BMP file size exceeds maximum supported size")
+        end
+        give back nothing
+    end
+
+    to _mbh_preflight_text(value, char_count)
+        // Validate the bounded header prefix before converting a large text
+        // value into a full byte array. Each text unit expands to between one
+        // and four UTF-8 bytes, so total byte length is bounded by
+        // [char_count, char_count * 4].
+        set mbh_prefix_text to text.slice(value, 0, _mbh_header_prefix_limit())
+        set mbh_prefix_bytes to bytes.from_text(mbh_prefix_text)
+        set mbh_ctx to _mbh_parse_header_context(mbh_prefix_bytes)
+        set mbh_max_bytes to char_count * 4
+        if mbh_ctx.data_offset > mbh_max_bytes then
+            _mbh_fail("BMP pixel data offset exceeds available data")
+        end
+        if mbh_ctx.file_size < mbh_ctx.data_offset then
+            _mbh_fail("BMP file size is smaller than pixel data offset")
+        end
+        if mbh_ctx.file_size > mbh_max_bytes then
+            _mbh_fail("BMP file size exceeds available data")
+        end
+        if char_count > mbh_ctx.file_size then
+            _mbh_fail("BMP has trailing bytes beyond declared file size")
+        end
+        if mbh_ctx.file_size > MAX_INPUT_SIZE then
+            _mbh_fail("BMP file size exceeds maximum supported size")
+        end
+        _mbh_validate_dimensions(mbh_ctx.info)
+        _mbh_validate_payload(mbh_ctx.info, mbh_ctx.info.compression, mbh_ctx.data_offset, mbh_ctx.file_size)
+        give back nothing
+    end
+
+    to _mbh_bytes(value)
+        if is_text(value) then
+            set mbh_chars to length(value)
+            _mbh_check_text_size(mbh_chars)
+            if mbh_chars > _mbh_header_prefix_limit() then
+                _mbh_preflight_text(value, mbh_chars)
+            end
+            set mbh_text_bytes to bytes.from_text(value)
+            _mbh_check_input_size(length(mbh_text_bytes))
+            give back mbh_text_bytes
+        end
+        if not is_list(value) then
+            _mbh_fail("data must be text or a list of byte values")
+        end
+        set mbh_size to length(value)
+        _mbh_check_input_size(mbh_size)
+        // Fail closed on every list element, including payload entries beyond
+        // the header prefix, before any field is parsed.
+        set mbh_index to 0
+        while mbh_index < mbh_size
+            if not _mbh_is_byte(value[mbh_index]) then
+                _mbh_fail("byte at index " + to_text(mbh_index) + " must be a whole number between 0 and 255")
+            end
+            set mbh_index to mbh_index + 1
+        end
+        give back value
+    end
+
+    to parse_bmp_header(value)
+        set mbh_data to _mbh_bytes(value)
+        set mbh_ctx to _mbh_parse_header_context(mbh_data)
+        _mbh_validate_exact_length(mbh_ctx, length(mbh_data))
+        _mbh_validate_dimensions(mbh_ctx.info)
+        _mbh_validate_payload(mbh_ctx.info, mbh_ctx.info.compression, mbh_ctx.data_offset, mbh_ctx.file_size)
+        give back {signature: BMP_SIGNATURE_TEXT, magic: [66, 77], file_size: mbh_ctx.file_size, file_size_bytes: mbh_ctx.file_size, reserved1: mbh_ctx.reserved1, reserved2: mbh_ctx.reserved2, data_offset: mbh_ctx.data_offset, pixel_offset: mbh_ctx.data_offset, offset: mbh_ctx.data_offset, dib_header_size: mbh_ctx.dib_size, header_size: mbh_ctx.dib_size, width: mbh_ctx.info.width, height: mbh_ctx.info.height, height_raw: mbh_ctx.info.raw_height, top_down: mbh_ctx.info.top_down, planes: mbh_ctx.info.planes, bit_count: mbh_ctx.info.bit_count, bits_per_pixel: mbh_ctx.info.bit_count, bpp: mbh_ctx.info.bit_count, compression: mbh_ctx.info.compression, compression_name: _mbh_compression_name(mbh_ctx.info.compression), image_size: mbh_ctx.info.image_size, image_size_bytes: mbh_ctx.info.image_size, x_pixels_per_meter: mbh_ctx.info.x_pixels_per_meter, y_pixels_per_meter: mbh_ctx.info.y_pixels_per_meter, colors_used: mbh_ctx.info.colors_used, palette_size: mbh_ctx.info.colors_used, colors_important: mbh_ctx.info.colors_important, important_colors: mbh_ctx.info.colors_important}
     end
 
     to bmp_pixel_offset(value)

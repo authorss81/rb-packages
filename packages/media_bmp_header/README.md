@@ -99,24 +99,36 @@ unsupported DIB header size (between 13 and 39 bytes), a truncated DIB header,
 and non-positive or overflowing dimensions (including `INT32_MIN` stored
 height).
 
-`parse_bmp_header` requires the supplied buffer to contain exactly the complete
-file size declared in the file header (`file_size` must match the supplied byte
-length), so trailing bytes and truncated buffers are rejected. Reserved file
-header fields must be zero. Supported DIB sizes are the 12-byte core header and
-the 40, 52, 56, 108, and 124-byte INFOHEADER variants. It also validates that
-`planes` is `1`, that the bit depth and compression combination is allowlisted,
-that `colors_important <= colors_used`, and that `data_offset` does not overlap
-the file header, DIB header, bitfield masks, or required color table (using the
-declared `colors_used` count or the bit-depth default palette).
+Inputs are bounded before copying or scanning. Lists are capped at
+`MAX_INPUT_SIZE` (64 MiB) and validated fail-closed over every element, not just
+the header prefix. Text length is pre-bounded to one quarter of the byte limit
+(worst-case UTF-8 expansion), and large text values validate their 138-byte
+header prefix before any full UTF-8 conversion. `is_bmp_signature` inspects only
+the first two bytes/characters before rejecting non-`BM` input. `parse_bmp_header`
+requires the supplied buffer to contain exactly the complete file size declared
+in the file header (`file_size` must match the supplied byte length), so
+trailing bytes and truncated buffers are rejected.
+Reserved file header fields must be zero. Supported DIB sizes are the 12-byte
+core header and the 40, 52, 56, 108, and 124-byte INFOHEADER variants. It also
+validates that `planes` is `1`, that the bit depth and compression combination
+is allowlisted, that `colors_important` fits the effective palette (declared
+`colors_used` or the bit-depth default palette), and that `data_offset` does not
+overlap the file header, DIB header, bitfield masks, or required color table.
 
-Dimensions are bounded, uncompressed/bitfield payloads must contain the full
-stride-by-height buffer, `image_size` must be consistent when non-zero, and
-header-only files that claim pixels are rejected. `BI_BITFIELDS` and
+Dimensions are bounded, and every compression mode is checked against a 25
+million decoded-pixel budget and a 64 MiB decoded stride-by-height size cap so
+tiny compressed payloads cannot claim decompression-bomb dimensions.
+Uncompressed and bitfield payloads must contain the full stride-by-height
+buffer, `image_size` must be consistent when non-zero, and header-only files
+that claim pixels are rejected. RLE/CMYKRLE payloads require a positive bounded
+`image_size` even when the buffer contains payload bytes; `BI_JPEG` and `BI_PNG`
+require a positive bounded `image_size` and empty color-table metadata
+(`colors_used == 0` and `colors_important == 0`). `BI_BITFIELDS` and
 `BI_ALPHABITFIELDS` require non-zero, non-overlapping masks that fit the bit
-depth, including external masks for 40-byte headers. `BI_JPEG` and `BI_PNG`
-require a positive bounded `image_size`. Validation failures raise catchable
-runtime errors carrying the `media_bmp_header:` prefix even if host assertion
-checks are relaxed.
+depth, including external masks for 40-byte headers. Top-down negative heights
+are rejected for RLE, JPEG, PNG, and CMYKRLE compressed headers. Validation
+failures raise catchable runtime errors carrying the `media_bmp_header:` prefix
+even if host assertion checks are relaxed.
 
 The package ships one canonical implementation in `src/media_bmp_header.rbl`;
 the `.rb` load path is a symlink to it and `modules/` symlinks to the same file.
