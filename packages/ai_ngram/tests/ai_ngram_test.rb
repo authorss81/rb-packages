@@ -138,18 +138,18 @@ end
 test "ngram_frequencies counts word unigrams in first-appearance order"
     import ai_ngram to N
     set counts to N.ngram_frequencies("a b a c a b", 1)
-    expect keys(counts) to be ["a", "b", "c"]
-    expect collections.field(counts, "a") to be 3
-    expect collections.field(counts, "b") to be 2
-    expect collections.field(counts, "c") to be 1
+    expect keys(counts) to be ["~m1:1:61", "~m1:1:62", "~m1:1:63"]
+    expect collections.field(counts, "~m1:1:61") to be 3
+    expect collections.field(counts, "~m1:1:62") to be 2
+    expect collections.field(counts, "~m1:1:63") to be 1
 end
 
 test "ngram_frequencies counts word bigrams in text"
     import ai_ngram to N
     set counts to N.ngram_frequencies("a b a b a", 2)
-    expect keys(counts) to be ["a b", "b a"]
-    expect collections.field(counts, "a b") to be 2
-    expect collections.field(counts, "b a") to be 2
+    expect keys(counts) to be ["~m2:1:61,1:62", "~m2:1:62,1:61"]
+    expect collections.field(counts, "~m2:1:61,1:62") to be 2
+    expect collections.field(counts, "~m2:1:62,1:61") to be 2
 end
 
 test "ngram_frequencies counts character ngrams when asked"
@@ -164,26 +164,26 @@ end
 test "ngram_frequencies counts precomputed ngram lists"
     import ai_ngram to N
     set counts to N.ngram_frequencies(["he", "el", "ll", "lo", "he"])
-    expect keys(counts) to be ["he", "el", "ll", "lo"]
-    expect collections.field(counts, "he") to be 2
-    expect collections.field(counts, "el") to be 1
+    expect keys(counts) to be ["~m1:2:6865", "~m1:2:656c", "~m1:2:6c6c", "~m1:2:6c6f"]
+    expect collections.field(counts, "~m1:2:6865") to be 2
+    expect collections.field(counts, "~m1:2:656c") to be 1
 end
 
 test "ngram_frequencies builds ngrams over token lists"
     import ai_ngram to N
     set counts to N.ngram_frequencies(["a", "b", "a", "b"], 2)
-    expect keys(counts) to be ["a b", "b a"]
-    expect collections.field(counts, "a b") to be 2
-    expect collections.field(counts, "b a") to be 1
+    expect keys(counts) to be ["~m2:1:61,1:62", "~m2:1:62,1:61"]
+    expect collections.field(counts, "~m2:1:61,1:62") to be 2
+    expect collections.field(counts, "~m2:1:62,1:61") to be 1
 end
 
 test "ngram_frequencies supports lowercase, separators, and empty input"
     import ai_ngram to N
     set counts to N.ngram_frequencies("A B A", 1, {lowercase: yes})
-    expect keys(counts) to be ["a", "b"]
-    expect collections.field(counts, "a") to be 2
+    expect keys(counts) to be ["~m1:1:61", "~m1:1:62"]
+    expect collections.field(counts, "~m1:1:61") to be 2
     set joined to N.ngram_frequencies("a b c", 2, {separator: "+"})
-    expect keys(joined) to be ["a+b", "b+c"]
+    expect keys(joined) to be ["~m2:1:61,1:62", "~m2:1:62,1:63"]
     set empty to N.ngram_frequencies("", 1)
     expect length(keys(empty)) to be 0
     set empty_list to N.ngram_frequencies([], 1)

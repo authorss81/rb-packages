@@ -100,17 +100,17 @@ appearance.
 
 ```redblue
 set counts to N.ngram_frequencies("a b a c a b", 1)
-expect keys(counts) to be ["a", "b", "c"]
-expect collections.field(counts, "a") to be 3
+expect keys(counts) to be ["~m1:1:61", "~m1:1:62", "~m1:1:63"]
+expect collections.field(counts, "~m1:1:61") to be 3
 
 set unigrams to N.ngram_frequencies("a b a", nothing)
-expect keys(unigrams) to be ["a", "b"]
+expect keys(unigrams) to be ["~m1:1:61", "~m1:1:62"]
 
 set bigrams to N.ngram_frequencies("banana", 2, "char")
 expect collections.field(bigrams, "an") to be 2
 
 set grams to N.ngram_frequencies(["he", "el", "he"])
-expect collections.field(grams, "he") to be 2
+expect collections.field(grams, "~m1:2:6865") to be 2
 ```
 
 Options are the same as `word_ngrams`, plus:
@@ -121,23 +121,23 @@ Options are the same as `word_ngrams`, plus:
 
 #### Result key sanitization
 
-Plain keys are preserved, including ordinary spaces such as `"a b"`. To keep
-attacker-controlled n-grams safe as record field names:
+Character n-gram keys preserve ordinary text, including spaces such as
+`"a b"`, and encode unsafe/reserved names as `~e` followed by UTF-8 hex bytes.
 
-- Keys beginning with `~` or `_`, reserved namedtuple metadata
-  (`index`, `count`, `_fields`, `_asdict`, `_replace`, `_make`), and keys
-  containing control or format characters (including NUL, U+061C Arabic letter
-  mark, U+200B–U+200F zero-width/bidi controls, and other bidi/joiner controls)
-  are encoded as `~e` followed by the UTF-8 hex bytes.
-- In token n-grams with a normal separator, any token beginning with `~` or `_`,
-  containing unsafe characters, or containing the active separator is encoded
-  as `~e` plus its UTF-8 hex bytes before joining tokens with the separator.
-- When the separator is empty, contains unsafe key characters, or contains any
-  character from `0123456789abcdef~`, composite token n-grams use a
-  collision-free structural key:
-  `~m<token_count>:<token_char_length>:<token_hex>,...`. This prevents distinct
-  token sequences (for example `["a", "b"]` versus `["ab"]` with an empty
-  separator) from collapsing to the same key.
+Token n-gram frequencies (`word`/token/list paths) always use one canonical,
+self-describing structural key schema independent of `n` and separator:
+
+`~m<token_count>:<token_char_length>:<token_hex>,...`
+
+Each token is encoded as its decimal character length, a colon, and canonical
+lowercase UTF-8 hex bytes. This prevents collisions across `n`, separators,
+reserved names, or helper paths (for example unigram token `"a b"` vs bigram
+tokens `["a", "b"]` with separator `" "`). Keys beginning with `~` or `_`,
+reserved namedtuple metadata (`index`, `count`, `_fields`, `_asdict`,
+`_replace`, `_make`), and keys containing control or format characters
+(including NUL, U+061C Arabic letter mark, U+200B–U+200F zero-width/bidi
+controls, and other bidi/joiner controls) are encoded as `~e` plus UTF-8 hex
+bytes in character mode.
 
 ## Bounds
 
