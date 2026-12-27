@@ -77,8 +77,8 @@ module media_svg_builder
     // All cryptographic/cache-forging helpers live lexically inside the
     // runtime factory below and are reachable only through this module-private
     // table, never through the import namespace. Caller cache records are
-    // metadata only; hits are compared against a bounded private snapshot
-    // table, and store misses are reauthenticated by recomputing the keyed
+    // metadata only; hits are compared against the bounded private metadata
+    // store, and store misses are reauthenticated by recomputing the keyed
     // HMAC token from fully revalidated fields and shape fingerprints.
     constant SVG_MAX_CACHE_MAC_KEY_BYTES to 4096
     constant SVG_MAX_CACHE_MAC_MESSAGE_BYTES to 65536
@@ -215,13 +215,14 @@ module media_svg_builder
     constant _MVS_CACHE_RUNTIME_FACTORY to to ()
         // Process-private bounded authenticated cache store. Nonces are
         // minted here with a monotonic counter; caller records only carry
-        // public metadata and every hit is compared against this snapshot.
+        // public metadata and every hit is compared against this bounded store.
         // Parallel lists keep registration cheap; the oldest entry is evicted
         // at capacity, while evicted genuine records still verify via recomputed
         // HMAC below, so bounded retention never changes public behavior.
         set mvs_rt_cache_tokens to []
         set mvs_rt_cache_token_chunks to []
         set mvs_rt_cache_entries to []
+        set mvs_rt_cache_sizes to []
         set mvs_rt_cache_bytes to 0
         set mvs_rt_counter to 0
         to _mvs_cache_secret()
@@ -282,7 +283,7 @@ module media_svg_builder
                 end
             end
             set mvs_af_keys to sort(mvs_af_keys)
-            set mvs_af_digest to "attrs:v4|count=" + to_text(length(mvs_af_keys))
+            set mvs_af_parts to ["attrs:v4|count=" + to_text(length(mvs_af_keys))]
             for each mvs_af_key in mvs_af_keys
                 if not is_text(mvs_af_key) then
                     give back nothing
@@ -311,11 +312,11 @@ module media_svg_builder
                 if mvs_af_value_fp is nothing then
                     give back nothing
                 end
-                set mvs_af_digest to mvs_af_digest + "|" + _mvs_length_prefixed(mvs_af_key_fp) + "=" + _mvs_length_prefixed(mvs_af_value_fp)
+                append("mvs_af_parts", _mvs_length_prefixed(mvs_af_key_fp) + "=" + _mvs_length_prefixed(mvs_af_value_fp))
             end
             set mvs_af_out to nothing
             try
-                set mvs_af_out to hash_sha256(mvs_af_digest)
+                set mvs_af_out to hash_sha256(join(mvs_af_parts, "|"))
             catch mvs_af_problem
                 give back nothing
             end
@@ -711,37 +712,71 @@ module media_svg_builder
             give back lowercase(mvs_sjds_out)
         end
         to _mvs_shapes_json_digest(shapes)
-            // Incremental, type-preserving per-shape JSON digest. Each step
-            // hashes one bounded shape so genuine append chains cost O(1)
-            // digest work instead of re-serializing the whole retained scene.
+            // Canonical whole-list JSON digest recomputed from immutable
+            // bounded chunk snapshots. Each chunk is serialized and hashed in
+            // one native call, bounding both interpreter steps and temporary
+            // string size while still binding every shape value and key order.
             if not is_list(shapes) then
                 give back nothing
             end
-            if length(shapes) > SVG_MAX_SHAPES then
+            set mvs_sjd_count to length(shapes)
+            if mvs_sjd_count > SVG_MAX_SHAPES then
                 give back nothing
             end
-            set mvs_sjd_preflight to 128
-            set mvs_sjd_digest to _mvs_empty_shapes_json_digest()
-            if mvs_sjd_digest is nothing then
-                give back nothing
+            if mvs_sjd_count is 0 then
+                give back _mvs_empty_shapes_json_digest()
             end
-            for each mvs_sjd_shape in shapes
-                set mvs_sjd_shape_bytes to 0
+            set mvs_sjd_total_json to 0
+            set mvs_sjd_chunk_hashes to []
+            set mvs_sjd_index to 0
+            set mvs_sjd_chunk_size to 16
+            while mvs_sjd_index < mvs_sjd_count
+                set mvs_sjd_end to mvs_sjd_index + mvs_sjd_chunk_size
+                if mvs_sjd_end > mvs_sjd_count then
+                    set mvs_sjd_end to mvs_sjd_count
+                end
+                set mvs_sjd_chunk to skip(shapes, mvs_sjd_index)
+                set mvs_sjd_chunk_len to mvs_sjd_end - mvs_sjd_index
+                if length(mvs_sjd_chunk) > mvs_sjd_chunk_len then
+                    set mvs_sjd_chunk to take(mvs_sjd_chunk, mvs_sjd_chunk_len)
+                end
+                set mvs_sjd_json to nothing
                 try
-                    set mvs_sjd_shape_bytes to _estimate_shape_bytes(mvs_sjd_shape)
-                catch mvs_sjd_shape_problem
+                    set mvs_sjd_json to json.stringify(mvs_sjd_chunk)
+                catch mvs_sjd_chunk_problem
                     give back nothing
                 end
-                set mvs_sjd_preflight to mvs_sjd_preflight + mvs_sjd_shape_bytes
-                if mvs_sjd_preflight > SVG_MAX_SCENE_BYTES then
+                if not is_text(mvs_sjd_json) then
                     give back nothing
                 end
-                set mvs_sjd_digest to _mvs_shape_json_digest_step(mvs_sjd_digest, mvs_sjd_shape, no)
-                if mvs_sjd_digest is nothing then
+                if length(mvs_sjd_json) > SVG_MAX_SCENE_BYTES * 4 then
                     give back nothing
+                end
+                set mvs_sjd_total_json to mvs_sjd_total_json + length(mvs_sjd_json)
+                if mvs_sjd_total_json > SVG_MAX_SCENE_BYTES * 8 then
+                    give back nothing
+                end
+                set mvs_sjd_chunk_hash to hash_sha256("media_svg_builder:shapes-json:v3:chunk|" + to_text(mvs_sjd_chunk_len) + "|" + mvs_sjd_json)
+                if not _is_text_with_length(mvs_sjd_chunk_hash, 64) then
+                    give back nothing
+                end
+                append("mvs_sjd_chunk_hashes", lowercase(mvs_sjd_chunk_hash))
+                set mvs_sjd_index to mvs_sjd_end
+                if mvs_sjd_chunk_size < 4096 then
+                    set mvs_sjd_chunk_size to mvs_sjd_chunk_size * 2
                 end
             end
-            give back mvs_sjd_digest
+            set mvs_sjd_material to "media_svg_builder:shapes-json:v3:list|" + to_text(mvs_sjd_count) + "|" + join(mvs_sjd_chunk_hashes, "|")
+            set mvs_sjd_out to nothing
+            try
+                set mvs_sjd_out to hash_sha256(mvs_sjd_material)
+            catch mvs_sjd_hash_problem
+                give back nothing
+            end
+            if not _is_text_with_length(mvs_sjd_out, 64) then
+                give back nothing
+            end
+            give back lowercase(mvs_sjd_out)
         end
         to _mvs_token_chunks(token)
             // Group the 64 hex MAC bytes into five exact 52-bit-or-smaller
@@ -814,25 +849,107 @@ module media_svg_builder
             end
             give back mvs_rt_cache_entries[mvs_cl_found_index]
         end
+        to _mvs_cache_measure_value_bytes(value)
+            // Bounded metadata accounting: strings and numbers are charged by
+            // their retained representation, records by their keys and fixed
+            // per-field overhead. Only internal cache metadata records pass
+            // through here, so nesting is capped to one level.
+            if is_text(value) then
+                give back _byte_length(value) + 8
+            end
+            if is_number(value) then
+                give back 8
+            end
+            if is_record(value) then
+                set mvs_cmb_total to 32
+                set mvs_cmb_keys to keys(value)
+                if length(mvs_cmb_keys) > 16 then
+                    give back SVG_MAX_CACHE_ENTRY_BYTES + 1
+                end
+                for each mvs_cmb_key in mvs_cmb_keys
+                    if not is_text(mvs_cmb_key) then
+                        give back SVG_MAX_CACHE_ENTRY_BYTES + 1
+                    end
+                    set mvs_cmb_total to mvs_cmb_total + _byte_length(mvs_cmb_key) + 4
+                    set mvs_cmb_value to collections.field(value, mvs_cmb_key)
+                    if is_text(mvs_cmb_value) then
+                        set mvs_cmb_total to mvs_cmb_total + _byte_length(mvs_cmb_value) + 8
+                    else if is_number(mvs_cmb_value) then
+                        set mvs_cmb_total to mvs_cmb_total + 8
+                    else
+                        set mvs_cmb_total to mvs_cmb_total + 32
+                    end
+                end
+                give back mvs_cmb_total
+            end
+            give back 32
+        end
+        to _mvs_cache_retained_bytes(token, token_chunks, entry)
+            set mvs_crb_total to 64
+            if not is_record(entry) then
+                give back SVG_MAX_CACHE_ENTRY_BYTES + 1
+            end
+            set mvs_crb_keys to keys(entry)
+            if length(mvs_crb_keys) > 16 then
+                give back SVG_MAX_CACHE_ENTRY_BYTES + 1
+            end
+            for each mvs_crb_key in mvs_crb_keys
+                if not is_text(mvs_crb_key) then
+                    give back SVG_MAX_CACHE_ENTRY_BYTES + 1
+                end
+                set mvs_crb_total to mvs_crb_total + _byte_length(mvs_crb_key) + 8
+                set mvs_crb_value to collections.field(entry, mvs_crb_key)
+                set mvs_crb_value_bytes to _mvs_cache_measure_value_bytes(mvs_crb_value)
+                if mvs_crb_value_bytes > SVG_MAX_CACHE_ENTRY_BYTES then
+                    give back SVG_MAX_CACHE_ENTRY_BYTES + 1
+                end
+                set mvs_crb_total to mvs_crb_total + mvs_crb_value_bytes
+            end
+            if is_text(token) then
+                set mvs_crb_total to mvs_crb_total + _byte_length(token) + 16
+            else
+                give back SVG_MAX_CACHE_ENTRY_BYTES + 1
+            end
+            if is_list(token_chunks) then
+                set mvs_crb_total to mvs_crb_total + length(token_chunks) * 8 + 16
+            else
+                give back SVG_MAX_CACHE_ENTRY_BYTES + 1
+            end
+            give back mvs_crb_total + 32
+        end
         to _mvs_cache_register(token, entry)
             // Evict oldest metadata records until both the entry-count and
             // strict aggregate retained-byte caps admit this bounded entry.
-            set mvs_cr_entry_bytes to SVG_MAX_CACHE_ENTRY_BYTES
+            set mvs_cr_token_chunks to _mvs_token_chunks(token)
+            if mvs_cr_token_chunks is nothing then
+                give back no
+            end
+            set mvs_cr_entry_bytes to _mvs_cache_retained_bytes(token, mvs_cr_token_chunks, entry)
+            if not is_number(mvs_cr_entry_bytes) then
+                give back no
+            end
+            if mvs_cr_entry_bytes < 0 or mvs_cr_entry_bytes > SVG_MAX_CACHE_ENTRY_BYTES then
+                give back no
+            end
             while length(mvs_rt_cache_tokens) > 0 and (length(mvs_rt_cache_tokens) >= SVG_MAX_CACHE_ENTRIES or mvs_rt_cache_bytes + mvs_cr_entry_bytes > SVG_MAX_CACHE_METADATA_BYTES)
                 set mvs_rt_kept_tokens to []
                 set mvs_rt_kept_chunks to []
                 set mvs_rt_kept_entries to []
+                set mvs_rt_kept_sizes to []
+                set mvs_rt_removed_bytes to mvs_rt_cache_sizes[0]
                 set mvs_rt_trim_index to 1
                 while mvs_rt_trim_index < length(mvs_rt_cache_tokens)
                     append("mvs_rt_kept_tokens", mvs_rt_cache_tokens[mvs_rt_trim_index])
                     append("mvs_rt_kept_chunks", mvs_rt_cache_token_chunks[mvs_rt_trim_index])
                     append("mvs_rt_kept_entries", mvs_rt_cache_entries[mvs_rt_trim_index])
+                    append("mvs_rt_kept_sizes", mvs_rt_cache_sizes[mvs_rt_trim_index])
                     set mvs_rt_trim_index to mvs_rt_trim_index + 1
                 end
                 set mvs_rt_cache_tokens to mvs_rt_kept_tokens
                 set mvs_rt_cache_token_chunks to mvs_rt_kept_chunks
                 set mvs_rt_cache_entries to mvs_rt_kept_entries
-                set mvs_rt_cache_bytes to mvs_rt_cache_bytes - SVG_MAX_CACHE_ENTRY_BYTES
+                set mvs_rt_cache_sizes to mvs_rt_kept_sizes
+                set mvs_rt_cache_bytes to mvs_rt_cache_bytes - mvs_rt_removed_bytes
                 if mvs_rt_cache_bytes < 0 then
                     set mvs_rt_cache_bytes to 0
                 end
@@ -840,13 +957,10 @@ module media_svg_builder
             if mvs_rt_cache_bytes + mvs_cr_entry_bytes > SVG_MAX_CACHE_METADATA_BYTES then
                 give back no
             end
-            set mvs_cr_token_chunks to _mvs_token_chunks(token)
-            if mvs_cr_token_chunks is nothing then
-                give back no
-            end
             append("mvs_rt_cache_tokens", token)
             append("mvs_rt_cache_token_chunks", mvs_cr_token_chunks)
             append("mvs_rt_cache_entries", entry)
+            append("mvs_rt_cache_sizes", mvs_cr_entry_bytes)
             set mvs_rt_cache_bytes to mvs_rt_cache_bytes + mvs_cr_entry_bytes
             give back yes
         end
@@ -901,7 +1015,7 @@ module media_svg_builder
             end
             // Store only bounded digests and counters. Caller shapes, attrs,
             // title, and viewBox references are never pinned by the cache.
-            set mvs_ra_entry to {attrs_snapshot: mvs_ra_attrs, fingerprints: mvs_ra_fps, nonce: cache.nonce, scene_bytes: mvs_ra_scene, shape_count: length(canvas.shapes), shapes_digest: mvs_ra_shapes_digest, shapes_fp: mvs_ra_shapes_pair.shapes_fp, shapes_snapshot: canvas.shapes, shapes_text_fp: mvs_ra_shapes_pair.shapes_text_fp}
+            set mvs_ra_entry to {fingerprints: mvs_ra_fps, nonce: cache.nonce, scene_bytes: mvs_ra_scene, shape_count: length(canvas.shapes), shapes_digest: mvs_ra_shapes_digest, shapes_fp: mvs_ra_shapes_pair.shapes_fp, shapes_text_fp: mvs_ra_shapes_pair.shapes_text_fp}
             _mvs_cache_register(mvs_ra_expected, mvs_ra_entry)
             give back {attributes: mvs_ra_attrs, scene_bytes: mvs_ra_scene, shapes_digest: mvs_ra_shapes_digest, shapes_fp: mvs_ra_shapes_pair.shapes_fp, shapes_text_fp: mvs_ra_shapes_pair.shapes_text_fp, title: title, view_box: view_box, width: width, height: height, fingerprints: mvs_ra_fps}
         end
@@ -963,19 +1077,14 @@ module media_svg_builder
             if scene_bytes > SVG_MAX_SCENE_BYTES then
                 _fail("canvas cache scene size exceeds the maximum of " + to_text(SVG_MAX_SCENE_BYTES) + " bytes")
             end
-            set mvs_mc_shapes_digest to nothing
-            if previous_shapes_digest is not nothing and appended_shape is not nothing then
-                set mvs_mc_shapes_digest to _mvs_shape_json_digest_step(previous_shapes_digest, appended_shape, no)
-            else
-                set mvs_mc_shapes_digest to _mvs_shapes_json_digest(shapes)
-            end
+            set mvs_mc_shapes_digest to _mvs_shapes_json_digest(shapes)
             if mvs_mc_shapes_digest is nothing then
                 _fail("canvas shapes could not be cached")
             end
             set mvs_rt_counter to mvs_rt_counter + 1
             set mvs_mc_nonce to mvs_rt_counter
             set mvs_mc_token to _mvs_cache_token(mvs_mc_nonce, mvs_mc_attrs_fp, shapes_fp, scene_bytes, length(shapes), mvs_mc_title_fp, mvs_mc_view_fp, mvs_mc_width_fp, mvs_mc_height_fp, shapes_text_fp)
-            set mvs_mc_entry to {attrs_snapshot: attrs, fingerprints: mvs_mc_fps, nonce: mvs_mc_nonce, scene_bytes: scene_bytes, shape_count: length(shapes), shapes_digest: mvs_mc_shapes_digest, shapes_fp: shapes_fp, shapes_snapshot: shapes, shapes_text_fp: shapes_text_fp}
+            set mvs_mc_entry to {fingerprints: mvs_mc_fps, nonce: mvs_mc_nonce, scene_bytes: scene_bytes, shape_count: length(shapes), shapes_digest: mvs_mc_shapes_digest, shapes_fp: shapes_fp, shapes_text_fp: shapes_text_fp}
             set mvs_mc_registered to _mvs_cache_register(mvs_mc_token, mvs_mc_entry)
             if mvs_mc_registered is not yes then
                 _fail("canvas cache state could not be registered")
@@ -987,8 +1096,8 @@ module media_svg_builder
         end
         to _canvas_cached_state(canvas, title, view_box, width, height)
             // Cache-hit validation authenticates metadata through the private
-            // store first. Only a snapshot mismatch falls back to the full
-            // retained-scene validation and canonical digest preflight.
+            // bounded store first, then revalidates the full retained scene
+            // budget and canonical shape digest before trusting cached state.
             if not _has_field(canvas, "_mvs_cache") then
                 give back nothing
             end
@@ -1083,49 +1192,33 @@ module media_svg_builder
             if length(canvas.shapes) is not mvs_cc_entry.shape_count then
                 _fail("canvas cache shapes do not match the canvas")
             end
-            // Immutable value snapshots held only in the private bounded store
-            // let genuine append chains verify unchanged shapes/attributes in
-            // O(1) while any caller-forged scene still takes the full
-            // preflight, digest, and fingerprint fallback below.
-            set mvs_cc_shapes_match_snapshot to no
-            if _has_field(mvs_cc_entry, "shapes_snapshot") then
-                if canvas.shapes is mvs_cc_entry.shapes_snapshot then
-                    set mvs_cc_shapes_match_snapshot to yes
-                end
+            // The private store retains only bounded digests and counters,
+            // never caller scene references. Recompute the canonical shape
+            // digest on every hit and only accept an exact match against the
+            // previously validated scene; any mismatch (including invalid or
+            // reordered trees) goes through full budget, storage, and
+            // fingerprint revalidation below.
+            set mvs_cc_shapes_digest to _mvs_shapes_json_digest(canvas.shapes)
+            if mvs_cc_shapes_digest is nothing then
+                give back _mvs_cache_reauth(canvas, mvs_cc_cached, title, view_box, width, height)
             end
-            if not mvs_cc_shapes_match_snapshot then
+            if mvs_cc_shapes_digest is not mvs_cc_entry.shapes_digest then
                 _require_scene_budget(canvas)
                 if length(canvas.shapes) >= SVG_MAX_SHAPES then
                     _fail("canvas shape count exceeds the maximum of " + to_text(SVG_MAX_SHAPES))
                 end
-                set mvs_cc_shapes_digest to _mvs_shapes_json_digest(canvas.shapes)
-                if mvs_cc_shapes_digest is nothing then
-                    // Invalid or non-canonical shape tree: fully reauthenticate.
-                    give back _mvs_cache_reauth(canvas, mvs_cc_cached, title, view_box, width, height)
-                end
-                if mvs_cc_shapes_digest is not mvs_cc_entry.shapes_digest then
-                    // Different representation (for example reordered keys) may
-                    // still be semantically equal; compare canonical digests.
-                    set mvs_cc_recheck_pair to _mvs_shapes_fingerprint_pair(canvas.shapes)
-                    if mvs_cc_recheck_pair is nothing or mvs_cc_recheck_pair.shapes_fp is not mvs_cc_entry.shapes_fp or mvs_cc_recheck_pair.shapes_text_fp is not mvs_cc_entry.shapes_text_fp then
-                        _fail("canvas cache shapes do not match the canvas")
-                    end
+                set mvs_cc_recheck_pair to _mvs_shapes_fingerprint_pair(canvas.shapes)
+                if mvs_cc_recheck_pair is nothing or mvs_cc_recheck_pair.shapes_fp is not mvs_cc_entry.shapes_fp or mvs_cc_recheck_pair.shapes_text_fp is not mvs_cc_entry.shapes_text_fp then
+                    _fail("canvas cache shapes do not match the canvas")
                 end
             end
-            set mvs_cc_attrs_match_snapshot to no
-            if _has_field(mvs_cc_entry, "attrs_snapshot") then
-                if mvs_cc_attrs is mvs_cc_entry.attrs_snapshot then
-                    set mvs_cc_attrs_match_snapshot to yes
-                end
+            if length(canvas.shapes) >= SVG_MAX_SHAPES then
+                _fail("canvas shape count exceeds the maximum of " + to_text(SVG_MAX_SHAPES))
             end
-            if mvs_cc_attrs_match_snapshot then
-                set mvs_cc_norm_attrs to mvs_cc_attrs
-            else
-                set mvs_cc_norm_attrs to _normalize_attrs(mvs_cc_attrs, "canvas attributes", ["xmlns", "width", "height", "viewbox", "view-box"])
-                set mvs_cc_attrs_fp to _mvs_attrs_fingerprint(mvs_cc_norm_attrs)
-                if mvs_cc_attrs_fp is nothing or mvs_cc_attrs_fp is not mvs_cc_entry.fingerprints.attrs then
-                    _fail("canvas cache attributes do not match the canvas")
-                end
+            set mvs_cc_norm_attrs to _normalize_attrs(mvs_cc_attrs, "canvas attributes", ["xmlns", "width", "height", "viewbox", "view-box"])
+            set mvs_cc_attrs_fp to _mvs_attrs_fingerprint(mvs_cc_norm_attrs)
+            if mvs_cc_attrs_fp is nothing or mvs_cc_attrs_fp is not mvs_cc_entry.fingerprints.attrs then
+                _fail("canvas cache attributes do not match the canvas")
             end
             set mvs_cc_title_fp to _mvs_value_fingerprint(title)
             if mvs_cc_title_fp is nothing or mvs_cc_title_fp is not mvs_cc_entry.fingerprints.title then
@@ -1536,6 +1629,18 @@ module media_svg_builder
         if mvs_r6_dot < 0 then
             give back fixed
         end
+        // Represent a zero integer part with an explicit leading digit so
+        // carry propagation from the fractional side increments that digit in
+        // place (0.9999995 -> 1) instead of treating the whole value as an
+        // all-nines integer part and shifting the decimal point.
+        if mvs_r6_dot is 0 then
+            set mvs_r6_zero_padded to [0]
+            for each mvs_r6_digit in mvs_r6_digits
+                append("mvs_r6_zero_padded", mvs_r6_digit)
+            end
+            set mvs_r6_digits to mvs_r6_zero_padded
+            set mvs_r6_dot to 1
+        end
         set mvs_r6_keep_count to mvs_r6_dot + 6
         if mvs_r6_keep_count >= length(mvs_r6_digits) then
             give back fixed
@@ -1558,6 +1663,8 @@ module media_svg_builder
             set mvs_r6_carried to []
             set mvs_r6_index to 0
             if mvs_r6_carry_at < 0 then
+                // Every retained digit (including a real, non-zero integer
+                // part) was 9, so the integer part gains one digit.
                 append("mvs_r6_carried", 1)
                 while mvs_r6_index < length(mvs_r6_kept)
                     append("mvs_r6_carried", 0)
