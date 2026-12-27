@@ -99,3 +99,47 @@ test "slice21: oversized byte-list scan cost is bounded regardless of tail lengt
     expect parsed_control.has_control to be no
     expect length(parsed_control.control_fields) to be 0
 end
+test "slice21: SD control attribution stays bounded to the consumed SD element"
+    import sys_syslog_parse to S
+    set nul to bytes.text([0])
+    // Closed-but-malformed SD followed by a control-bearing tail: the control
+    // belongs to input, not structured_data_raw.
+    set malformed to S.parse_rfc5424("<34>1 2024-01-02T03:04:05Z host app - - [a k=\"SECRET\" bad] " + nul + "tail")
+    expect malformed.ok to be no
+    expect malformed.has_control to be yes
+    expect malformed.input_has_control to be yes
+    expect "structured_data_raw" is in malformed.control_fields to be no
+    expect "input" is in malformed.control_fields to be yes
+    expect malformed.structured_data to be nothing
+    expect malformed.structured_data_diagnostic is nothing to be no
+    expect contains(to_text(malformed.structured_data_diagnostic), "SECRET") to be no
+    expect contains(to_text(malformed.structured_data_diagnostic), nul) to be no
+    // Oversized multibyte SD: the char-bounded lookahead reaches past the
+    // 65536-byte element cap into the closing bracket and control tail, but
+    // only consumed bytes may influence structured_data_raw attribution.
+    set chunk to "\u00e9"
+    while length(chunk) < 35000
+        set chunk to chunk + chunk
+    end
+    set chunk to text.slice(chunk, 0, 35000)
+    set oversized to S.parse_rfc5424("<34>1 2024-01-02T03:04:05Z host app - - [a k=\"" + chunk + "\"] " + nul + "tail")
+    expect oversized.ok to be no
+    expect oversized.oversized_structured_data to be yes
+    expect oversized.has_control to be yes
+    expect oversized.input_has_control to be yes
+    expect "structured_data_raw" is in oversized.control_fields to be no
+    expect "input" is in oversized.control_fields to be yes
+    expect oversized.structured_data is nothing to be yes
+    // Valid SD followed by a controlled message attributes the control to the
+    // message fields, never structured_data_raw.
+    set valid_tail to S.parse_rfc5424("<34>1 2024-01-02T03:04:05Z host app - - [a k=\"v\"] " + nul + "tail")
+    expect valid_tail.ok to be no
+    expect valid_tail.has_control to be yes
+    expect valid_tail.input_has_control to be yes
+    expect "structured_data_raw" is in valid_tail.control_fields to be no
+    expect "structured_data" is in valid_tail.control_fields to be no
+    expect "message" is in valid_tail.control_fields to be yes
+    expect valid_tail.structured_data is nothing to be yes
+    expect valid_tail.message is nothing to be yes
+    expect valid_tail.safe_message is nothing to be no
+end

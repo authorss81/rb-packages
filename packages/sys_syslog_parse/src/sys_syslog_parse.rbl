@@ -655,7 +655,9 @@ module sys_syslog_parse
             set ssp_ecf_index to ssp_ecf_index + 1
         end
         if ssp_ecf_truncated then
-            set ssp_ecf_segment to ssp_ecf_segment + "\\u2026"
+            // Match canonical escaping, which emits the real ellipsis scalar
+            // rather than a literal backslash-u escape sequence.
+            set ssp_ecf_segment to ssp_ecf_segment + "\u2026"
         end
         if length(ssp_ecf_segment) > 0 then
             set ssp_ecf_parts to push(ssp_ecf_parts, ssp_ecf_segment)
@@ -2109,9 +2111,6 @@ module sys_syslog_parse
             set ssp_ps_out.next to length(text)
             give back ssp_ps_out
         end
-        if _ssp_has_control(ssp_ps_scan) then
-            set ssp_ps_out.control to yes
-        end
         set ssp_ps_bi to 0
         set ssp_ps_scan_byte_len to length(ssp_ps_bytes)
         set ssp_ps_chars to 0
@@ -2199,6 +2198,17 @@ module sys_syslog_parse
                         end
                     end
                 end
+            end
+        end
+        // Scan for controls only across the SD element bytes actually
+        // consumed by the bounded scanner: through the closing ']' when
+        // closed, otherwise only the bounded inspected prefix. The wider
+        // ssp_ps_scan lookahead can reach rejected tails (malformed SD) or
+        // bytes beyond the byte cap (multibyte oversized SD) and must never
+        // steer control attribution.
+        if ssp_ps_chars > 0 then
+            if _ssp_has_control(text.slice(text, ssp_ps_start, ssp_ps_chars)) then
+                set ssp_ps_out.control to yes
             end
         end
         if ssp_ps_closed and ssp_ps_bi <= SSP_MAX_SD then
@@ -2603,6 +2613,7 @@ module sys_syslog_parse
             // Fail closed for every failed parse: no raw parsed header or
             // message field may leak through. For fields flagged with control
             // characters, keep only the escaped safe_* diagnostics.
+            set result.version to nothing
             set result.priority to nothing
             set result.pri to nothing
             set result.value to nothing
@@ -3290,105 +3301,146 @@ module sys_syslog_parse
         end
         give back yes
     end
-    to _ssp_canonical_5424_ok(value, version_pos)
+    to _ssp_canonical_5424_info(value, version_pos)
         // Validate the bounded RFC 5424 header shape (including structured
         // data syntax) without full prepare/finalize on the entire payload.
+        // Also report the position of an RFC 5424 MSG-leading UTF-8 BOM so
+        // helper control checks can ignore framing exactly like parse_syslog.
+        set ssp_c5424_info to {ok: no, next: version_pos, msg_bom_pos: nothing}
         set ssp_c5424_version to _ssp_token_at(value, version_pos)
         if ssp_c5424_version.value is not "1" then
-            give back no
+            give back ssp_c5424_info
         end
         set ssp_c5424_pos to ssp_c5424_version.next
         set ssp_c5424_sep to _ssp_separator(value, ssp_c5424_pos)
         if not ssp_c5424_sep.ok then
-            give back no
+            give back ssp_c5424_info
         end
         set ssp_c5424_pos to ssp_c5424_sep.next
         set ssp_c5424_ts to _ssp_token_at(value, ssp_c5424_pos)
         if length(ssp_c5424_ts.value) is 0 then
-            give back no
+            give back ssp_c5424_info
         end
         if ssp_c5424_ts.value is not "-" then
             if not _ssp_rfc3339_ok(ssp_c5424_ts.value, yes) then
-                give back no
+                give back ssp_c5424_info
             end
         end
         set ssp_c5424_pos to ssp_c5424_ts.next
         set ssp_c5424_sep to _ssp_separator(value, ssp_c5424_pos)
         if not ssp_c5424_sep.ok then
-            give back no
+            give back ssp_c5424_info
         end
         set ssp_c5424_pos to ssp_c5424_sep.next
         set ssp_c5424_host to _ssp_token_at(value, ssp_c5424_pos)
         if length(ssp_c5424_host.value) is 0 then
-            give back no
+            give back ssp_c5424_info
         end
         if ssp_c5424_host.value is not "-" then
             if not _ssp_is_printusascii(ssp_c5424_host.value) or length(ssp_c5424_host.value) > SSP_MAX_HOSTNAME then
-                give back no
+                give back ssp_c5424_info
             end
         end
         set ssp_c5424_pos to ssp_c5424_host.next
         set ssp_c5424_sep to _ssp_separator(value, ssp_c5424_pos)
         if not ssp_c5424_sep.ok then
-            give back no
+            give back ssp_c5424_info
         end
         set ssp_c5424_pos to ssp_c5424_sep.next
         set ssp_c5424_app to _ssp_token_at(value, ssp_c5424_pos)
         if length(ssp_c5424_app.value) is 0 then
-            give back no
+            give back ssp_c5424_info
         end
         if ssp_c5424_app.value is not "-" then
             if not _ssp_is_printusascii(ssp_c5424_app.value) or length(ssp_c5424_app.value) > SSP_MAX_APP_NAME then
-                give back no
+                give back ssp_c5424_info
             end
         end
         set ssp_c5424_pos to ssp_c5424_app.next
         set ssp_c5424_sep to _ssp_separator(value, ssp_c5424_pos)
         if not ssp_c5424_sep.ok then
-            give back no
+            give back ssp_c5424_info
         end
         set ssp_c5424_pos to ssp_c5424_sep.next
         set ssp_c5424_proc to _ssp_token_at(value, ssp_c5424_pos)
         if length(ssp_c5424_proc.value) is 0 then
-            give back no
+            give back ssp_c5424_info
         end
         if ssp_c5424_proc.value is not "-" then
             if not _ssp_is_printusascii(ssp_c5424_proc.value) or length(ssp_c5424_proc.value) > SSP_MAX_PROCID then
-                give back no
+                give back ssp_c5424_info
             end
         end
         set ssp_c5424_pos to ssp_c5424_proc.next
         set ssp_c5424_sep to _ssp_separator(value, ssp_c5424_pos)
         if not ssp_c5424_sep.ok then
-            give back no
+            give back ssp_c5424_info
         end
         set ssp_c5424_pos to ssp_c5424_sep.next
         set ssp_c5424_msgid to _ssp_token_at(value, ssp_c5424_pos)
         if length(ssp_c5424_msgid.value) is 0 then
-            give back no
+            give back ssp_c5424_info
         end
         if ssp_c5424_msgid.value is not "-" then
             if not _ssp_is_printusascii(ssp_c5424_msgid.value) or length(ssp_c5424_msgid.value) > SSP_MAX_MSGID then
-                give back no
+                give back ssp_c5424_info
             end
         end
         set ssp_c5424_pos to ssp_c5424_msgid.next
         set ssp_c5424_sep to _ssp_separator(value, ssp_c5424_pos)
         if not ssp_c5424_sep.ok then
-            give back no
+            give back ssp_c5424_info
         end
         set ssp_c5424_pos to ssp_c5424_sep.next
         set ssp_c5424_sd to _ssp_parse_sd(value, ssp_c5424_pos)
         if ssp_c5424_sd.error is not nothing then
-            give back no
+            give back ssp_c5424_info
         end
         set ssp_c5424_pos to ssp_c5424_sd.next
         if ssp_c5424_pos < length(value) then
             if text.slice(value, ssp_c5424_pos, 1) is not " " then
-                give back no
+                give back ssp_c5424_info
+            end
+            if ssp_c5424_pos + 1 < length(value) then
+                if text.slice(value, ssp_c5424_pos + 1, 1) is SSP_BOM then
+                    set ssp_c5424_info.msg_bom_pos to ssp_c5424_pos + 1
+                end
             end
         end
-        give back yes
+        set ssp_c5424_info.next to ssp_c5424_pos
+        set ssp_c5424_info.ok to yes
+        give back ssp_c5424_info
+    end
+    to _ssp_canonical_5424_ok(value, version_pos)
+        set ssp_c5424_ok_info to _ssp_canonical_5424_info(value, version_pos)
+        give back ssp_c5424_ok_info.ok
+    end
+    to _ssp_strip_canonical_msg_bom(value)
+        // Remove only a canonical RFC 5424 MSG-leading BOM, returning the
+        // original text when the framing is not a valid RFC 5424 header.
+        if not is_text(value) or not text.starts_with(value, "<") then
+            give back value
+        end
+        set ssp_scmb_probe to _ssp_priority_at(value, 0)
+        if not ssp_scmb_probe.ok then
+            give back value
+        end
+        set ssp_scmb_version_pos to ssp_scmb_probe.next
+        if ssp_scmb_version_pos + 1 >= length(value) then
+            give back value
+        end
+        if text.slice(value, ssp_scmb_version_pos, 1) is not "1" then
+            give back value
+        end
+        if text.slice(value, ssp_scmb_version_pos + 1, 1) is not " " then
+            give back value
+        end
+        set ssp_scmb_info to _ssp_canonical_5424_info(value, ssp_scmb_version_pos)
+        if not ssp_scmb_info.ok or ssp_scmb_info.msg_bom_pos is nothing then
+            give back value
+        end
+        set ssp_scmb_pos to ssp_scmb_info.msg_bom_pos
+        give back text.slice(value, 0, ssp_scmb_pos) + text.slice(value, ssp_scmb_pos + 1, length(value) - ssp_scmb_pos - 1)
     end
     to _ssp_priority_prefix_info(value)
         // Shared single-pass prefix validation for severity_of/facility_of.
@@ -3450,19 +3502,41 @@ module sys_syslog_parse
         if not is_text(value) then
             give back nothing
         end
-        if _ssp_utf8_bytes_exceed(value, SSP_MAX_INPUT) then
+        // Leading whole-input BOM is framing for parse_syslog; strip the same
+        // scalar before helper validation and size accounting.
+        set ssp_tpv_candidate to value
+        set ssp_tpv_had_bom to no
+        if text.starts_with(ssp_tpv_candidate, SSP_BOM) then
+            set ssp_tpv_had_bom to yes
+            set ssp_tpv_candidate to text.slice(ssp_tpv_candidate, 1, length(ssp_tpv_candidate) - 1)
+        end
+        if _ssp_utf8_bytes_exceed(ssp_tpv_candidate, SSP_MAX_INPUT) then
             give back nothing
         end
-        if text.starts_with(value, "<") then
-            if _ssp_has_control(value) then
+        if text.starts_with(ssp_tpv_candidate, "<") then
+            // A BOM-prefixed input must be a canonical 3164/5424 line; a bare
+            // <PRI> token keeps parse_priority's grammar and rejects the BOM.
+            if ssp_tpv_had_bom then
+                set ssp_tpv_bare_probe to _ssp_priority_at(ssp_tpv_candidate, 0)
+                if ssp_tpv_bare_probe.ok and ssp_tpv_bare_probe.next >= length(ssp_tpv_candidate) then
+                    give back nothing
+                end
+            end
+            // An RFC 5424 MSG-leading BOM is framing too. Strip only a BOM at
+            // the canonical SD/message boundary before control validation so
+            // BOMs anywhere else still fail closed.
+            set ssp_tpv_framed to _ssp_strip_canonical_msg_bom(ssp_tpv_candidate)
+            if _ssp_has_control(ssp_tpv_framed) then
                 give back nothing
             end
-            set ssp_tpv_info to _ssp_priority_prefix_info(value)
+            set ssp_tpv_info to _ssp_priority_prefix_info(ssp_tpv_framed)
             if ssp_tpv_info.ok then
                 give back ssp_tpv_info.value
             end
             give back nothing
         end
+        // Standalone priorities keep parse_priority's own grammar (including
+        // its rejection of BOM-prefixed non-canonical text).
         set ssp_tpv_parsed to parse_priority(value)
         if ssp_tpv_parsed.ok then
             give back ssp_tpv_parsed.priority
