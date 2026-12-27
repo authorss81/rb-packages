@@ -66,13 +66,21 @@ test "constant actual values score one for a perfect fit and zero otherwise"
     expect L.r_squared([5, 5, 5], [5, 5, 6]) to be 0
 end
 
-test "record models prefer slope and intercept over m and b aliases"
+test "record models reject inconsistent slope/intercept and m/b aliases"
     import math_linear_regression to L
     set mixed to {slope: 2, intercept: 1, m: 99, b: 99, r_squared: 0.5}
-    expect L.slope(mixed) to be 2
-    expect L.intercept(mixed) to be 1
-    expect L.predict(mixed, 3) to be 7
-    expect L.r_squared(mixed) to be 0.5
+    set message to ""
+    try
+        L.slope(mixed)
+    catch error of Runtime problem
+        set message to problem.message
+    end
+    expect contains(message, "model slope/intercept and m/b aliases disagree") to be yes
+    set consistent to {slope: 2, intercept: 1, m: 2, b: 1, r_squared: 0.5}
+    expect L.slope(consistent) to be 2
+    expect L.intercept(consistent) to be 1
+    expect L.predict(consistent, 3) to be 7
+    expect L.r_squared(consistent) to be 0.5
 end
 
 test "every prediction model form agrees on complete point records"

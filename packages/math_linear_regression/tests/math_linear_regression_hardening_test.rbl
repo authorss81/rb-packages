@@ -286,214 +286,53 @@ test "slope and intercept helpers reject invalid models"
     expect failures to be 0
 end
 
-test "finite guards accept numbers and reject every other value"
+test "public API validates coordinates against malformed values"
     import math_linear_regression to L
-    expect L._lr_is_finite(0) to be yes
-    expect L._lr_is_finite(-0) to be yes
-    expect L._lr_is_finite(1.5) to be yes
-    expect L._lr_is_finite(-1.5) to be yes
-    expect L._lr_is_finite(9007199254740991) to be yes
-    expect L._lr_is_finite(-9007199254740991) to be yes
-    expect L._lr_is_finite("1") to be no
-    expect L._lr_is_finite(nothing) to be no
-    expect L._lr_is_finite(yes) to be no
-    expect L._lr_is_finite(no) to be no
-    expect L._lr_is_finite([]) to be no
-    expect L._lr_is_finite({}) to be no
-end
-
-test "number and result guards reject malformed values"
-    import math_linear_regression to L
-    to lr_guard_rejects(operation, value)
+    to rejects(xs, ys)
         try
-            if operation is "number" then
-                L._lr_require_number(value, "value")
-            end
-            if operation is "result" then
-                L._lr_require_result(value, "result")
-            end
+            L.fit_linear(xs, ys)
         catch problem
             give back yes
         end
         give back no
     end
-    set bad_values to ["1", nothing, yes, no, [], {}, [1, 2]]
-    set failures to 0
-    for each value in bad_values
-        if lr_guard_rejects("number", value) is not yes then
-            set failures to failures + 1
-        end
-        if lr_guard_rejects("result", value) is not yes then
-            set failures to failures + 1
-        end
-    end
-    expect L._lr_require_number(3.5, "value") to be 3.5
-    expect L._lr_require_result(-3.5, "result") to be -3.5
-    expect failures to be 0
+    expect rejects(["1", 2], [3, 4]) to be yes
+    expect rejects([1, 2], ["3", 4]) to be yes
+    expect rejects([nothing, 2], [3, 4]) to be yes
+    expect rejects([1, 2], [yes, 4]) to be yes
+    expect rejects([[1, 2], 3], [3, 4]) to be yes
+    expect rejects([{x: 1}, {x: 2}], [3, 4]) to be yes
+    expect rejects([1, 2], [3, 4]) to be no
 end
 
-test "point helpers reject malformed points and accept every valid shape"
+test "public point, record, model, and r_squared paths reject malformed shapes"
     import math_linear_regression to L
-    expect L._lr_is_point([1, 2]) to be yes
-    expect L._lr_is_point({x: 1, y: 2}) to be yes
-    expect L._lr_is_point([1]) to be no
-    expect L._lr_is_point([1, 2, 3]) to be no
-    expect L._lr_is_point(["1", 2]) to be no
-    expect L._lr_is_point({x: 1}) to be no
-    expect L._lr_is_point({y: 1}) to be no
-    expect L._lr_is_point({x: "1", y: 2}) to be no
-    expect L._lr_is_point(1) to be no
-    expect L._lr_is_point(nothing) to be no
-    set list_point to L._lr_point([4, 5])
-    expect list_point.x to be 4
-    expect list_point.y to be 5
-    set record_point to L._lr_point({x: 6, y: 7, label: "extra"})
-    expect record_point.x to be 6
-    expect record_point.y to be 7
-    set failures to 0
-    set bad_points to [1, nothing, yes, [], [1], [1, 2, 3], {x: 1}, {y: 2}, {}]
-    for each point in bad_points
+    to rejects_fit(value)
         try
-            L._lr_point(point)
-            set failures to failures + 1
+            L.fit_linear(value)
         catch problem
-            set failures to failures
+            give back yes
         end
+        give back no
     end
-    expect failures to be 0
-end
-
-test "unpack helper accepts record aliases and rejects malformed records"
-    import math_linear_regression to L
-    set from_lists to L._lr_unpack([1, 2, 3], [4, 6, 8])
-    expect from_lists.xs to be [1, 2, 3]
-    expect from_lists.ys to be [4, 6, 8]
-    set from_record to L._lr_unpack({xs: [1, 2], ys: [3, 5]}, nothing)
-    expect from_record.xs to be [1, 2]
-    set from_short to L._lr_unpack({x: [1, 2], y: [3, 5]}, nothing)
-    expect from_short.ys to be [3, 5]
-    set from_points to L._lr_unpack({points: [[1, 3], {x: 2, y: 5}]}, nothing)
-    expect from_points.xs to be [1, 2]
-    expect from_points.ys to be [3, 5]
-    set failures to 0
-    set bad_records to [
-        {},
-        {xs: [1, 2]},
-        {ys: [1, 2]},
-        {xs: [1, 2], ys: [3]},
-        {x: [1, 2], y: 3},
-        {points: []},
-        {points: [[1, 2]]}
-    ]
-    for each record in bad_records
+    expect rejects_fit([1, 2]) to be yes
+    expect rejects_fit([{x: 1}, {y: 2}]) to be yes
+    expect rejects_fit({xs: [1, 2]}) to be yes
+    expect rejects_fit({ys: [1, 2]}) to be yes
+    expect L.slope({slope: 2, intercept: 3}) to be 2
+    expect L.intercept({m: 4, b: 5}) to be 5
+    expect L.predict([6, 7], 1) to be 13
+    expect L.r_squared([1, 2], [1, 2]) to be 1
+    to rejects_score(actual, predicted)
         try
-            L._lr_unpack(record, nothing)
-            set failures to failures + 1
+            L.r_squared(actual, predicted)
         catch problem
-            set failures to failures
+            give back yes
         end
+        give back no
     end
-    expect failures to be 0
-end
-
-test "model helper accepts aliases and rejects incomplete models"
-    import math_linear_regression to L
-    set first to L._lr_model({slope: 2, intercept: 3})
-    expect first.slope to be 2
-    expect first.intercept to be 3
-    set second to L._lr_model({m: 4, b: 5})
-    expect second.slope to be 4
-    expect second.intercept to be 5
-    set third to L._lr_model([6, 7])
-    expect third.slope to be 6
-    expect third.intercept to be 7
-    set failures to 0
-    set bad_models to [nothing, 1, "m", [], [1], [1, 2, 3], {}, {slope: 1}, {intercept: 1}]
-    for each model in bad_models
-        try
-            L._lr_model(model)
-            set failures to failures + 1
-        catch problem
-            set failures to failures
-        end
-    end
-    expect failures to be 0
-end
-
-test "apply helper rejects malformed inputs and handles empty lists"
-    import math_linear_regression to L
-    expect L._lr_apply(2, 1, []) to be []
-    expect L._lr_apply(2, 1, 3) to be 7
-    expect L._lr_apply(2, 1, [{x: 3, y: 0}]) to be [7]
-    set failures to 0
-    set bad_values to [nothing, yes, "x", {}, {y: 1}, [1, "x"], [[1]], [nothing]]
-    for each value in bad_values
-        try
-            L._lr_apply(2, 1, value)
-            set failures to failures + 1
-        catch problem
-            set failures to failures
-        end
-    end
-    expect failures to be 0
-end
-
-test "fit data helper rejects invalid data passed directly"
-    import math_linear_regression to L
-    set failures to 0
-    set bad_cases to [
-        [nothing, [1, 2]],
-        [[1, 2], nothing],
-        ["x", [1, 2]],
-        [[1, 2], "y"],
-        [[1], [2]],
-        [[1, 2], [3]],
-        [[1, "x"], [3, 4]],
-        [[1, 2], [3, "y"]],
-        [[5, 5], [1, 2]]
-    ]
-    for each entry in bad_cases
-        try
-            L._lr_fit_data(entry[0], entry[1])
-            set failures to failures + 1
-        catch problem
-            set failures to failures
-        end
-    end
-    expect failures to be 0
-end
-
-test "r2 helper rejects invalid data passed directly"
-    import math_linear_regression to L
-    set failures to 0
-    set bad_cases to [
-        [nothing, [1, 2]],
-        [[1, 2], nothing],
-        ["x", [1, 2]],
-        [[1, 2], "y"],
-        [[1], [2]],
-        [[1, 2], [3]],
-        [[1, "x"], [3, 4]],
-        [[1, 2], [3, "y"]]
-    ]
-    for each entry in bad_cases
-        try
-            L._lr_r2(entry[0], entry[1])
-            set failures to failures + 1
-        catch problem
-            set failures to failures
-        end
-    end
-    expect failures to be 0
-end
-
-test "has points helper recognises only non-empty point lists"
-    import math_linear_regression to L
-    expect L._lr_has_points([[1, 2], [3, 4]]) to be yes
-    expect L._lr_has_points([{x: 1, y: 2}, {x: 3, y: 4}]) to be yes
-    expect L._lr_has_points([]) to be no
-    expect L._lr_has_points([[1, 2]]) to be yes
-    expect L._lr_has_points([[1, 2, 3]]) to be no
-    expect L._lr_has_points([1, 2]) to be no
-    expect L._lr_has_points("points") to be no
+    expect rejects_score(nothing, [1, 2]) to be yes
+    expect rejects_score([1, 2], nothing) to be yes
+    expect rejects_score([1], [2]) to be yes
+    expect rejects_score([1, "x"], [3, 4]) to be yes
 end

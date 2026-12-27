@@ -54,8 +54,8 @@ end
 test "subnormal coordinates fit an exact doubling line"
     import math_linear_regression to L
     set model to L.fit_linear([1e-320, 2e-320, 3e-320], [2e-320, 4e-320, 6e-320])
-    expect L._lr_is_finite(model.slope) to be yes
-    expect L._lr_is_finite(model.intercept) to be yes
+    expect (model.slope) * 0 to be 0
+    expect (model.intercept) * 0 to be 0
     expect math.abs(model.slope - 2) < 0.000000001 to be yes
     expect math.abs(model.intercept) < 1e-320 to be yes
     expect model.r_squared to be 1
@@ -90,8 +90,8 @@ test "huge y offset with representable steps keeps the slope and level"
     set xs to [0, 1, 2, 3]
     set ys to [base, base + step, base + 2 * step, base + 3 * step]
     set model to L.fit_linear(xs, ys)
-    expect L._lr_is_finite(model.slope) to be yes
-    expect L._lr_is_finite(model.intercept) to be yes
+    expect (model.slope) * 0 to be 0
+    expect (model.intercept) * 0 to be 0
     expect math.abs((model.slope - step) / step) < 0.00000001 to be yes
     expect math.abs((model.intercept - base) / base) < 0.00000001 to be yes
     expect math.abs((L.predict(model, 2) - (base + 2 * step)) / base) < 0.00000001 to be yes
@@ -180,14 +180,67 @@ test "large but representable symmetric scales keep metadata finite"
     set xs to [-1e150, 0, 1e150]
     set ys to [-2e150, 0, 2e150]
     set model to L.fit_linear(xs, ys)
-    expect L._lr_is_finite(model.slope) to be yes
-    expect L._lr_is_finite(model.intercept) to be yes
-    expect L._lr_is_finite(model.mean_x) to be yes
-    expect L._lr_is_finite(model.mean_y) to be yes
+    expect (model.slope) * 0 to be 0
+    expect (model.intercept) * 0 to be 0
+    expect (model.mean_x) * 0 to be 0
+    expect (model.mean_y) * 0 to be 0
     expect math.abs(model.slope - 2) < 0.000000001 to be yes
     expect math.abs(model.intercept) < 1e141 to be yes
     expect model.r_squared to be 1
     set prediction to L.predict(model, 5e149)
-    expect L._lr_is_finite(prediction) to be yes
+    expect (prediction) * 0 to be 0
     expect math.abs((prediction - 1e150) / 1e150) < 0.00000001 to be yes
+end
+
+test "near maximum twin axis spreads keep a finite reassociated slope"
+    import math_linear_regression to L
+    set big to 1.79e308
+    set xs to [0, 5e307, big]
+    set ys to [0, 0, big]
+    set model to L.fit_linear(xs, ys)
+    expect model.slope is model.slope to be yes
+    expect model.slope > 1 to be yes
+    expect model.slope < 2 to be yes
+    expect model.intercept < 0 to be yes
+    expect model.mean_x > 0 to be yes
+    expect model.mean_y > 0 to be yes
+    expect model.r_squared > 0.9 to be yes
+    expect model.r_squared <= 1 to be yes
+    set predicted to L.predict(model, 5e307)
+    expect predicted is predicted to be yes
+    expect predicted > 0 to be yes
+    expect predicted < big to be yes
+end
+
+test "negative near maximum twin axis spreads keep a finite reassociated slope"
+    import math_linear_regression to L
+    set big to 1.79e308
+    set xs to [0, 5e307, big]
+    set ys to [0, 0, 0 - big]
+    set model to L.fit_linear(xs, ys)
+    expect model.slope is model.slope to be yes
+    expect model.slope < 0 - 1 to be yes
+    expect model.slope > 0 - 2 to be yes
+    expect model.r_squared > 0.9 to be yes
+    expect model.r_squared <= 1 to be yes
+    set predicted to L.predict(model, 5e307)
+    expect predicted is predicted to be yes
+    expect predicted < 0 to be yes
+end
+
+test "fitted model retains independent xs and ys copies"
+    import math_linear_regression to L
+    set xs to [1, 2, 3]
+    set ys to [3, 5, 7]
+    set model to L.fit_linear(xs, ys)
+    expect model.xs to be [1, 2, 3]
+    expect model.ys to be [3, 5, 7]
+    set xs to push(xs, 100)
+    set ys to push(ys, 0 - 100)
+    expect model.xs to be [1, 2, 3]
+    expect model.ys to be [3, 5, 7]
+    expect model.predicted to be [3, 5, 7]
+    expect L.r_squared(model) to be 1
+    expect L.r_squared(model, model.xs, model.ys) to be 1
+    expect L.predict(model, 4) to be 9
 end

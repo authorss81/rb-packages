@@ -58,19 +58,19 @@ test "large deterministic lcg sweep preserves fit invariants"
             set index to index + 1
         end
         set model to L.fit_linear(xs, ys)
-        if L._lr_is_finite(model.slope) is not yes then
+        if (model.slope) * 0 is not 0 then
             set failures to failures + 1
         end
-        if L._lr_is_finite(model.intercept) is not yes then
+        if (model.intercept) * 0 is not 0 then
             set failures to failures + 1
         end
-        if L._lr_is_finite(model.mean_x) is not yes then
+        if (model.mean_x) * 0 is not 0 then
             set failures to failures + 1
         end
-        if L._lr_is_finite(model.mean_y) is not yes then
+        if (model.mean_y) * 0 is not 0 then
             set failures to failures + 1
         end
-        if L._lr_is_finite(model.r_squared) is not yes then
+        if (model.r_squared) * 0 is not 0 then
             set failures to failures + 1
         end
         if model.r_squared < 0 or model.r_squared > 1 then

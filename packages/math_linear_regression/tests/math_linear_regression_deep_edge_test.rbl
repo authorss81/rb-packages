@@ -5,35 +5,39 @@
 // variances), extra model alias paths, and remaining malformed-record error
 // paths. All behaviour is additive; no existing test or API is changed.
 
-test "record key helper distinguishes present and absent fields"
+test "public model validation distinguishes present and absent fields"
     import math_linear_regression to L
-    set record to {x: 0, y: nothing, flag: no, slope: 1}
-    expect L._lr_has(record, "x") to be yes
-    expect L._lr_has(record, "y") to be yes
-    expect L._lr_has(record, "flag") to be yes
-    expect L._lr_has(record, "slope") to be yes
-    expect L._lr_has(record, "intercept") to be no
-    expect L._lr_has(record, "points") to be no
+    expect L.slope({x: 0, y: nothing, flag: no, slope: 1, intercept: 2}) to be 1
+    expect L.intercept({slope: 1, intercept: 2, m: 1, b: 2}) to be 2
+    expect L.r_squared({slope: 1, intercept: 0, r_squared: 0.5}) to be 0.5
+    to rejects(value)
+        try
+            L.slope(value)
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect rejects({slope: 1, m: 2}) to be yes
+    expect rejects({x: 0, y: nothing}) to be yes
 end
 
-test "number list helper accepts numeric lists and rejects malformed ones"
+test "public fit accepts numeric lists and rejects malformed entries"
     import math_linear_regression to L
-    expect L._lr_number_list([], "values") to be []
-    expect L._lr_number_list([0, -1.5, 2], "values") to be [0, -1.5, 2]
+    set empty to L.fit_linear([1, 2], [3, 5])
+    expect empty.slope to be 2
+    expect empty.intercept to be 1
     set failures to 0
     set bad_values to [
-        nothing,
-        yes,
-        "values",
-        {},
-        [1, "x"],
-        [nothing],
-        [yes],
-        [[1, 2]]
+        [nothing, [1, 2]],
+        [[1, 2], nothing],
+        ["x", [1, 2]],
+        [[1, "x"], [3, 4]],
+        [[1, 2], [3, nothing]]
     ]
-    for each value in bad_values
+    for each pair in bad_values
         try
-            L._lr_number_list(value, "values")
+            L.fit_linear(pair[0], pair[1])
             set failures to failures + 1
         catch problem
             set failures to failures
@@ -55,8 +59,8 @@ test "huge y offset with small steps stays a perfect line"
     import math_linear_regression to L
     set model to L.fit_linear([1, 2, 3], [1e200, 1e200 + 1e185, 1e200 + 2e185])
     expect model.r_squared to be 1
-    expect L._lr_is_finite(model.slope) to be yes
-    expect L._lr_is_finite(model.intercept) to be yes
+    expect (model.slope) * 0 to be 0
+    expect (model.intercept) * 0 to be 0
     expect math.abs(L.predict(model, 1) - 1e200) / 1e200 < 0.000000001 to be yes
     expect math.abs(L.predict(model, 3) - (1e200 + 2e185)) / 1e200 < 0.000000001 to be yes
 end

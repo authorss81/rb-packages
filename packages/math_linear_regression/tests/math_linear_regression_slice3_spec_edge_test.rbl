@@ -35,12 +35,18 @@ test "fitting a points record does not mutate the record or its lists"
     expect model.slope to be 2
 end
 
-test "a record model prefers slope and intercept over stale m and b aliases"
+test "a record model rejects stale m and b aliases instead of silently preferring primary fields"
     import math_linear_regression to L
     set model to {slope: 2, intercept: 1, m: 999, b: 999}
-    expect L.predict(model, 3) to be 7
-    expect L.slope(model) to be 2
-    expect L.intercept(model) to be 1
+    set message to ""
+    try
+        L.predict(model, 3)
+    catch error of Runtime problem
+        set message to problem.message
+    end
+    expect contains(message, "model slope/intercept and m/b aliases disagree") to be yes
+    set consistent to {slope: 2, intercept: 1, m: 2, b: 1}
+    expect L.predict(consistent, 3) to be 7
 end
 
 test "predict ignores unrelated model metadata fields"

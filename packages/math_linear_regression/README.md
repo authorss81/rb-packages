@@ -49,7 +49,17 @@ optional slot. The large axis spreads and the accumulated
 variance/covariance terms are checked for finiteness before normalization, so
 an unrepresentable spread fails immediately instead of propagating `NaN`.
 The least-squares identities (zero residual sum and residuals orthogonal to
-centered x) are asserted directly against the fitted model.
+centered x) are asserted directly against the fitted model. Finite coordinate
+differences that would overflow (for example opposite-extreme values such as
+`1.7e308` and `-1.7e308`) are converted into structured runtime errors with
+`try` / `catch` instead of leaking raw arithmetic failures. Record field
+presence is checked in constant time with `collections.field`, avoiding
+`keys(record)` materialization per point and per field. Cached scores validate
+both `r_squared` and the `r2` alias while keeping `r_squared` as the score
+precedence; a list-form model `[slope, intercept]` is explicitly rejected by
+`r_squared` in every call shape so it is never mistaken for data. Scalar
+prediction records may contain only `x` (extra metadata including `y` is
+ignored), while list-form point records still require both numeric `x` and `y`.
 
 ## API
 
@@ -165,8 +175,15 @@ duplicate-x and constant-y datasets, and record-alias precedence. The
 prediction-consistency suite locks the scalar-versus-list point-record contract
 and drives the largest representable finite magnitudes through fitting,
 prediction, and the coefficient of determination. The original `.rb` test file
-is preserved and still passes alongside the `.rbl` files. Run every file from
-this directory with:
+is preserved and still passes alongside the `.rbl` files. The newest suite,
+`tests/math_linear_regression_slice7_review_final_test.rbl`, covers
+opposite-extreme subtraction overflow, explicit list-model rejection, cached
+`r2` validation, metadata-heavy record field checks, and the documented
+scalar/list point-record prediction shapes. The Slice 9 review-remediation suite,
+`tests/math_linear_regression_slice9_review_remediation_test.rbl`, covers
+underflow-safe finite slope recovery, near-score epsilon-snapping removal,
+narrowed record-field error handling, and validation-message assertions for every
+public function. Run every file from this directory with:
 
 ```bash
 for f in tests/*.rbl tests/*.rb; do rb test "$f" || exit 1; done

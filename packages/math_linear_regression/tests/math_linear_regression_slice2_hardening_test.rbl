@@ -46,7 +46,7 @@ test "fit_linear handles duplicate x values when x is not constant overall"
     import math_linear_regression to L
     set model to L.fit_linear([1, 1, 2, 2, 3], [2, 2.2, 4, 3.8, 6])
     expect math.abs(model.slope - 2) < 0.2 to be yes
-    expect L._lr_is_finite(model.intercept) to be yes
+    expect (model.intercept) * 0 to be 0
     expect model.r_squared > 0.95 to be yes
 end
 

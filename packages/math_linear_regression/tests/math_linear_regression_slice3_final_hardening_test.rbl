@@ -4,12 +4,21 @@
 // integer offsets, constant-x point datasets, and prediction forms that were
 // not exercised by the earlier hardening files. No existing behavior changes.
 
-test "slope and intercept fields win over m and b aliases"
+test "inconsistent slope/intercept and m/b aliases are rejected"
     import math_linear_regression to L
     set model to {slope: 3, intercept: 2, m: 99, b: 99}
-    expect L.slope(model) to be 3
-    expect L.intercept(model) to be 2
-    expect L.predict(model, 4) to be 14
+    set message to ""
+    try
+        L.slope(model)
+    catch error of Runtime problem
+        set message to problem.message
+    end
+    expect contains(message, "math_linear_regression:") to be yes
+    expect contains(message, "model slope/intercept and m/b aliases disagree") to be yes
+    set consistent to {slope: 3, intercept: 2, m: 3, b: 2}
+    expect L.slope(consistent) to be 3
+    expect L.intercept(consistent) to be 2
+    expect L.predict(consistent, 4) to be 14
 end
 
 test "fit record alias precedence ignores malformed points metadata"

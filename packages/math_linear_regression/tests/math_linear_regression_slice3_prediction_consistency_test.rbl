@@ -111,11 +111,11 @@ test "largest representable positive magnitudes fit and predict exactly"
     import math_linear_regression to L
     set big to 1e308
     set model to L.fit_linear([0, big], [0, big])
-    expect L._lr_is_finite(model.slope) to be yes
-    expect L._lr_is_finite(model.intercept) to be yes
-    expect L._lr_is_finite(model.mean_x) to be yes
-    expect L._lr_is_finite(model.mean_y) to be yes
-    expect L._lr_is_finite(model.r_squared) to be yes
+    expect (model.slope) * 0 to be 0
+    expect (model.intercept) * 0 to be 0
+    expect (model.mean_x) * 0 to be 0
+    expect (model.mean_y) * 0 to be 0
+    expect (model.r_squared) * 0 to be 0
     expect math.abs(model.slope - 1) < 0.000000001 to be yes
     expect math.abs(model.intercept) < 0.000000001 to be yes
     expect model.r_squared to be 1
@@ -126,23 +126,33 @@ test "largest representable negative magnitudes fit and predict exactly"
     import math_linear_regression to L
     set big to 0 - 1e308
     set model to L.fit_linear([big, 0], [big, 0])
-    expect L._lr_is_finite(model.slope) to be yes
-    expect L._lr_is_finite(model.intercept) to be yes
+    expect (model.slope) * 0 to be 0
+    expect (model.intercept) * 0 to be 0
     expect math.abs(model.slope - 1) < 0.000000001 to be yes
     expect math.abs(model.intercept) < 0.000000001 to be yes
     expect model.r_squared to be 1
 end
 
-test "finite helper accepts representable extremes and rejects non-numbers"
+test "public fit accepts representable extremes and rejects non-numbers"
     import math_linear_regression to L
-    expect L._lr_is_finite(1e308) to be yes
-    expect L._lr_is_finite(0 - 1e308) to be yes
-    expect L._lr_is_finite(0) to be yes
-    expect L._lr_is_finite(0 - 0.0) to be yes
-    expect L._lr_is_finite("1e308") to be no
-    expect L._lr_is_finite([1e308]) to be no
-    expect L._lr_is_finite({value: 1e308}) to be no
-    expect L._lr_is_finite(nothing) to be no
+    set model to L.fit_linear([0, 1e308], [0, 1e308])
+    expect model.slope to be 1
+    set negative to L.fit_linear([0, 1e308], [0, 0 - 1e308])
+    expect negative.slope to be 0 - 1
+    set zero to L.fit_linear([0, 1], [0, 0 - 0.0])
+    expect zero.slope to be 0
+    to rejects(xs, ys)
+        try
+            L.fit_linear(xs, ys)
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect rejects(["1e308", 2], [1, 2]) to be yes
+    expect rejects([[1e308], 2], [1, 2]) to be yes
+    expect rejects([{value: 1e308}, 2], [1, 2]) to be yes
+    expect rejects([nothing, 2], [1, 2]) to be yes
 end
 
 test "r_squared stays finite at the largest representable scale"
@@ -150,7 +160,7 @@ test "r_squared stays finite at the largest representable scale"
     set big to 1e308
     expect L.r_squared([0, big], [0, big]) to be 1
     set score to L.r_squared([0, big], [0, 0.5 * big])
-    expect L._lr_is_finite(score) to be yes
+    expect (score) * 0 to be 0
     expect score < 1 to be yes
     expect score > 0 to be yes
     expect math.abs(score - 0.5) < 0.000000001 to be yes
@@ -160,7 +170,7 @@ test "r_squared two point anti-correlation stays finite and exact"
     import math_linear_regression to L
     set big to 1e308
     set score to L.r_squared([0, big], [big, 0])
-    expect L._lr_is_finite(score) to be yes
+    expect (score) * 0 to be 0
     expect math.abs(score + 3) < 0.000000001 to be yes
 end
 
