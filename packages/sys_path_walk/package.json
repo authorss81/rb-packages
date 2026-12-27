@@ -4,5 +4,5 @@
   "description": "Deterministic POSIX path traversal, normalization, extension filtering, relative paths, basenames and glob matching",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/sys_path_walk.rb"
+  "main": "src/sys_path_walk.rbl"
 }
