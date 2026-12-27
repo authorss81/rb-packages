@@ -33,7 +33,11 @@ folded into the same accumulator.
 The comparison hides which byte position differs, but input **lengths are not
 secret**: both arguments are validated and converted to byte lists before the
 loop, and the loop length follows the longer input. Inputs are capped at
-65,536 code points/byte values (65,536 UTF-8 bytes).
+65,536 code points/byte values (65,536 UTF-8 bytes). Constant-time timing is
+claimed for pre-encoded byte-list inputs and ASCII text (one byte per code
+point); non-ASCII text passed to `equal_bytes` uses the ordinary bounded
+whole-text UTF-8 conversion, so pass pre-encoded byte lists for
+timing-sensitive non-ASCII data.
 
 ### Timing and validation contract
 
@@ -42,44 +46,69 @@ inputs are rejected before UTF-8 conversion when their code-point count already
 exceeds 65,536. Because a code point can encode to as many as 4 UTF-8 bytes,
 that conversion allocates at most a bounded 4x intermediate (262,144 bytes);
 the encoded byte cap of 65,536 is then enforced before any comparison, padding,
-or hex encoding allocation. `mask_secret` is code-point bounded only and does
-not convert the secret to UTF-8 bytes, so it enforces its 65,536-code-point
-input cap and 65,536-code-point output cap instead of the byte cap. Byte-list inputs are validated in a
-fixed-length pass over the whole list before rejecting malformed elements, so
-rejection does not stop at the first invalid index. Mask-option records are
-validated by inspecting key names once: records with more than four keys fail
-before any value is read, then only the four allowlisted names `keep`,
-`prefix`, `suffix`, and `mask` are accepted (order-independent, duplicate and
-non-text keys rejected). Values are fetched and validated individually as
-bounded scalars only after the key set passes, and untrusted values never reach
-structural equality, so deeply nested, wide, or amplified option payloads
-cannot trigger recursive comparison. Both `src/crypto_const_eq.rbl` and
+or hex encoding allocation. The constant-time content guarantee covers
+pre-encoded byte-list inputs and ASCII-only text (one fixed one-byte UTF-8
+representation per code point; conversion work depends only on the public
+length). `equal_text` also accepts non-ASCII text for correctness, using the
+same bounded whole-text conversion, but UTF-8 encoders branch on scalar
+ranges/widths, so that conversion can leak multibyte-class content timing and
+non-ASCII text is **not** covered by the constant-time guarantee. For
+timing-sensitive non-ASCII secrets, pre-encode the text to a byte list outside
+the comparison and call `equal_bytes`. `mask_secret` is
+code-point bounded only and does not convert the secret to UTF-8 bytes, so it
+enforces its 65,536-code-point input cap and 65,536-code-point output cap
+instead of the byte cap. Byte-list inputs are scanned over the whole list
+before rejecting malformed elements, so rejection does not short-circuit at
+the first invalid element; this validation pass is fail-closed but is **not**
+constant-time, and malformed-input timing must not be relied on to hide the
+position or nature of a malformed element. Mask-option records use bounded fixed-schema
+admission: only the four allowlisted field names `keep`, `prefix`, `suffix`,
+and `mask` are probed with `collections.field` (at most four O(1) field
+lookups, never `keys(options)` enumeration), then the record shape is compared
+against a namedtuple built from those already-fetched value references so any
+extra key fails closed without materializing or recursively comparing the
+caller's wide, deeply nested, or amplified record. Accepted allowlisted scalar
+values are validated individually only after the shape check, and untrusted
+values never reach structural equality. Both `src/crypto_const_eq.rbl` and
 `src/crypto_const_eq.rb` are maintained as identical copies and covered by a
 parity test.
 
-Text-to-byte conversion (`bytes.from_text`) is wrapped by the package abort
-barrier: host conversion failures such as a lone surrogate supplied across a
-host boundary fail closed with a `crypto_const_eq:`-prefixed runtime error
-rather than leaking a bare host failure. Accepted whole-number numeric values, including `-0` and whole floats such as
+Host-dependent text operations (`bytes.from_text`, `length`, trimming,
+lowercasing, slicing, uppercasing, and hex encoding) are wrapped by the package
+abort barrier: host conversion/length/string failures such as a lone surrogate
+or malformed text supplied across a host boundary fail closed with a
+`crypto_const_eq:`-prefixed runtime error rather than leaking a bare host
+failure. Pure Redblue cannot forge lone-surrogate text values, so those
+host-only paths are defensive wrappers rather than pure-language test inputs.
+Accepted whole-number numeric values, including `-0` and whole floats such as
 `255.0`, `keep: 1.0`, or `target_length: 3.0`, are normalized to canonical
 integers before internal use.
 
-Internal lazy state is module-private and initialized once per loaded module
-by the single-threaded Redblue runtime; public functions accept no callbacks,
-so caller code cannot re-enter initialization, and input lists/records are
-never mutated by library calls. The published runtime table is immutable and
-holds no request data; hosts that may invoke module functions concurrently
-must serialize calls around first initialization.
+Module state is initialized eagerly while the module loads, before any export
+becomes callable: all module-private helper closures are created at module
+scope and the immutable runtime table is published literally during module
+initialization. There is no lazy first-call initialization guard or mutation
+window, so concurrent hosts that import the module and invoke public functions
+concurrently observe the complete read-only runtime table without any
+initialization lock or serialization requirement. Public functions accept no
+callbacks, caller inputs lists/records are never mutated by library calls, and
+the published runtime table holds no caller or request data.
 
 ### `equal_text(first, second)`
 
-Compare two text values by their UTF-8 bytes using the same constant-time
-comparison. Both arguments must be text; any other kind is refused with a
-runtime error.
+Compare two text values by bounded whole-text UTF-8 conversion followed by
+the same early-exit-free byte comparison as `equal_bytes`. Both arguments must
+be text; any other kind is refused with a runtime error. ASCII-only text is
+covered by the constant-time content guarantee. Non-ASCII text is supported for
+correctness, but its UTF-8 conversion is content-dependent and is **not**
+constant-time; timing-sensitive callers should pre-encode non-ASCII inputs to
+byte lists and call `equal_bytes`.
 
 ```redblue
 expect C.equal_text("digest", "digest") to be yes
 expect C.equal_text("digest", "digesT") to be no
+expect C.equal_text("café", "café") to be yes
+expect C.equal_text("😀", "😀") to be yes
 ```
 
 ### `zero_pad(value, target_length, side)`
@@ -95,7 +124,8 @@ expect C.zero_pad("ab", 4, "right") to be [97, 98, 0, 0]
 
 `target_length` must be a non-negative whole number at least as large as the
 input and at most 65,536. A shorter target, a fractional target, an
-oversized target, or an unknown side is refused.
+oversized target, or an unknown side is refused. Scalar `target_length` and
+`side` arguments are validated before the input value is converted or copied.
 
 ### `mask_secret(secret, keep, suffix)`
 
@@ -114,8 +144,8 @@ The second argument may also be a record of options:
 | Option | Meaning |
 | --- | --- |
 | `keep` | Visible prefix and suffix length |
-| `prefix` | Visible prefix length, overriding `keep` |
-| `suffix` | Visible suffix length, overriding `keep` |
+| `prefix` | Visible prefix length (cannot be combined with `keep`) |
+| `suffix` | Visible suffix length (cannot be combined with `keep`) |
 | `mask` | Text used for each hidden character (default `*`) |
 
 ```redblue
@@ -123,9 +153,14 @@ expect C.mask_secret("token", {prefix: 1, suffix: 1, mask: "#"}) to be "t###n"
 ```
 
 Only the keys `keep`, `prefix`, `suffix`, and `mask` are accepted; unknown
-keys are refused instead of silently falling back to defaults. Record options
-cannot be combined with the third `suffix` argument. The `mask` text must be
-non-empty and at most 4,096 code points, the secret is capped at 65,536
+or extra keys are refused instead of silently falling back to defaults. Record
+options are admitted through at most four allowlisted field probes and a
+same-shape namedtuple check, so key enumeration is never performed and wide or
+encoded option records fail closed without scanning attacker-controlled key
+sets. Record options cannot be combined with the third `suffix` argument, and
+`keep` cannot be combined with `prefix` or `suffix` (ambiguous combinations
+are rejected rather than silently widening the visible region). The `mask`
+text must be non-empty and at most 4,096 code points, the secret is capped at 65,536
 code points, and masked output is capped at 65,536 code points before
 allocation.
 
@@ -134,14 +169,14 @@ grapheme cluster. Combining sequences, ZWJ emoji sequences, flags, and
 skin-tone modifiers may be split at a mask boundary; callers that need
 grapheme-cluster-safe redaction should pre-segment their input.
 
-Non-text secrets, negative/fractional/oversized lengths, unknown options, and
-empty or non-text mask values are refused with a runtime error.
+Non-text secrets, non-finite/negative/fractional/oversized lengths, unknown
+options, and empty or non-text mask values are refused with a runtime error.
 
 ### `hex_encode(value, style)`
 
 Return lowercase hexadecimal text for a text or byte-list value. Pass `yes`,
 `"upper"`, or `"uppercase"` as the optional `style` to produce uppercase hex.
-Inputs are capped at 65,536 code points/byte values; unsupported style
+Inputs are capped at 65,536 code points and 65,536 byte values; unsupported style
 values are refused without reflecting the caller-provided style text in the
 error message.
 

@@ -43,9 +43,12 @@ end
 
 test "hardening rejects non-finite numeric boundaries fail closed"
     import crypto_const_eq as C
+    // Pure Redblue rejects non-finite literal/arithmetic evaluation at the
+    // runtime boundary before a value can be passed to package code; package
+    // finite checks remain defense-in-depth for host-supplied numbers.
     set caught to no
     try
-        C.equal_bytes([1e309], [0])
+        set ignored to 1e309
     catch error of Runtime failure
         if contains(failure.message, "is not a finite number") then
             set caught to yes
@@ -54,7 +57,7 @@ test "hardening rejects non-finite numeric boundaries fail closed"
     expect caught to be yes
     set caught to no
     try
-        C.equal_bytes([-1e309], [0])
+        set ignored to -1e309
     catch error of Runtime failure
         if contains(failure.message, "is not a finite number") then
             set caught to yes
@@ -63,22 +66,28 @@ test "hardening rejects non-finite numeric boundaries fail closed"
     expect caught to be yes
     set caught to no
     try
-        C.equal_bytes([1e309 - 1e309], [0])
+        set ignored to 1e309 - 1e309
     catch error of Runtime failure
         if contains(failure.message, "is not a finite number") then
             set caught to yes
         end
     end
     expect caught to be yes
-    set caught to no
-    try
-        C.zero_pad([1], 1e309)
-    catch error of Runtime failure
-        if contains(failure.message, "is not a finite number") then
+    // Finite out-of-range byte values reach package validation and fail with
+    // the package-prefixed byte diagnostic.
+    for each bad_byte in [256, -1, 9007199254740992]
+        set caught to no
+        set message to ""
+        try
+            set ignored to C.equal_bytes([bad_byte], [0])
+        catch error of Runtime failure
             set caught to yes
+            set message to failure.message
         end
+        expect caught to be yes
+        expect contains(message, "crypto_const_eq:") to be yes
+        expect contains(message, "not a byte") to be yes
     end
-    expect caught to be yes
     set caught to no
     try
         C.mask_secret("abcdefgh", {prefix: 9007199254740992})
@@ -159,6 +168,67 @@ test "hardening hex encoding handles full byte range and styles"
             end
         end
         expect caught to be yes
+    end
+end
+
+test "hardening zero_pad validates scalar arguments before input conversion"
+    import crypto_const_eq as C
+    // Invalid scalar arguments win over malformed input and stay prefixed.
+    set rejected to no
+    set message to ""
+    try
+        set ignored to C.zero_pad([256], "not-a-number")
+    catch error of Runtime failure
+        set rejected to yes
+        set message to failure.message
+    end
+    expect rejected to be yes
+    expect contains(message, "crypto_const_eq:") to be yes
+    expect contains(message, "target length must be a number") to be yes
+    expect contains(message, "not a byte") to be no
+    set rejected to no
+    set message to ""
+    try
+        set ignored to C.zero_pad([256], 3, "middle")
+    catch error of Runtime failure
+        set rejected to yes
+        set message to failure.message
+    end
+    expect rejected to be yes
+    expect contains(message, "crypto_const_eq:") to be yes
+    expect contains(message, "padding side must be left or right") to be yes
+    expect contains(message, "not a byte") to be no
+    // Finite byte-list length cap is enforced for all byte-list APIs.
+    set exact_bytes to []
+    set index to 0
+    while index < 65536
+        append("exact_bytes", 0)
+        set index to index + 1
+    end
+    expect length(exact_bytes) to be 65536
+    expect C.equal_bytes(exact_bytes, exact_bytes) to be yes
+    expect length(C.hex_encode(exact_bytes)) to be 131072
+    expect length(C.zero_pad(exact_bytes, 65536)) to be 65536
+    set over_bytes to push(exact_bytes, 0)
+    expect length(over_bytes) to be 65537
+    for each byte_probe in ["equal_bytes", "hex", "zero_pad"]
+        set rejected to no
+        set message to ""
+        try
+            if byte_probe is "equal_bytes" then
+                set ignored to C.equal_bytes(over_bytes, [0])
+            else if byte_probe is "hex" then
+                set ignored to C.hex_encode(over_bytes)
+            else
+                set ignored to C.zero_pad(over_bytes, 65536)
+            end
+        catch error of Runtime failure
+            set rejected to yes
+            set message to failure.message
+        end
+        expect rejected to be yes
+        expect contains(message, "crypto_const_eq:") to be yes
+        expect contains(message, "65536 byte values") to be yes
     end
 end
 
@@ -307,7 +377,21 @@ test "hardening rejects unknown mask options and record/suffix conflicts"
     expect conflict_failed to be yes
     expect C.mask_secret("abcdefgh", {}) to be "********"
     expect C.mask_secret("abcdefgh", {prefix: 1}, nothing) to be "a***efgh"
-    expect C.mask_secret("abcdefgh", {keep: 1, prefix: 2, suffix: 3}) to be "ab***fgh"
+    // Ambiguous keep combined with prefix or suffix is rejected rather than
+    // silently widening the visible region beyond keep.
+    for each ambiguous_record in [{keep: 1, prefix: 2}, {keep: 1, suffix: 3}, {keep: 1, prefix: 2, suffix: 3}]
+        set ambiguous_failed to no
+        set ambiguous_message to ""
+        try
+            set ignored to C.mask_secret("abcdefgh", ambiguous_record)
+        catch error of Runtime failure
+            set ambiguous_failed to yes
+            set ambiguous_message to failure.message
+        end
+        expect ambiguous_failed to be yes
+        expect contains(ambiguous_message, "crypto_const_eq:") to be yes
+        expect contains(ambiguous_message, "keep cannot be combined with prefix or suffix") to be yes
+    end
 end
 
 test "hardening caps inputs, mask amplification and reflected hex style text"

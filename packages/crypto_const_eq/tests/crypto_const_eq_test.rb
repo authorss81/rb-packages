@@ -222,8 +222,23 @@ test "mask_secret accepts a record of masking options"
     import crypto_const_eq as C
     expect C.mask_secret("token", {prefix: 1, suffix: 1, mask: "#"}) to be "t###n"
     expect C.mask_secret("token", {keep: 2, mask: "#"}) to be "to#en"
-    expect C.mask_secret("token", {keep: 2, prefix: 1, suffix: 2}) to be "t**en"
+    expect C.mask_secret("token", {prefix: 1, suffix: 2}) to be "t**en"
     expect C.mask_secret("token", {mask: "[x]"}) to be "[x][x][x][x][x]"
+    // Ambiguous keep+prefix/suffix records are rejected rather than silently
+    // widening the visible region.
+    for each ambiguous_options in [{keep: 2, prefix: 1}, {keep: 2, suffix: 2}, {keep: 2, prefix: 1, suffix: 2}]
+        set ambiguous_caught to no
+        set ambiguous_message to ""
+        try
+            C.mask_secret("token", ambiguous_options)
+        catch error of Runtime failure
+            set ambiguous_caught to yes
+            set ambiguous_message to failure.message
+        end
+        expect ambiguous_caught to be yes
+        expect contains(ambiguous_message, "crypto_const_eq:") to be yes
+        expect contains(ambiguous_message, "keep cannot be combined with prefix or suffix") to be yes
+    end
 end
 
 test "mask_secret rejects invalid secrets and options"
@@ -343,36 +358,31 @@ end
 
 test "non-finite and oversized numeric boundaries fail closed"
     import crypto_const_eq as C
-    set rejected to yes
+    // Pure Redblue rejects non-finite literal/arithmetic evaluation at the
+    // runtime boundary before values can reach package calls.
+    set host_rejected to 0
     try
-        C.equal_bytes([1e309], [0])
-        set rejected to no
+        set ignored to 1e309
     catch error of Runtime failure
-        if not contains(failure.message, "is not a finite number") then
-            set rejected to no
+        if contains(failure.message, "is not a finite number") then
+            set host_rejected to host_rejected + 1
         end
     end
-    expect rejected to be yes
-    set rejected to yes
     try
-        C.equal_bytes([-1e309], [0])
-        set rejected to no
+        set ignored to -1e309
     catch error of Runtime failure
-        if not contains(failure.message, "is not a finite number") then
-            set rejected to no
+        if contains(failure.message, "is not a finite number") then
+            set host_rejected to host_rejected + 1
         end
     end
-    expect rejected to be yes
-    set rejected to yes
     try
-        C.equal_bytes([1e309 - 1e309], [0])
-        set rejected to no
+        set ignored to 1e309 - 1e309
     catch error of Runtime failure
-        if not contains(failure.message, "is not a finite number") then
-            set rejected to no
+        if contains(failure.message, "is not a finite number") then
+            set host_rejected to host_rejected + 1
         end
     end
-    expect rejected to be yes
+    expect host_rejected to be 3
     set rejected to yes
     try
         C.equal_bytes([9007199254740992], [0])
@@ -409,22 +419,13 @@ test "non-finite and oversized numeric boundaries fail closed"
         end
     end
     expect rejected to be yes
+    // Finite oversized targets still reach package integer validation.
     set rejected to yes
     try
-        C.zero_pad([1], 1e309)
+        C.zero_pad([1], 9007199254740992)
         set rejected to no
     catch error of Runtime failure
-        if not contains(failure.message, "is not a finite number") then
-            set rejected to no
-        end
-    end
-    expect rejected to be yes
-    set rejected to yes
-    try
-        C.zero_pad([1], 1e309 - 1e309)
-        set rejected to no
-    catch error of Runtime failure
-        if not contains(failure.message, "is not a finite number") then
+        if not contains(failure.message, "must be a safe whole number") then
             set rejected to no
         end
     end
@@ -477,26 +478,19 @@ test "mask options reject non-finite, oversized and invalid zero-ish boundaries"
         end
         expect rejected to be yes
     end
-    set rejected to yes
+    // Non-finite literal/arithmetic evaluation fails closed at the Redblue
+    // runtime boundary before a value reaches package scalar validation.
+    // Non-finite values fail at the Redblue runtime boundary before reaching
+    // package option validation (covered in the numeric-boundaries test).
+    set host_rejected to no
     try
-        C.mask_secret("abcdefgh", 1e309)
-        set rejected to no
+        set ignored to 1e309
     catch error of Runtime failure
-        if not contains(failure.message, "is not a finite number") then
-            set rejected to no
+        if contains(failure.message, "is not a finite number") then
+            set host_rejected to yes
         end
     end
-    expect rejected to be yes
-    set rejected to yes
-    try
-        C.mask_secret("abcdefgh", {suffix: -1e309})
-        set rejected to no
-    catch error of Runtime failure
-        if not contains(failure.message, "is not a finite number") then
-            set rejected to no
-        end
-    end
-    expect rejected to be yes
+    expect host_rejected to be yes
     // Negative zero normalises to zero and must remain safe at the boundary.
     expect C.mask_secret("abcdefgh", {keep: -0}) to be "********"
     expect C.equal_bytes([-0], [0]) to be yes

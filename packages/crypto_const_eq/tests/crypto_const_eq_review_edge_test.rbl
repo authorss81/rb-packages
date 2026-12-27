@@ -137,9 +137,33 @@ test "exact UTF-8 byte input boundary is accepted and one over rejected"
         end
     end
     expect rejected to be yes
-    // One extra code point over the 65,536-character cap is also rejected.
+    // One extra code point over the 65,536-character cap is rejected by the
+    // code-point guard before any API converts or encodes it.
     set over_chars to max_ascii + "a"
     expect length(over_chars) to be 65537
+    for each over_probe in ["equal_bytes", "equal_text", "hex", "zero_pad", "mask"]
+        set rejected to no
+        set message to ""
+        try
+            if over_probe is "equal_bytes" then
+                set ignored to C.equal_bytes(over_chars, "a")
+            else if over_probe is "equal_text" then
+                set ignored to C.equal_text(over_chars, "a")
+            else if over_probe is "hex" then
+                set ignored to C.hex_encode(over_chars)
+            else if over_probe is "zero_pad" then
+                set ignored to C.zero_pad(over_chars, 65536)
+            else
+                set ignored to C.mask_secret(over_chars)
+            end
+        catch error of Runtime failure
+            set rejected to yes
+            set message to failure.message
+        end
+        expect rejected to be yes
+        expect contains(message, "crypto_const_eq:") to be yes
+        expect contains(message, "characters") to be yes
+    end
 end
 
 test "exact output boundaries accept 65536 masked code points and 131072 hex chars"
@@ -206,13 +230,33 @@ end
 
 test "mask option record exact key set accepts permutations and rejects extra keys"
     import crypto_const_eq as C
-    // Four allowlisted keys (the maximum) are accepted in every insertion
-    // order; structural exact-key validation must not depend on key order.
+    // Non-conflicting allowlisted keys are accepted in every insertion order.
     expect C.mask_secret("abcdefgh", {mask: "#", keep: 1}) to be "a######h"
-    expect C.mask_secret("abcdefgh", {suffix: 3, prefix: 2, keep: 1}) to be "ab***fgh"
-    expect C.mask_secret("abcdefgh", {mask: "#", suffix: 3, keep: 1, prefix: 2}) to be "ab###fgh"
-    expect C.mask_secret("abcdefgh", {keep: 1, prefix: 2, suffix: 3, mask: "#"}) to be "ab###fgh"
-    expect C.mask_secret("abcdefgh", {prefix: 2, suffix: 3, mask: "#", keep: 1}) to be "ab###fgh"
+    expect C.mask_secret("abcdefgh", {suffix: 3, prefix: 2, mask: "#"}) to be "ab###fgh"
+    expect C.mask_secret("abcdefgh", {mask: "#", suffix: 3, prefix: 2}) to be "ab###fgh"
+    expect C.mask_secret("abcdefgh", {keep: 1, mask: "#"}) to be "a######h"
+    // Ambiguous keep+prefix or keep+suffix combinations are rejected instead
+    // of silently exposing more of the secret than keep requested.
+    set ambiguous_cases to [
+        {keep: 1, prefix: 2},
+        {keep: 1, suffix: 2},
+        {keep: 1, prefix: 2, suffix: 3},
+        {mask: "#", suffix: 3, keep: 1, prefix: 2},
+        {keep: 1, prefix: 2, suffix: 3, mask: "#"}
+    ]
+    for each ambiguous_options in ambiguous_cases
+        set rejected to no
+        set message to ""
+        try
+            set ignored to C.mask_secret("abcdefgh", ambiguous_options)
+        catch error of Runtime failure
+            set rejected to yes
+            set message to failure.message
+        end
+        expect rejected to be yes
+        expect contains(message, "crypto_const_eq:") to be yes
+        expect contains(message, "keep cannot be combined with prefix or suffix") to be yes
+    end
     // Duplicate literal keys collapse at record construction; the last value
     // remains a valid exact key set, while a duplicate unknown key is rejected.
     expect C.mask_secret("abcdefgh", {keep: 1, keep: 2}) to be "ab****gh"
@@ -226,7 +270,7 @@ test "mask option record exact key set accepts permutations and rejects extra ke
         end
     end
     expect rejected to be yes
-    expect C.mask_secret("abcdefgh", {keep: 1, prefix: 2, suffix: 3, mask: "#"}) to be "ab###fgh"
+    expect C.mask_secret("abcdefgh", {prefix: 2, suffix: 3, mask: "#"}) to be "ab###fgh"
     // Five or more keys are rejected at the cardinality boundary.
     set rejected to no
     try
@@ -344,9 +388,11 @@ test "mask option record exact key set accepts permutations and rejects extra ke
     expect C.mask_secret("abcdefgh", {prefix: 1, suffix: 1}) to be "a******h"
 end
 
-test "malformed byte lists reject after fixed-length validation pass"
+test "malformed byte lists reject fail-closed at every position"
     import crypto_const_eq as C
-    // Invalid byte at first, middle and last position all reject identically.
+    // Invalid byte at first, middle and last position all reject with the
+    // same package-prefixed diagnostic; no malformed-input timing secrecy is
+    // claimed for this validation pass.
     set first_bad to [256, 1, 2, 3]
     set middle_bad to [1, 2, 256, 3]
     set last_bad to [1, 2, 3, 256]
@@ -442,21 +488,50 @@ test "whole-number float and negative-zero option values canonicalize"
     expect caught to be yes
 end
 
-test "bytes.from_text conversion failures route through prefixed fail-closed path"
+test "text conversion boundaries and non-text inputs fail closed with package prefix"
     import crypto_const_eq as C
-    // Malformed lone-surrogate text cannot be forged in pure Redblue, so pin
-    // both construction barriers and the wrapped conversion regression guard.
+    // Pure Redblue cannot construct a lone-surrogate text value: both the
+    // byte decoder and JSON parser reject surrogate escapes at the language
+    // boundary. Host-only conversion failures remain wrapped in source and
+    // cannot be forged from pure-language tests.
     set surrogate_text to might fail bytes.text([237, 160, 128])
     expect surrogate_text is nothing to be yes
     set json_surrogate to might fail json.parse("\"\\uD800\"")
     expect json_surrogate is nothing to be yes
     expect C.equal_text("wrapped", "wrapped") to be yes
     expect C.equal_bytes("wrapped", bytes.from_text("wrapped")) to be yes
-    // Behavioral coverage of the wrapped conversion path: valid text round
-    // trips through bytes.from_text, and non-text inputs fail closed with the
-    // package prefix rather than a bare host error.
-    expect C.equal_bytes("wrapped", bytes.from_text("wrapped")) to be yes
     expect C.hex_encode("wrapped") to be "77726170706564"
+    // Reachable text-validation failures (over the code-point cap) surface
+    // through the package-prefixed barrier for every text-consuming API.
+    set too_many_chars to "x"
+    while length(too_many_chars) < 65536
+        set too_many_chars to too_many_chars + too_many_chars
+    end
+    set too_many_chars to too_many_chars + "x"
+    expect length(too_many_chars) to be 65537
+    for each conversion_probe in ["equal_bytes", "equal_text", "hex", "zero_pad", "mask"]
+        set rejected to no
+        set message to ""
+        try
+            if conversion_probe is "equal_bytes" then
+                set ignored to C.equal_bytes(too_many_chars, "wrapped")
+            else if conversion_probe is "equal_text" then
+                set ignored to C.equal_text(too_many_chars, "wrapped")
+            else if conversion_probe is "hex" then
+                set ignored to C.hex_encode(too_many_chars)
+            else if conversion_probe is "zero_pad" then
+                set ignored to C.zero_pad(too_many_chars, 65536)
+            else
+                set ignored to C.mask_secret(too_many_chars)
+            end
+        catch error of Runtime failure
+            set rejected to yes
+            set message to failure.message
+        end
+        expect rejected to be yes
+        expect contains(message, "crypto_const_eq:") to be yes
+        expect contains(message, "characters") to be yes
+    end
     for each non_text in [nothing, yes, 1, {}]
         set rejected to no
         set message to ""
@@ -470,6 +545,201 @@ test "bytes.from_text conversion failures route through prefixed fail-closed pat
         expect contains(message, "crypto_const_eq:") to be yes
         expect contains(message, "must be text or a list of byte values") to be yes
     end
+end
+
+test "public API calls are order-independent and deterministic after failures"
+    import crypto_const_eq as C
+    // Exercise every public entry in arbitrary order and repeated interleaved
+    // cycles. Eager module-load publication means no API depends on a prior
+    // call or lazy initialization order.
+    expect C.hex_encode([0, 255], "upper") to be "00FF"
+    expect C.zero_pad([1], 3) to be [0, 0, 1]
+    expect C.mask_secret("abcdefgh", {prefix: 1, suffix: 1}) to be "a******h"
+    expect C.equal_text("ascii", "ascii") to be yes
+    expect C.equal_bytes([1, 2], [1, 2]) to be yes
+    set source to [1, 2, 3]
+    set rounds to 0
+    while rounds < 64
+        expect C.equal_bytes(source, [1, 2, 3]) to be yes
+        expect C.equal_bytes(source, [1, 2, 4]) to be no
+        expect C.equal_text("ready-" + to_text(rounds), "ready-" + to_text(rounds)) to be yes
+        expect C.zero_pad(source, 5, "right") to be [1, 2, 3, 0, 0]
+        expect C.mask_secret("token", {keep: 1}) to be "t***n"
+        expect C.hex_encode("abc") to be "616263"
+        set failed to no
+        try
+            set ignored to C.mask_secret("abcdefgh", {unknown: 1})
+        catch error of Runtime failure
+            if contains(failure.message, "unknown mask option") then
+                set failed to yes
+            end
+        end
+        expect failed to be yes
+        expect C.equal_text("still-ready", "still-ready") to be yes
+        expect C.mask_secret("token", {keep: 1}) to be "t***n"
+        set rounds to rounds + 1
+    end
+    expect length(source) to be 3
+    expect source to be [1, 2, 3]
+    expect C.equal_text("token", "token") to be yes
+end
+
+test "mask option admission rejects hostile wide deep and amplified records"
+    import crypto_const_eq as C
+    // Runtime check with a 2,048-field hostile record, both without and with
+    // allowlisted names present: rejection stays package-prefixed, free of
+    // untrusted key names, and does not disturb later valid records.
+    set wide_names to []
+    set wide_values to []
+    set wide_index to 0
+    while wide_index < 2048
+        set wide_names to push(wide_names, "untrusted_key_" + to_text(wide_index))
+        set wide_values to push(wide_values, wide_index)
+        set wide_index to wide_index + 1
+    end
+    set wide_record to collections.namedtuple(wide_names, wide_values)
+    set wide_with_keep_names to push(wide_names, "keep")
+    set wide_with_keep_values to push(wide_values, 1)
+    set wide_with_keep to collections.namedtuple(wide_with_keep_names, wide_with_keep_values)
+    set wide_with_prefix_names to push(wide_names, "prefix")
+    set wide_with_prefix_values to push(wide_values, 2)
+    set wide_with_prefix to collections.namedtuple(wide_with_prefix_names, wide_with_prefix_values)
+    set probes to 0
+    while probes < 3
+        for each hostile_record in [wide_record, wide_with_keep, wide_with_prefix]
+            set rejected to no
+            set message to ""
+            try
+                set ignored to C.mask_secret("abcdefgh", hostile_record)
+            catch error of Runtime failure
+                set rejected to yes
+                set message to failure.message
+            end
+            expect rejected to be yes
+            expect contains(message, "unknown mask option") to be yes
+            expect contains(message, "untrusted_key_") to be no
+        end
+        set probes to probes + 1
+    end
+    expect probes to be 3
+    // Deeply nested and amplified values under allowlisted keys are rejected
+    // by scalar validation without recursive comparison or list scanning.
+    set nested_payload to 0
+    set depth to 0
+    while depth < 512
+        set nested_payload to [nested_payload]
+        set depth to depth + 1
+    end
+    set amplified_payload to []
+    set amplified_index to 0
+    while amplified_index < 8192
+        append("amplified_payload", amplified_index % 256)
+        set amplified_index to amplified_index + 1
+    end
+    for each hostile_value in [nested_payload, amplified_payload]
+        for each hostile_field in ["keep", "prefix", "suffix", "mask"]
+            set rejected to no
+            set message to ""
+            try
+                if hostile_field is "keep" then
+                    set ignored to C.mask_secret("abcdefgh", {keep: hostile_value})
+                else if hostile_field is "prefix" then
+                    set ignored to C.mask_secret("abcdefgh", {prefix: hostile_value})
+                else if hostile_field is "suffix" then
+                    set ignored to C.mask_secret("abcdefgh", {suffix: hostile_value})
+                else
+                    set ignored to C.mask_secret("abcdefgh", {mask: hostile_value})
+                end
+            catch error of Runtime failure
+                set rejected to yes
+                set message to failure.message
+            end
+            expect rejected to be yes
+            expect contains(message, "crypto_const_eq:") to be yes
+        end
+    end
+    expect C.mask_secret("abcdefgh", {prefix: 2, suffix: 3, mask: "#"}) to be "ab###fgh"
+    expect C.mask_secret("abcdefgh", {}) to be "********"
+    expect C.mask_secret("abcdefgh", {keep: 1, mask: "#"}) to be "a######h"
+end
+
+test "non-ASCII equal_text agrees with equal_bytes across UTF-8 widths"
+    import crypto_const_eq as C
+    // Non-ASCII correctness across 1-4 byte scalar widths, combining marks,
+    // ZWJ sequences, NUL, and same-code-point-count different-byte-length text.
+    expect C.equal_text("ascii-secret", "ascii-secret") to be yes
+    expect C.equal_text("ascii-secret", "ascii-secreT") to be no
+    expect C.equal_text("é", "é") to be yes
+    expect C.equal_text("é", "è") to be no
+    expect C.equal_text("é", "e\u0301") to be no
+    expect C.equal_text("😀", "😀") to be yes
+    expect C.equal_text("😀", "😃") to be no
+    expect C.equal_text("привет", "привет") to be yes
+    expect C.equal_text("привет", "привеT") to be no
+    expect C.equal_text("éé", "ab") to be no
+    expect C.equal_text("a\u0000b", "a\u0000b") to be yes
+    expect C.equal_text("a\u0000b", "a\u0000c") to be no
+    set text_pairs to [
+        ["é", "é"],
+        ["é", "è"],
+        ["é", "e\u0301"],
+        ["😀", "😀"],
+        ["😀", "😃"],
+        ["e\u0301", "e"],
+        ["👨‍👩‍👧‍👦", "👨‍👩‍👧‍👦"],
+        ["aé😀", "aé😀"],
+        ["aé😀", "aé😃"],
+        ["", ""],
+        ["a", ""]
+    ]
+    for each text_pair in text_pairs
+        set left_bytes to bytes.from_text(text_pair[0])
+        set right_bytes to bytes.from_text(text_pair[1])
+        expect C.equal_text(text_pair[0], text_pair[1]) to be C.equal_bytes(left_bytes, right_bytes)
+        expect C.equal_text(text_pair[0], text_pair[1]) to be C.equal_bytes(text_pair[0], text_pair[1])
+    end
+    // Ordinary pre-encoded comparisons remain exact on raw malformed byte
+    // sequences that cannot be represented as text.
+    expect C.equal_bytes(bytes.from_text("é"), [195, 169]) to be yes
+    expect C.equal_bytes(bytes.from_text("é"), [195, 168]) to be no
+end
+
+test "zero_pad validates scalar arguments before input conversion"
+    import crypto_const_eq as C
+    set rejected to no
+    set message to ""
+    try
+        set ignored to C.zero_pad("é", -1)
+    catch error of Runtime failure
+        set rejected to yes
+        set message to failure.message
+    end
+    expect rejected to be yes
+    expect contains(message, "crypto_const_eq:") to be yes
+    expect contains(message, "target length must not be negative") to be yes
+    set rejected to no
+    set message to ""
+    try
+        set ignored to C.zero_pad([999], 3, "sideways")
+    catch error of Runtime failure
+        set rejected to yes
+        set message to failure.message
+    end
+    expect rejected to be yes
+    expect contains(message, "crypto_const_eq:") to be yes
+    expect contains(message, "padding side must be left or right") to be yes
+    expect contains(message, "not a byte") to be no
+    // A valid target still rejects malformed input after scalar validation.
+    set rejected to no
+    set message to ""
+    try
+        set ignored to C.zero_pad([999], 3)
+    catch error of Runtime failure
+        set rejected to yes
+        set message to failure.message
+    end
+    expect rejected to be yes
+    expect contains(message, "not a byte") to be yes
 end
 
 test "rbl and rb source artifacts remain byte-for-byte synced"
