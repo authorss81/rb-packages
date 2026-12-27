@@ -4,6 +4,6 @@
   "description": "Pure Redblue descriptive statistics with mean, population and sample variance, standard deviation, median, min/max, range, quantiles, percentiles, and summaries.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/stats_descriptive.rb",
+  "main": "src/stats_descriptive.rbl",
   "concept_id": "math.statistics.descriptive"
 }

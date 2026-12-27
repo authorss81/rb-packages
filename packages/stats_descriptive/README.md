@@ -30,8 +30,11 @@ Sums use an exact expansion (Shewchuk partials, the algorithm behind Python's
 `math.fsum`) with power-of-two scaling and magnitude partitioning, so thin
 low-order terms survive cancellation next to huge operands in any order. The
 mean divides that expanded sum by the count, scaling only when the raw sum would
-overflow; median and quantile interpolation normalize operands before combining
-them. Variance and standard deviation both scale deviations before squaring or
+overflow. Median and quantile interpolation use exact power-of-two scaling with
+compensated two-product expansions for both weighted terms, then rescale once,
+so asymmetric opposite-extreme values and subnormal samples round faithfully
+without overflow or cancellation loss. Variance and standard deviation both
+scale deviations before squaring or
 rooting: standard deviation takes the square root before rescaling, so it stays
 finite and subnormal-correct even when the variance itself would overflow or
 underflow. A genuinely unrepresentable result still raises; for example
@@ -41,7 +44,12 @@ range, while `stddev([0, 3e154])` remains representable. `value_range([-1e308,
 unrepresentable raises as well. Because a summary is useful even when one
 derived field cannot be represented, an unrepresentable `variance` or `range`
 field is set to `nothing` while the other fields, including the directly
-computed `stddev`, remain available.
+computed `stddev`, remain available. This mixed-shape contract is intentional:
+`summary([0, 3e154]).variance` is `nothing` while its `stddev` is finite (and
+similarly `summary([-1e308, 1e308]).range` is `nothing` while its `stddev` is
+finite); only an unrepresentable `sum` raises. Zero results from `sum_values`
+and `mean` are canonicalized to positive `0`, including for `[-0.0]` and
+mixed-sign-zero cancellation.
 
 ## Example
 
@@ -70,11 +78,13 @@ C/Rust FFI, vendored source, or shims.
 
 Every sample member, probability, and percentile is checked with the same finiteness
 rule used elsewhere in this repository: it must be a number, not NaN, and
-`value - value` must be zero. Malformed containers, foreign members, and
-out-of-range probabilities fail through the package-prefixed `try` / `catch`
-path. `minimum`, `maximum`, and `value_range` name themselves in their own
-error messages, and `quantiles` sorts the sample once before evaluating all
-probabilities.
+`value - value` must be zero. The finiteness predicate is factored into explicit
+flags so its NaN and infinity branches are directly covered, while every public
+entry point also exercises host-boundary NaN and +/-Infinity construction
+attempts. Malformed containers, foreign members, and out-of-range probabilities
+fail through the package-prefixed `try` / `catch` path. `minimum`, `maximum`,
+and `value_range` name themselves in their own error messages, and `quantiles`
+sorts the sample once before evaluating all probabilities.
 
 ## Testing
 

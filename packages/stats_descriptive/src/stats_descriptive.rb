@@ -31,17 +31,29 @@ module stats_descriptive
         assert(no, "stats_descriptive: " + message)
         give back nothing
     end
+    to _sd_canonical_zero(value)
+        if value is 0 then
+            give back 0
+        end
+        give back value
+    end
+    to _sd_is_finite_flags(is_num, self_equal, difference_zero)
+        if is_num is not yes then
+            give back no
+        end
+        if self_equal is not yes then
+            give back no
+        end
+        if difference_zero is not yes then
+            give back no
+        end
+        give back yes
+    end
     to _sd_is_finite(value)
         if not is_number(value) then
             give back no
         end
-        if value is not value then
-            give back no
-        end
-        if value - value is not 0 then
-            give back no
-        end
-        give back yes
+        give back _sd_is_finite_flags(yes, value is value, value - value is 0)
     end
     to _sd_values(values, label)
         if not is_list(values) then
@@ -74,6 +86,12 @@ module stats_descriptive
         give back sd_max
     end
     to _sd_pow2_scale(value)
+        if not _sd_is_finite(value) then
+            give back _sd_fail("power-of-two scale requires a finite number")
+        end
+        if value <= 0 then
+            give back _sd_fail("power-of-two scale requires a positive number")
+        end
         if value > SD_MAX_POW2 then
             give back SD_MAX_POW2
         end
@@ -110,16 +128,55 @@ module stats_descriptive
         end
         give back push(sd_out, sd_left)
     end
-    to _sd_fsum_normalized(values)
+    to _sd_fsum_partials(values)
         set sd_partials to []
         for each sd_item in values
             set sd_partials to _sd_fsum_insert(sd_partials, sd_item)
         end
+        give back sd_partials
+    end
+    to _sd_fsum_finalize(sd_partials)
         set sd_total to 0
-        for each sd_part in sd_partials
-            set sd_total to sd_total + sd_part
+        if length(sd_partials) > 0 then
+            set sdf_index to length(sd_partials) - 1
+            set sd_total to sd_partials[sdf_index]
+            set sdf_index to sdf_index - 1
+            // Sum exact partials from the top, stopping once a nonzero
+            // roundoff appears. This mirrors Python's math.fsum finalizer.
+            set sdf_lo to 0
+            set sdf_stopped to no
+            while sdf_index >= 0 and not sdf_stopped
+                set sdf_x to sd_total
+                set sdf_y to sd_partials[sdf_index]
+                set sd_total to sdf_x + sdf_y
+                set sdf_yr to sd_total - sdf_x
+                set sdf_lo to sdf_y - sdf_yr
+                set sdf_index to sdf_index - 1
+                if sdf_lo is not 0 then
+                    set sdf_stopped to yes
+                end
+            end
+            // Half-even correction across the remaining partials: when the
+            // dropped tail has the same sign as the first nonzero roundoff,
+            // doubling the roundoff lets the hardware decide the tie.
+            if sdf_index >= 0 and ((sdf_lo < 0 and sd_partials[sdf_index] < 0) or (sdf_lo > 0 and sd_partials[sdf_index] > 0)) then
+                set sdf_double_lo to sdf_lo * 2
+                set sdf_candidate to sd_total + sdf_double_lo
+                set sdf_candidate_err to sdf_candidate - sd_total
+                if sdf_double_lo is sdf_candidate_err then
+                    set sd_total to sdf_candidate
+                end
+            end
         end
         give back sd_total
+    end
+    to _sd_fsum_normalized(values)
+        for each sd_item in values
+            if not _sd_is_finite(sd_item) then
+                give back _sd_fail("sum_values requires every value to be a number")
+            end
+        end
+        give back _sd_fsum_finalize(_sd_fsum_partials(values))
     end
     to _sd_partition_by_scale(values, scale)
         set sd_threshold to scale * SD_SPLIT
@@ -134,46 +191,87 @@ module stats_descriptive
         end
         give back {high: sd_high, low: sd_low}
     end
-    to _sd_normalized_high(parts, scale)
+    to _sd_normalized_values(parts, scale)
         set sd_normalized to []
         for each sd_item in parts.high
             set sd_normalized to push(sd_normalized, sd_item / scale)
         end
-        give back _sd_fsum_normalized(sd_normalized)
+        give back sd_normalized
     end
-    to _sd_sum_of(values)
+    to _sd_normalized_high(parts, scale)
+        give back _sd_fsum_normalized(_sd_normalized_values(parts, scale))
+    end
+    to _sd_append_scaled_partials(partials, chunk, scale)
+        set sd_merged to partials
+        for each sd_partial in chunk
+            set sd_merged to _sd_fsum_insert(sd_merged, sd_partial * scale)
+        end
+        give back sd_merged
+    end
+    to _sd_sum_partials(values)
         set sds_remaining to values
-        set sds_total to 0
+        set sds_partials to []
         while length(sds_remaining) > 0
             set sds_max to _sd_max_abs(sds_remaining)
             if sds_max is 0 then
-                give back sds_total
+                give back sds_partials
             end
             if sds_max <= SD_GUARD / length(sds_remaining) then
-                give back sds_total + _sd_fsum_normalized(sds_remaining)
+                for each sds_item in sds_remaining
+                    set sds_partials to _sd_fsum_insert(sds_partials, sds_item)
+                end
+                give back sds_partials
             end
             set sds_scale to _sd_pow2_scale(sds_max)
             set sds_parts to _sd_partition_by_scale(sds_remaining, sds_scale)
-            set sds_high to _sd_normalized_high(sds_parts, sds_scale) * sds_scale
-            set sds_total to sds_total + sds_high
+            set sds_high_partials to _sd_fsum_partials(_sd_normalized_values(sds_parts, sds_scale))
+            set sds_partials to _sd_append_scaled_partials(sds_partials, sds_high_partials, sds_scale)
             set sds_remaining to sds_parts.low
         end
-        give back sds_total
+        give back sds_partials
+    end
+    to _sd_sum_of(values)
+        for each sd_item in values
+            if not _sd_is_finite(sd_item) then
+                give back _sd_fail("sum_values requires every value to be a number")
+            end
+        end
+        give back _sd_canonical_zero(_sd_fsum_finalize(_sd_sum_partials(values)))
+    end
+    to _sd_mean_overflow(values, size, maximum)
+        // The exact sum may exceed the double range even though the mean is
+        // representable. Merge the high expansion before dividing when the
+        // sum itself is still finite; otherwise keep the normalized path.
+        set sdm_scale to _sd_pow2_scale(maximum)
+        set sdm_parts to _sd_partition_by_scale(values, sdm_scale)
+        set sdm_high to _sd_normalized_high(sdm_parts, sdm_scale) / size * sdm_scale
+        if length(sdm_parts.low) is 0 then
+            give back sdm_high
+        end
+        give back sdm_high + _sd_sum_of(sdm_parts.low) / size
     end
     to _sd_mean_of(values)
+        give back _sd_canonical_zero(_sd_mean_of_raw(values))
+    end
+    to _sd_mean_of_raw(values)
         set sdm_size to length(values)
         set sdm_max to _sd_max_abs(values)
         if sdm_max is 0 then
             give back 0
         end
         if sdm_max > SD_GUARD / sdm_size then
-            set sdm_scale to _sd_pow2_scale(sdm_max)
-            set sdm_parts to _sd_partition_by_scale(values, sdm_scale)
-            set sdm_high to _sd_normalized_high(sdm_parts, sdm_scale) / sdm_size * sdm_scale
-            if length(sdm_parts.low) is 0 then
-                give back sdm_high
+            set sdm_sum_finite to no
+            set sdm_sum to 0
+            try
+                set sdm_sum to _sd_fsum_finalize(_sd_sum_partials(values))
+                set sdm_sum_finite to yes
+            catch problem
+                set sdm_sum_finite to no
             end
-            give back sdm_high + _sd_sum_of(sdm_parts.low) / sdm_size
+            if sdm_sum_finite then
+                give back sdm_sum / sdm_size
+            end
+            give back _sd_mean_overflow(values, sdm_size, sdm_max)
         end
         give back _sd_sum_of(values) / sdm_size
     end
@@ -209,8 +307,7 @@ module stats_descriptive
         for each sd_item in values
             set sd_normalized to push(sd_normalized, sd_item / scale)
         end
-        set sd_center to _sd_mean_of(sd_normalized)
-        give back _sd_squared_deviations(sd_normalized, sd_center)
+        give back _sd_shift_parts(sd_normalized)
     end
     to _sd_shift_is_safe(values, scale)
         if scale < SD_TINY then
@@ -289,7 +386,7 @@ module stats_descriptive
         if value < 0 or value > 1 then
             give back _sd_fail(label + " must be between 0 and 1")
         end
-        give back value
+        give back _sd_canonical_zero(value)
     end
     to sum_values(values)
         set sd_vals to _sd_values(values, "sum_values")
@@ -327,24 +424,128 @@ module stats_descriptive
         end
         give back _sd_stddev_of(sd_vals, length(sd_vals) - 1)
     end
+    to _sd_split_binary(value)
+        set sdsb_factor to 134217729 * value
+        set sdsb_big to sdsb_factor - value
+        set sdsb_high to sdsb_factor - sdsb_big
+        set sdsb_low to value - sdsb_high
+        give back {high: sdsb_high, low: sdsb_low}
+    end
+    to _sd_two_product(left, right)
+        set sdtp_product to left * right
+        set sdtp_left to _sd_split_binary(left)
+        set sdtp_right to _sd_split_binary(right)
+        set sdtp_error to ((sdtp_left.high * sdtp_right.high - sdtp_product) + sdtp_left.high * sdtp_right.low + sdtp_left.low * sdtp_right.high) + sdtp_left.low * sdtp_right.low
+        give back {product: sdtp_product, error: sdtp_error}
+    end
+    to _sd_interpolation_part(value, weight)
+        if value is 0 or weight is 0 then
+            give back {active: no, product: 0, error: 0, value_scale: 1, weight_scale: 1, combined: 0}
+        end
+        set sdip_value_scale to _sd_pow2_scale(math.abs(value))
+        set sdip_weight_scale to _sd_pow2_scale(math.abs(weight))
+        set sdip_value_significand to value / sdip_value_scale
+        set sdip_weight_significand to weight / sdip_weight_scale
+        set sdip_pair to _sd_two_product(sdip_value_significand, sdip_weight_significand)
+        give back {active: yes, product: sdip_pair.product, error: sdip_pair.error, value_scale: sdip_value_scale, weight_scale: sdip_weight_scale, combined: sdip_value_scale * sdip_weight_scale}
+    end
+    to _sd_pow2_exponent(value)
+        if not _sd_is_finite(value) then
+            give back _sd_fail("power-of-two exponent requires a finite number")
+        end
+        if value <= 0 then
+            give back _sd_fail("power-of-two exponent requires a positive number")
+        end
+        set sdpe_exponent to 0
+        set sdpe_current to value
+        while sdpe_current >= 2
+            set sdpe_current to sdpe_current / 2
+            set sdpe_exponent to sdpe_exponent + 1
+        end
+        while sdpe_current < 1
+            set sdpe_current to sdpe_current * 2
+            set sdpe_exponent to sdpe_exponent - 1
+        end
+        give back sdpe_exponent
+    end
+    to _sd_scaled_ratio(first_scale, second_scale, target_scale)
+        set sdsr_difference to _sd_pow2_exponent(first_scale) + _sd_pow2_exponent(second_scale) - _sd_pow2_exponent(target_scale)
+        if sdsr_difference < 0 - 1074 then
+            give back 0
+        end
+        if sdsr_difference > 1023 then
+            give back _sd_fail("interpolation scale ratio exceeds finite range")
+        end
+        set sdsr_ratio to 1
+        while sdsr_difference > 0
+            set sdsr_ratio to sdsr_ratio * 2
+            set sdsr_difference to sdsr_difference - 1
+        end
+        while sdsr_difference < 0
+            set sdsr_ratio to sdsr_ratio / 2
+            set sdsr_difference to sdsr_difference + 1
+        end
+        give back sdsr_ratio
+    end
     to _sd_interpolate(low, high, fraction)
-        set sd_scale to math.abs(low)
-        if math.abs(high) > sd_scale then
-            set sd_scale to math.abs(high)
+        if fraction <= 0 then
+            give back _sd_canonical_zero(low)
+        end
+        if fraction >= 1 then
+            give back _sd_canonical_zero(high)
+        end
+        if low == high then
+            give back _sd_canonical_zero(low)
+        end
+        // Exact expansion of low - low*fraction + high*fraction. Never form
+        // (1 - fraction), which can round to 1 and drop the low-side share.
+        set sd_parts to [_sd_interpolation_part(low, 1), _sd_interpolation_part(0 - low, fraction), _sd_interpolation_part(high, fraction)]
+        set sd_scale to 0
+        for each sd_part in sd_parts
+            if sd_part.active and sd_part.combined > sd_scale then
+                set sd_scale to sd_part.combined
+            end
+        end
+        set sd_fallback_scale to 0
+        if sd_scale is 0 then
+            for each sd_part in sd_parts
+                if sd_part.active and sd_part.value_scale > sd_fallback_scale then
+                    set sd_fallback_scale to sd_part.value_scale
+                end
+            end
+            set sd_scale to sd_fallback_scale
         end
         if sd_scale is 0 then
             give back 0
         end
-        set sd_low_part to low / sd_scale * (1 - fraction)
-        set sd_high_part to high / sd_scale * fraction
-        give back (sd_low_part + sd_high_part) * sd_scale
+        set sd_terms to []
+        for each sd_part in sd_parts
+            if sd_part.active then
+                set sd_ratio to 0
+                if sd_part.combined > 0 then
+                    set sd_ratio to sd_part.combined / sd_scale
+                else if sd_fallback_scale > 0 then
+                    set sd_ratio to (sd_part.value_scale / sd_scale) * sd_part.weight_scale
+                else
+                    set sd_ratio to _sd_scaled_ratio(sd_part.value_scale, sd_part.weight_scale, sd_scale)
+                end
+                if sd_ratio > 0 then
+                    set sd_terms to push(sd_terms, sd_part.product * sd_ratio)
+                    set sd_terms to push(sd_terms, sd_part.error * sd_ratio)
+                end
+            end
+        end
+        if length(sd_terms) is 0 then
+            give back 0
+        end
+        give back _sd_canonical_zero(_sd_sum_of(sd_terms) * sd_scale)
     end
     to _sd_median_of(values)
         set sd_vals to _sd_sorted(values, "median")
         set sd_size to length(sd_vals)
         set sd_middle to math.floor(sd_size / 2)
         if sd_size % 2 is 1 then
-            give back sd_vals[sd_middle]
+            give back _sd_canonical_zero(sd_vals[sd_middle])
         end
         set sd_low to sd_vals[sd_middle - 1]
         set sd_high to sd_vals[sd_middle]
@@ -365,7 +566,7 @@ module stats_descriptive
                 set sd_high to sd_item
             end
         end
-        give back {min: sd_low, max: sd_high}
+        give back {min: _sd_canonical_zero(sd_low), max: _sd_canonical_zero(sd_high)}
     end
     to min_max(values)
         give back _sd_min_max_of(values, "min_max")
@@ -378,12 +579,12 @@ module stats_descriptive
     end
     to value_range(values)
         set sd_bounds to _sd_min_max_of(values, "value_range")
-        give back sd_bounds.max - sd_bounds.min
+        give back _sd_canonical_zero(sd_bounds.max - sd_bounds.min)
     end
     to _sd_quantile_sorted(sd_ordered, sd_p)
         set sd_size to length(sd_ordered)
         if sd_size is 1 then
-            give back sd_ordered[0]
+            give back _sd_canonical_zero(sd_ordered[0])
         end
         set sd_position to sd_p * (sd_size - 1)
         set sd_lower to math.floor(sd_position)
@@ -392,7 +593,7 @@ module stats_descriptive
             set sd_upper to sd_upper + 1
         end
         if sd_lower is sd_upper then
-            give back sd_ordered[sd_lower]
+            give back _sd_canonical_zero(sd_ordered[sd_lower])
         end
         set sd_fraction to sd_position - sd_lower
         set sd_low to sd_ordered[sd_lower]
@@ -449,5 +650,5 @@ module stats_descriptive
         end
         give back {count: length(sd_vals), sum: sum_values(sd_vals), mean: sd_avg, variance: sd_var, stddev: sd_std, median: _sd_median_of(sd_vals), min: sd_bounds.min, max: sd_bounds.max, range: sd_range}
     end
-    export all
+    export sum_values, mean, population_variance, variance, sample_variance, population_stddev, stddev, sample_stddev, median, min_max, minimum, maximum, value_range, quantile, percentile, quantiles, summary
 end
