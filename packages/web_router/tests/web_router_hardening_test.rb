@@ -133,8 +133,8 @@ test "web_router hardening: route records prefer path and still validate fields"
     to wr_h_reject(spec)
         try
             R.add_route(router, spec)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -154,8 +154,8 @@ test "web_router hardening: methods accept only RFC 9110 token characters"
     to wr_h_reject_method(value)
         try
             R.add_route(router, value, "/bad", "bad")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -175,8 +175,8 @@ test "web_router hardening: methods accept only RFC 9110 token characters"
     to wr_h_reject_request_method(value)
         try
             R.match_route(router, value, "/symbols")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -267,27 +267,68 @@ test "web_router hardening: static, parameter and wildcard precedence is stable"
     expect R.match_route(router, "GET", "/y/other").handler to be "generic"
 end
 
-test "web_router hardening: path-only method_allowed treats text as a path"
+test "web_router hardening: method_allowed rejects ambiguous one-argument tokens"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/users", "users")
+    set router to R.add_route(router, "BREW", "/", "brew-root")
 
-    expect R.method_allowed(router, "users") to be yes
     expect R.method_allowed(router, "/users") to be yes
     expect R.method_allowed(router, "GET") to be no
     expect R.method_allowed(router, "/missing") to be no
+    expect R.method_allowed(router, "BREW", "/") to be yes
+
+    set users_message to ""
+    try
+        R.method_allowed(router, "users")
+    catch error of Runtime failure
+        set users_message to failure.message
+    end
+    expect text.contains(users_message, "web_router:") to be yes
+
+    set brew_message to ""
+    try
+        R.method_allowed(router, "BREW")
+    catch error of Runtime failure
+        set brew_message to failure.message
+    end
+    expect text.contains(brew_message, "web_router:") to be yes
 end
 
-test "web_router hardening: swapping requires a path-like first argument"
+test "web_router hardening: swapped argument forms are rejected"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/GET", "get-get")
     set router to R.add_route(router, "BREW", "/GET", "brew-get")
 
-    expect R.method_allowed(router, "BREW", "GET") to be yes
-    expect R.method_allowed(router, "/GET", "GET") to be yes
-    expect R.method_allowed(router, "GET", "BREW") to be no
-    expect R.match_route(router, "BREW", "GET").handler to be "brew-get"
+    expect R.method_allowed(router, "BREW", "/GET") to be yes
+    expect R.method_allowed(router, "GET", "/GET") to be yes
+    expect R.method_allowed(router, "GET", "/BREW") to be no
+    expect R.match_route(router, "BREW", "/GET").handler to be "brew-get"
+
+    set swapped_match to ""
+    try
+        R.match_route(router, "/GET", "BREW")
+    catch error of Runtime failure
+        set swapped_match to failure.message
+    end
+    expect text.contains(swapped_match, "web_router:") to be yes
+
+    set swapped_allowed to ""
+    try
+        R.method_allowed(router, "/GET", "BREW")
+    catch error of Runtime failure
+        set swapped_allowed to failure.message
+    end
+    expect text.contains(swapped_allowed, "web_router:") to be yes
+
+    set empty_method to ""
+    try
+        R.match_route(router, "", "GET")
+    catch error of Runtime failure
+        set empty_method to failure.message
+    end
+    expect text.contains(empty_method, "web_router:") to be yes
 end
 
 test "web_router hardening: 405 reports sorted custom and standard methods"
@@ -312,8 +353,8 @@ test "web_router hardening: malformed paths and routers are rejected"
     to wr_h_reject_match(method, path)
         try
             R.match_route(router, method, path)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and R.route_count(router) is 1
         end
         give back no
     end
@@ -325,8 +366,8 @@ test "web_router hardening: malformed paths and routers are rejected"
     to wr_h_reject_router(value)
         try
             R.match_route(value, "GET", "/x")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and R.route_count(router) is 1
         end
         give back no
     end
@@ -358,8 +399,8 @@ test "web_router hardening: result paths are canonical slash-normalized"
     to wr_h_reject_dotted(value)
         try
             R.match_route(router, "GET", value)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -381,32 +422,32 @@ test "web_router hardening: explicit nil paths are rejected"
     set caught to no
     try
         R.match_route(router, "GET", nothing)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.allowed_methods(router, nothing)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.match_route(router, nothing, nothing)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.method_allowed(router, nothing, nothing)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
@@ -421,8 +462,8 @@ test "web_router hardening: malformed patterns are rejected without side effects
     to wr_h_reject_pattern(value)
         try
             R.add_route(router, "GET", value, "h")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and R.route_count(router) is 0
         end
         give back no
     end
@@ -448,8 +489,8 @@ test "web_router hardening: releasing a fake router does not disturb the registr
     to wr_h_reject_release(value)
         try
             R.release_router(value)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and R.route_count(router) is 1
         end
         give back no
     end

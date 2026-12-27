@@ -23,16 +23,16 @@ test "web_router: new_router rejects malformed options"
     set caught to no
     try
         R.new_router("not-a-record")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.new_router({case_sensitive: "maybe"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end
@@ -136,8 +136,8 @@ test "web_router: add_route short form requires a handler"
     set caught to no
     try
         R.add_route(router, "/missing-handler")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
     expect R.route_count(router) to be 0
@@ -165,32 +165,32 @@ test "web_router: add_route rejects malformed methods"
     set caught to no
     try
         R.add_route(router, "", "/x", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.add_route(router, 42, "/x", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.add_route(router, [], "/x", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.add_route(router, "GE T", "/x", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end
@@ -202,32 +202,32 @@ test "web_router: add_route rejects malformed patterns"
     set caught to no
     try
         R.add_route(router, "GET", 42, "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.add_route(router, "GET", "/x?y=1", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.add_route(router, "GET", "/x#frag", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.add_route(router, "GET", "/x" + bytes.text([0]), "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end
@@ -239,24 +239,24 @@ test "web_router: add_route rejects malformed parameter names"
     set caught to no
     try
         R.add_route(router, "GET", "/users/:", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.add_route(router, "GET", "/users/:1id", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.add_route(router, "GET", "/users/:id/:id", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end
@@ -268,24 +268,24 @@ test "web_router: add_route rejects misplaced optional and catch-all segments"
     set caught to no
     try
         R.add_route(router, "GET", "/:id?/edit", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.add_route(router, "GET", "/*rest/edit", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.add_route(router, "GET", "/:a/*rest/:b", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end
@@ -295,16 +295,16 @@ test "web_router: add_route rejects malformed routers"
     set caught to no
     try
         R.add_route("not-a-router", "GET", "/", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.add_route({routes: "not-a-list"}, "GET", "/", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end
@@ -329,8 +329,8 @@ test "web_router: split_segments rejects dot segments and preserves encoded text
     to wr_split_dot_rejected(value)
         try
             R.split_segments(value)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -346,24 +346,24 @@ test "web_router: split_segments rejects malformed paths"
     set caught to no
     try
         R.split_segments(nothing)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.split_segments(42)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.split_segments("a" + bytes.text([0]) + "b")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end
@@ -579,16 +579,24 @@ test "web_router: a wildcard method route matches every method"
     expect R.match_route(router, "GET", "/any").allowed_methods to be ["*"]
 end
 
-test "web_router: method_allowed accepts either argument order"
+test "web_router: method_allowed uses positional arguments and path-only shorthand"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/items", "list")
     set router to R.add_route(router, "POST", "/items", "create")
     expect R.method_allowed(router, "GET", "/items") to be yes
-    expect R.method_allowed(router, "/items", "GET") to be yes
+    expect R.method_allowed(router, "/items") to be yes
     expect R.method_allowed(router, "HEAD", "/items") to be yes
     expect R.method_allowed(router, "PUT", "/items") to be no
     expect R.method_allowed(router, "GET", "/missing") to be no
+
+    set swapped_message to ""
+    try
+        R.method_allowed(router, "/items", "GET")
+    catch error of Runtime failure
+        set swapped_message to failure.message
+    end
+    expect text.contains(swapped_message, "web_router:") to be yes
 end
 
 test "web_router: method_allowed defaults to GET and the root path"
@@ -608,12 +616,19 @@ test "web_router: allowed_methods lists every method for a path"
     expect R.allowed_methods(router, "/missing") to be []
 end
 
-test "web_router: match_route accepts the path-only and swapped forms"
+test "web_router: match_route accepts path-only form and rejects swapped forms"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/only", "only")
     expect R.match_route(router, "/only").handler to be "only"
-    expect R.match_route(router, "/only", "GET").handler to be "only"
+
+    set swap_message to ""
+    try
+        R.match_route(router, "/only", "GET")
+    catch error of Runtime failure
+        set swap_message to failure.message
+    end
+    expect text.contains(swap_message, "web_router:") to be yes
 end
 
 test "web_router: custom methods are not promoted by method-looking paths"
@@ -629,14 +644,16 @@ test "web_router: custom methods are not promoted by method-looking paths"
     expect positional.path to be "/GET"
     expect positional.route_method to be "BREW"
 
-    set swapped to R.match_route(router, "/BREW", "GET")
-    expect swapped.matched to be yes
-    expect swapped.handler to be "get-brew"
-    expect swapped.method to be "GET"
-    expect swapped.path to be "/BREW"
+    set swap_message to ""
+    try
+        R.match_route(router, "/BREW", "GET")
+    catch error of Runtime failure
+        set swap_message to failure.message
+    end
+    expect text.contains(swap_message, "web_router:") to be yes
 
     expect R.match_route(router, "GET", "/BREW").handler to be "get-brew"
-    expect R.method_allowed(router, "BREW", "GET") to be yes
+    expect R.method_allowed(router, "BREW", "/GET") to be yes
 end
 
 test "web_router: a custom method token cannot borrow a GET route"
@@ -659,24 +676,24 @@ test "web_router: match_route rejects malformed arguments"
     set caught to no
     try
         R.match_route(router, "GET", 42)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.match_route(router, 42, "/x")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.match_route("not-a-router", "GET", "/x")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end
@@ -716,8 +733,8 @@ test "web_router: route_count rejects malformed routers"
     set caught to no
     try
         R.route_count("not-a-router")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end
@@ -822,8 +839,8 @@ test "web_router: add_route rejects a catch-all that reuses a parameter name"
     set caught to no
     try
         R.add_route(router, "GET", "/:rest/*rest", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end
@@ -935,8 +952,8 @@ test "web_router: static segments match percent-encoded request targets"
     set raw_rejected to no
     try
         R.add_route(R.new_router(), "GET", "/a b", "raw")
-    catch problem
-        set raw_rejected to yes
+    catch error of Runtime failure
+        set raw_rejected to text.contains(failure.message, "web_router:")
     end
     expect raw_rejected to be yes
 end
@@ -1028,16 +1045,16 @@ test "web_router: release_router rejects malformed routers"
     set caught to no
     try
         R.release_router("not-a-router")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.release_router({routes: "not-a-list"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end
@@ -1070,16 +1087,16 @@ test "web_router: add_route rejects route records missing method or path"
     set caught to no
     try
         R.add_route(router, {path: "/x", handler: "h"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.add_route(router, {method: "GET", handler: "h"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end
@@ -1090,8 +1107,8 @@ test "web_router: add_route rejects a method list containing non-text entries"
     set caught to no
     try
         R.add_route(router, ["GET", 42], "/x", "h")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end
@@ -1101,16 +1118,16 @@ test "web_router: clear_routes rejects malformed routers"
     set caught to no
     try
         R.clear_routes("not-a-router")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.clear_routes({routes: "not-a-list"})
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end

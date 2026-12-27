@@ -13,8 +13,8 @@ test "web_router edge: raw ASCII control characters are rejected"
     to wr_e_reject_pattern(value)
         try
             R.add_route(router, "GET", value, "h")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -26,8 +26,8 @@ test "web_router edge: raw ASCII control characters are rejected"
     to wr_e_reject_path(value)
         try
             R.match_route(router, "GET", value)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -38,8 +38,8 @@ test "web_router edge: raw ASCII control characters are rejected"
     to wr_e_reject_method(value)
         try
             R.add_route(router, value, "/m", "m")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -49,8 +49,8 @@ test "web_router edge: raw ASCII control characters are rejected"
     to wr_e_reject_segments(value)
         try
             R.split_segments(value)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -78,8 +78,8 @@ test "web_router edge: raw Unicode Cc and Cf controls are rejected"
     to wr_e_reject_control_pattern(value)
         try
             R.add_route(router, "GET", value, "h")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -87,8 +87,8 @@ test "web_router edge: raw Unicode Cc and Cf controls are rejected"
     to wr_e_reject_control_path(value)
         try
             R.match_route(router, "GET", value)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -96,8 +96,8 @@ test "web_router edge: raw Unicode Cc and Cf controls are rejected"
     to wr_e_reject_control_method(value)
         try
             R.add_route(router, value, "/m", "m")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -189,8 +189,8 @@ test "web_router edge: dot segments are rejected before routing"
     to wr_edge_reject_match(value)
         try
             R.match_route(router, "GET", value)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -205,8 +205,8 @@ test "web_router edge: dot segments are rejected before routing"
     to wr_edge_reject_pattern(value)
         try
             R.add_route(R.new_router(), "GET", value, "h")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -244,13 +244,30 @@ test "web_router edge: unknown options are ignored and nothing means defaults"
     expect R.new_router(nothing).case_sensitive to be yes
 end
 
-test "web_router edge: surrounding whitespace is trimmed from methods and paths"
+test "web_router edge: request methods and targets reject raw surrounding spaces"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "  get  ", "/x", "x")
 
     expect router.routes[0].methods to be ["GET"]
-    expect R.match_route(router, " get ", "  /x  ").handler to be "x"
+    expect R.match_route(router, "get", "/x").handler to be "x"
+    expect R.match_route(router, "GET", "/x?q=hello world").handler to be "x"
+
+    set method_message to ""
+    try
+        R.match_route(router, " get ", "/x")
+    catch error of Runtime failure
+        set method_message to failure.message
+    end
+    expect text.contains(method_message, "web_router:") to be yes
+
+    set path_message to ""
+    try
+        R.match_route(router, "GET", "  /x  ")
+    catch error of Runtime failure
+        set path_message to failure.message
+    end
+    expect text.contains(path_message, "web_router:") to be yes
 end
 
 test "web_router edge: wildcard aliases and duplicate methods collapse"
@@ -270,8 +287,8 @@ test "web_router edge: invalid method is rejected even beside a wildcard"
     to wr_e_reject_method_list(value)
         try
             R.add_route(router, value, "/a", "a")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -310,16 +327,16 @@ test "web_router edge: identical routes keep the first registration"
     expect R.match_route(router, "GET", "/dup").handler to be "first"
 end
 
-test "web_router edge: documented HEAD precedence over GET fallback"
+test "web_router edge: HEAD fallback prefers GET over wildcard"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/h", "get")
     set router to R.add_route(router, "*", "/h", "any")
     set result to R.match_route(router, "HEAD", "/h")
 
-    expect result.handler to be "any"
-    expect result.route_method to be "HEAD"
-    expect result.head_fallback to be no
+    expect result.handler to be "get"
+    expect result.route_method to be "GET"
+    expect result.head_fallback to be yes
 end
 
 test "web_router edge: explicit HEAD route beats wildcard and GET"
@@ -516,7 +533,13 @@ test "web_router edge: path-only and nil-method request forms"
 
     expect R.match_route(router, "/x").handler to be "x"
     expect R.match_route(router, nothing, "/x").handler to be "x"
-    expect R.match_route(router, "/x", "GET").handler to be "x"
+    set swap_message to ""
+    try
+        R.match_route(router, "/x", "GET")
+    catch error of Runtime failure
+        set swap_message to failure.message
+    end
+    expect text.contains(swap_message, "web_router:") to be yes
 end
 
 test "web_router edge: encoded pattern first segment matches both hex cases"
@@ -600,17 +623,32 @@ test "web_router edge: zero-length optional and catch-all precedence at root"
     expect R.match_route(router, "GET", "/x/y").params.rest to be "x/y"
 end
 
-test "web_router edge: method_allowed supports both orders and wildcards"
+test "web_router edge: method_allowed uses positional arguments and rejects ambiguous forms"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/x", "x")
     set router to R.add_route(router, "*", "/any", "any")
 
     expect R.method_allowed(router, "GET", "/x") to be yes
-    expect R.method_allowed(router, "/x", "GET") to be yes
+    expect R.method_allowed(router, "/x") to be yes
     expect R.method_allowed(router, "POST", "/x") to be no
     expect R.method_allowed(router, "BREW", "/any") to be yes
-    expect R.method_allowed(router, "/any", "BREW") to be yes
+
+    set swapped_message to ""
+    try
+        R.method_allowed(router, "/x", "GET")
+    catch error of Runtime failure
+        set swapped_message to failure.message
+    end
+    expect text.contains(swapped_message, "web_router:") to be yes
+
+    set ambiguous_message to ""
+    try
+        R.method_allowed(router, "BREW")
+    catch error of Runtime failure
+        set ambiguous_message to failure.message
+    end
+    expect text.contains(ambiguous_message, "web_router:") to be yes
 end
 
 test "web_router edge: released snapshots stay detached when ids are reused"

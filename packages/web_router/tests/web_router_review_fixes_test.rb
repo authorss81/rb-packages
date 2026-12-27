@@ -14,8 +14,8 @@ test "web_router review: unicode whitespace is not trimmed from methods or targe
     to wr_rev_reject_method(value)
         try
             R.add_route(router, value, "/m", "m")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -23,8 +23,8 @@ test "web_router review: unicode whitespace is not trimmed from methods or targe
     to wr_rev_reject_request_method(value)
         try
             R.match_route(router, value, "/admin")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -32,8 +32,8 @@ test "web_router review: unicode whitespace is not trimmed from methods or targe
     to wr_rev_reject_path(value)
         try
             R.match_route(router, "GET", value)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -50,7 +50,11 @@ test "web_router review: unicode whitespace is not trimmed from methods or targe
         expect wr_rev_reject_path("/admin" + space + "?x=1") to be yes
     end
 
-    expect R.match_route(router, " GET ", "  /admin  ").handler to be "admin"
+    expect wr_rev_reject_request_method(" GET ") to be yes
+    expect wr_rev_reject_path("  /admin  ") to be yes
+    set trimmed_router to R.add_route(R.new_router(), " GET ", "/admin", "admin")
+    expect trimmed_router.routes[0].methods to be ["GET"]
+    expect R.match_route(trimmed_router, "GET", "/admin").handler to be "admin"
 
     set inner_router to R.new_router()
     set inner_router to R.add_route(inner_router, "GET", "/a" + nbsp + "b", "inner")
@@ -59,8 +63,8 @@ test "web_router review: unicode whitespace is not trimmed from methods or targe
     to wr_rev_reject_pattern(value)
         try
             R.add_route(R.new_router(), "GET", value, "h")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -79,6 +83,10 @@ test "web_router review: complete unicode Cf controls are rejected raw"
 
     set controls to []
     set controls to push(controls, bytes.text([216, 128]))
+    set controls to push(controls, bytes.text([216, 129]))
+    set controls to push(controls, bytes.text([216, 130]))
+    set controls to push(controls, bytes.text([216, 131]))
+    set controls to push(controls, bytes.text([216, 132]))
     set controls to push(controls, bytes.text([216, 133]))
     set controls to push(controls, bytes.text([216, 156]))
     set controls to push(controls, bytes.text([219, 157]))
@@ -104,8 +112,8 @@ test "web_router review: complete unicode Cf controls are rejected raw"
     to wr_rev_reject_pattern(value)
         try
             R.add_route(router, "GET", "/x" + value, "h")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and length(router.routes) is 1
         end
         give back no
     end
@@ -113,8 +121,8 @@ test "web_router review: complete unicode Cf controls are rejected raw"
     to wr_rev_reject_path(value)
         try
             R.match_route(router, "GET", "/f/a" + value + "b")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -122,8 +130,8 @@ test "web_router review: complete unicode Cf controls are rejected raw"
     to wr_rev_reject_method(value)
         try
             R.add_route(router, "GET" + value, "/m", "m")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -142,6 +150,10 @@ test "web_router review: complete unicode Cf controls are sanitized when encoded
     set router to R.add_route(router, "GET", "/f/:v", "f")
 
     expect R.match_route(router, "GET", "/f/%D8%80").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%D8%81").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%D8%82").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%D8%83").params.v to be replacement
+    expect R.match_route(router, "GET", "/f/%D8%84").params.v to be replacement
     expect R.match_route(router, "GET", "/f/%D8%85").params.v to be replacement
     expect R.match_route(router, "GET", "/f/%D8%9C").params.v to be replacement
     expect R.match_route(router, "GET", "/f/%DB%9D").params.v to be replacement
@@ -182,16 +194,29 @@ test "web_router review: hash-containing method tokens stay methods"
     expect router.routes[0].methods to be ["X#Y"]
     expect router.routes[0].pattern to be "/x"
     expect R.match_route(router, "X#Y", "/x").handler to be "hash-method"
-    expect R.match_route(router, "/x", "X#Y").handler to be "hash-method"
     expect R.method_allowed(router, "X#Y", "/x") to be yes
-    expect R.method_allowed(router, "/x", "X#Y") to be yes
+
+    set swap_message to ""
+    try
+        R.match_route(router, "/x", "X#Y")
+    catch error of Runtime failure
+        set swap_message to failure.message
+    end
+    expect text.contains(swap_message, "web_router:") to be yes
+    set method_swap_message to ""
+    try
+        R.method_allowed(router, "/x", "X#Y")
+    catch error of Runtime failure
+        set method_swap_message to failure.message
+    end
+    expect text.contains(method_swap_message, "web_router:") to be yes
 
     set short to R.new_router()
     set short_rejected to no
     try
         R.add_route(short, "X#Y", "/short")
-    catch problem
-        set short_rejected to yes
+    catch error of Runtime failure
+        set short_rejected to text.contains(failure.message, "web_router:")
     end
     expect short_rejected to be yes
     expect R.route_count(short) to be 0

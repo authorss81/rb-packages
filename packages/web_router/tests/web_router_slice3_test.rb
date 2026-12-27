@@ -13,8 +13,8 @@ test "web_router slice3: numeric case_sensitive options and invalid values"
     to wr_s3_reject_option(value)
         try
             R.new_router({case_sensitive: value})
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -24,15 +24,23 @@ test "web_router slice3: numeric case_sensitive options and invalid values"
     expect wr_s3_reject_option("maybe") to be yes
 end
 
-test "web_router slice3: whitespace-only patterns and request paths normalize to root"
+test "web_router slice3: whitespace-only patterns trim to root while raw space targets reject"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "   ", "root")
     expect router.routes[0].pattern to be "/"
-    expect R.match_route(router, "GET", "   ").handler to be "root"
     expect R.match_route(router, "GET", "").handler to be "root"
-    expect R.match_route(router, "GET", " / ").handler to be "root"
     expect R.match_route(router, "GET", "?#frag").handler to be "root"
+
+    for each raw in ["   ", " / "]
+        set message to ""
+        try
+            R.match_route(router, "GET", raw)
+        catch error of Runtime failure
+            set message to failure.message
+        end
+        expect text.contains(message, "web_router:") to be yes
+    end
 end
 
 test "web_router slice3: encoded controls match encoded static routes"
@@ -59,8 +67,8 @@ test "web_router slice3: encoded controls match encoded static routes"
     to wr_s3_reject_raw(value)
         try
             R.match_route(router, "GET", value)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -180,40 +188,40 @@ test "web_router slice3: malformed arguments are rejected consistently"
     set caught to no
     try
         R.match_route(router, 42, "/x")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.allowed_methods(router, 42)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.method_allowed(router, "GET", 42)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.split_segments(42)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 
     set caught to no
     try
         R.new_router(42)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught to text.contains(failure.message, "web_router:")
     end
     expect caught to be yes
 end

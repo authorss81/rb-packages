@@ -77,8 +77,8 @@ test "web_router rbl: malformed patterns and short forms raise catchable errors"
     to wr_rbl_add_rejected(router, method, pattern, handler)
         try
             R.add_route(router, method, pattern, handler)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -95,8 +95,8 @@ test "web_router rbl: malformed patterns and short forms raise catchable errors"
     set short_rejected to no
     try
         R.add_route(base, "/short")
-    catch problem
-        set short_rejected to yes
+    catch error of Runtime failure
+        set short_rejected to text.contains(failure.message, "web_router:")
     end
     expect short_rejected to be yes
 end
@@ -109,24 +109,24 @@ test "web_router rbl: raw control bytes are rejected in methods, patterns and ta
     set pattern_rejected to no
     try
         R.add_route(router, "GET", "/a" + tab, "h")
-    catch problem
-        set pattern_rejected to yes
+    catch error of Runtime failure
+        set pattern_rejected to text.contains(failure.message, "web_router:")
     end
     expect pattern_rejected to be yes
 
     set method_rejected to no
     try
         R.add_route(router, "GE" + tab + "T", "/a", "h")
-    catch problem
-        set method_rejected to yes
+    catch error of Runtime failure
+        set method_rejected to text.contains(failure.message, "web_router:")
     end
     expect method_rejected to be yes
 
     set target_rejected to no
     try
         R.match_route(router, "GET", "/a" + tab)
-    catch problem
-        set target_rejected to yes
+    catch error of Runtime failure
+        set target_rejected to text.contains(failure.message, "web_router:")
     end
     expect target_rejected to be yes
 
@@ -165,8 +165,8 @@ test "web_router rbl: raw space, backslash and dot traversal are rejected"
     to wr_rbl_reject_add(target, method, pattern, handler)
         try
             R.add_route(target, method, pattern, handler)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -174,8 +174,8 @@ test "web_router rbl: raw space, backslash and dot traversal are rejected"
     to wr_rbl_reject_match(target, value)
         try
             R.match_route(target, "GET", value)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -183,8 +183,8 @@ test "web_router rbl: raw space, backslash and dot traversal are rejected"
     to wr_rbl_reject_split(value)
         try
             R.split_segments(value)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -261,8 +261,8 @@ test "web_router rbl: encoded separators stay literal unless explicitly decoded"
     set bad_option to no
     try
         R.new_router({decode_separators: "maybe"})
-    catch problem
-        set bad_option to yes
+    catch error of Runtime failure
+        set bad_option to text.contains(failure.message, "web_router:")
     end
     expect bad_option to be yes
 end
@@ -274,32 +274,32 @@ test "web_router rbl: missing handlers are rejected in every registration form"
     to wr_rbl_reject_call0(target, a, b)
         try
             R.add_route(target, a, b)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
     to wr_rbl_reject_call1(target, a, b, c)
         try
             R.add_route(target, a, b, c)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
     to wr_rbl_reject_call2(target, a, b, c, d)
         try
             R.add_route(target, a, b, c, d)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
     to wr_rbl_reject_call_spec(target, spec)
         try
             R.add_route(target, spec)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -356,56 +356,56 @@ test "web_router rbl: forged and live-id impersonating routers are rejected"
     to wr_rbl_reject_router_match(target)
         try
             R.match_route(target, "GET", "/live")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
     to wr_rbl_reject_router_add(target)
         try
             R.add_route(target, "GET", "/evil", "evil")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
     to wr_rbl_reject_router_count(target)
         try
             R.route_count(target)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
     to wr_rbl_reject_router_clear(target)
         try
             R.clear_routes(target)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
     to wr_rbl_reject_router_release(target)
         try
             R.release_router(target)
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
     to wr_rbl_reject_router_allowed(target)
         try
             R.allowed_methods(target, "/live")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
     to wr_rbl_reject_router_method_allowed(target)
         try
             R.method_allowed(target, "GET", "/live")
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:")
         end
         give back no
     end
@@ -483,8 +483,8 @@ test "web_router rbl: result and public field mutation cannot corrupt live route
     set broken_rejected to no
     try
         R.match_route(broken, "GET", "/iso/42")
-    catch problem
-        set broken_rejected to yes
+    catch error of Runtime failure
+        set broken_rejected to text.contains(failure.message, "web_router:")
     end
     expect broken_rejected to be yes
 
@@ -493,8 +493,8 @@ test "web_router rbl: result and public field mutation cannot corrupt live route
     set case_rejected to no
     try
         R.match_route(changed_case, "GET", "/iso/42")
-    catch problem
-        set case_rejected to yes
+    catch error of Runtime failure
+        set case_rejected to text.contains(failure.message, "web_router:")
     end
     expect case_rejected to be yes
     expect R.match_route(router, "GET", "/iso/42").handler.kind to be "orig"
@@ -540,8 +540,8 @@ test "web_router rbl: adversarial method lists, duplicate params and long dynami
     set duplicate_rejected to no
     try
         R.add_route(router, "GET", many_pattern + "/:p0", "dup")
-    catch problem
-        set duplicate_rejected to yes
+    catch error of Runtime failure
+        set duplicate_rejected to text.contains(failure.message, "web_router:")
     end
     expect duplicate_rejected to be yes
 
