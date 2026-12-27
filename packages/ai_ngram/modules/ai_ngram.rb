@@ -1086,6 +1086,9 @@ module ai_ngram
         end
         set ang_ctb_size to _ang_size(size, label + " n")
         set ang_ctb_sep to _ang_checked_whole_count(sep_length, "separator length")
+        if ang_ctb_sep > ANG_MAX_SEPARATOR_CHARS then
+            _ang_fail("separator must contain at most " + to_text(ANG_MAX_SEPARATOR_CHARS) + " characters")
+        end
         _ang_token_total_chars(tokens, label)
         set ang_ctb_total to _ang_checked_length(tokens, label + " tokens")
         if ang_ctb_size > ang_ctb_total then
@@ -1490,6 +1493,31 @@ module ai_ngram
         give back _ang_ranges_contains(ANG_INCB_EXTEND_RANGES, cp)
     end
 
+    to _ang_grapheme_class(cp)
+        // Per-codepoint grapheme properties computed once and cached locally
+        // by the splitter, keeping long mixed Unicode inputs within the VM
+        // step budget while preserving the exact Unicode tables above.
+        set ang_gc_hl to _ang_is_hangul_l(cp)
+        set ang_gc_hv to _ang_is_hangul_v(cp)
+        set ang_gc_ht to _ang_is_hangul_t(cp)
+        give back {
+            control: _ang_is_control_codepoint(cp),
+            prepend: _ang_is_prepend_codepoint(cp),
+            extend: _ang_is_extend_codepoint(cp),
+            spacing: _ang_is_spacing_mark_codepoint(cp),
+            extpict: _ang_is_extended_pictographic(cp),
+            ri: _ang_is_regional_indicator(cp),
+            incb_cons: _ang_is_incb_consonant(cp),
+            incb_linker: _ang_is_incb_linker(cp),
+            incb_extend: _ang_is_incb_extend_codepoint(cp),
+            hl: ang_gc_hl,
+            hv: ang_gc_hv,
+            ht: ang_gc_ht,
+            hlv: _ang_is_hangul_lv(cp),
+            hlvt: _ang_is_hangul_lvt(cp)
+        }
+    end
+
     to _ang_graphemes_validated_label(value, label)
         if not is_text(label) then
             _ang_fail("label must be text")
@@ -1580,9 +1608,11 @@ module ai_ngram
         if join(ang_gr_chars, "") is not value then
             _ang_fail("text contains an invalid scalar value")
         end
+        set ang_gr_class_cache to collections.defaultdict(nothing)
         set ang_gr_parts to []
         set ang_gr_has_current to no
         set ang_gr_prev_cp to -1
+        set ang_gr_prev_class to {control: no, prepend: no, extend: no, spacing: no, extpict: no, ri: no, incb_cons: no, incb_linker: no, incb_extend: no, hl: no, hv: no, ht: no, hlv: no, hlvt: no}
         set ang_gr_join_next to no
         set ang_gr_extpict to no
         set ang_gr_incb_cons to no
@@ -1596,9 +1626,16 @@ module ai_ngram
             if ang_gr_char is not "" then
                 set ang_gr_cp to ang_gr_cps[ang_gr_cp_index]
                 set ang_gr_cp_index to ang_gr_cp_index + 1
+                set ang_gr_cache_key to to_text(ang_gr_cp)
+                set ang_gr_cache_hit to collections.get(ang_gr_class_cache, ang_gr_cache_key)
+                set ang_gr_class to ang_gr_cache_hit.value
+                if ang_gr_class is nothing then
+                    set ang_gr_class to _ang_grapheme_class(ang_gr_cp)
+                    set ang_gr_class_cache to collections.put(ang_gr_class_cache, ang_gr_cache_key, ang_gr_class)
+                end
                 // U+4E00..U+9FFF are Grapheme_Cluster_Break=Other: each starts
                 // a fresh cluster, except GB9b keeps it attached after Prepend.
-                if ang_gr_cp >= 19968 and ang_gr_cp <= 40959 and not (ang_gr_has_current and _ang_is_prepend_codepoint(ang_gr_prev_cp)) then
+                if ang_gr_cp >= 19968 and ang_gr_cp <= 40959 and not (ang_gr_has_current and ang_gr_prev_class.prepend) then
                     if ang_gr_has_current then
                         append("ang_gr_out", join(ang_gr_parts, ""))
                     end
@@ -1606,6 +1643,7 @@ module ai_ngram
                     set ang_gr_has_current to yes
                     set ang_gr_ri_count to 0
                     set ang_gr_prev_cp to ang_gr_cp
+                    set ang_gr_prev_class to ang_gr_class
                     set ang_gr_join_next to no
                     set ang_gr_extpict to no
                     set ang_gr_incb_cons to no
@@ -1613,68 +1651,77 @@ module ai_ngram
                 else if not ang_gr_has_current then
                     set ang_gr_parts to [ang_gr_char]
                     set ang_gr_has_current to yes
-                    if _ang_is_regional_indicator(ang_gr_cp) then
+                    if ang_gr_class.ri then
                         set ang_gr_ri_count to 1
                     else
                         set ang_gr_ri_count to 0
                     end
                     set ang_gr_prev_cp to ang_gr_cp
+                    set ang_gr_prev_class to ang_gr_class
                     set ang_gr_join_next to no
-                    set ang_gr_extpict to _ang_is_extended_pictographic(ang_gr_cp)
-                    set ang_gr_incb_cons to _ang_is_incb_consonant(ang_gr_cp)
+                    set ang_gr_extpict to ang_gr_class.extpict
+                    set ang_gr_incb_cons to ang_gr_class.incb_cons
                     set ang_gr_incb_linker to no
                 else
                     set ang_gr_attach to no
                     if ang_gr_prev_cp is 13 and ang_gr_cp is 10 then
                         set ang_gr_attach to yes
-                    else if _ang_is_control_codepoint(ang_gr_prev_cp) then
-                        // GB4: break after Control, CR, or LF before Extend/ZWJ.
+                    else if ang_gr_prev_class.control then
                         set ang_gr_attach to no
-                    else if _ang_is_control_codepoint(ang_gr_cp) then
-                        // GB5: always break before Control, CR, or LF.
+                    else if ang_gr_class.control then
                         set ang_gr_attach to no
-                    else if ang_gr_join_next and _ang_is_extended_pictographic(ang_gr_cp) then
+                    else if ang_gr_join_next and ang_gr_class.extpict then
                         set ang_gr_attach to yes
-                    else if _ang_is_extend_codepoint(ang_gr_cp) then
+                    else if ang_gr_class.extend then
                         set ang_gr_attach to yes
-                    else if _ang_is_spacing_mark_codepoint(ang_gr_cp) then
+                    else if ang_gr_class.spacing then
                         set ang_gr_attach to yes
-                    else if _ang_is_prepend_codepoint(ang_gr_prev_cp) then
+                    else if ang_gr_prev_class.prepend then
                         set ang_gr_attach to yes
-                    else if _ang_is_incb_consonant(ang_gr_cp) and ang_gr_incb_cons and ang_gr_incb_linker then
+                    else if ang_gr_class.incb_cons and ang_gr_incb_cons and ang_gr_incb_linker then
                         set ang_gr_attach to yes
-                    else if _ang_should_attach_hangul(ang_gr_prev_cp, ang_gr_cp) then
-                        set ang_gr_attach to yes
-                    else if _ang_is_regional_indicator(ang_gr_cp) and _ang_is_regional_indicator(ang_gr_prev_cp) and ang_gr_ri_count % 2 is 1 then
+                    else if ang_gr_prev_class.hl then
+                        if ang_gr_class.hl or ang_gr_class.hv or ang_gr_class.hlv or ang_gr_class.hlvt then
+                            set ang_gr_attach to yes
+                        end
+                    else if ang_gr_prev_class.hlv or ang_gr_prev_class.hv then
+                        if ang_gr_class.hv or ang_gr_class.ht then
+                            set ang_gr_attach to yes
+                        end
+                    else if ang_gr_prev_class.hlvt or ang_gr_prev_class.ht then
+                        if ang_gr_class.ht then
+                            set ang_gr_attach to yes
+                        end
+                    else if ang_gr_class.ri and ang_gr_prev_class.ri and ang_gr_ri_count % 2 is 1 then
                         set ang_gr_attach to yes
                     end
                     if ang_gr_attach then
                         append("ang_gr_parts", ang_gr_char)
-                        if _ang_is_regional_indicator(ang_gr_cp) then
+                        if ang_gr_class.ri then
                             set ang_gr_ri_count to ang_gr_ri_count + 1
-                        else if not _ang_is_extend_codepoint(ang_gr_cp) and ang_gr_cp is not 8205 then
+                        else if not ang_gr_class.extend and ang_gr_cp is not 8205 then
                             set ang_gr_ri_count to 0
                         end
                         if ang_gr_cp is 8205 then
                             set ang_gr_join_next to ang_gr_extpict
                             set ang_gr_extpict to no
-                        else if _ang_is_extended_pictographic(ang_gr_cp) then
+                        else if ang_gr_class.extpict then
                             set ang_gr_extpict to yes
                             set ang_gr_join_next to no
-                        else if _ang_is_extend_codepoint(ang_gr_cp) then
+                        else if ang_gr_class.extend then
                             set ang_gr_join_next to no
                         else
                             set ang_gr_extpict to no
                             set ang_gr_join_next to no
                         end
-                        if _ang_is_incb_consonant(ang_gr_cp) then
+                        if ang_gr_class.incb_cons then
                             set ang_gr_incb_cons to yes
                             set ang_gr_incb_linker to no
-                        else if _ang_is_incb_linker(ang_gr_cp) then
+                        else if ang_gr_class.incb_linker then
                             if ang_gr_incb_cons then
                                 set ang_gr_incb_linker to yes
                             end
-                        else if _ang_is_incb_extend_codepoint(ang_gr_cp) then
+                        else if ang_gr_class.incb_extend then
                             // preserve Indic conjunct state across extenders
                         else
                             set ang_gr_incb_cons to no
@@ -1683,17 +1730,18 @@ module ai_ngram
                     else
                         append("ang_gr_out", join(ang_gr_parts, ""))
                         set ang_gr_parts to [ang_gr_char]
-                        if _ang_is_regional_indicator(ang_gr_cp) then
+                        if ang_gr_class.ri then
                             set ang_gr_ri_count to 1
                         else
                             set ang_gr_ri_count to 0
                         end
                         set ang_gr_join_next to no
-                        set ang_gr_extpict to _ang_is_extended_pictographic(ang_gr_cp)
-                        set ang_gr_incb_cons to _ang_is_incb_consonant(ang_gr_cp)
+                        set ang_gr_extpict to ang_gr_class.extpict
+                        set ang_gr_incb_cons to ang_gr_class.incb_cons
                         set ang_gr_incb_linker to no
                     end
                     set ang_gr_prev_cp to ang_gr_cp
+                    set ang_gr_prev_class to ang_gr_class
                 end
             end
             set ang_gr_index to ang_gr_index + 1
@@ -1938,59 +1986,159 @@ module ai_ngram
         give back ang_htt_text
     end
 
+    to _ang_kmp_prefix_suffix(pattern_bytes, text_bytes, reverse_scan)
+        // Linear KMP check for a non-empty suffix of text equal to a prefix
+        // of pattern. With reverse_scan the text bytes are consumed backwards
+        // so the same table computes prefix-of-text/suffix-of-pattern overlap.
+        set ang_kps_m to length(pattern_bytes)
+        if ang_kps_m < 1 then
+            give back no
+        end
+        set ang_kps_text_len to length(text_bytes)
+        if ang_kps_text_len < 1 then
+            give back no
+        end
+        if ang_kps_m is 1 then
+            if reverse_scan then
+                give back text_bytes[0] is pattern_bytes[0]
+            end
+            give back text_bytes[ang_kps_text_len - 1] is pattern_bytes[0]
+        end
+        set ang_kps_pi to [0]
+        set ang_kps_i to 1
+        set ang_kps_j to 0
+        while ang_kps_i < ang_kps_m
+            while ang_kps_j > 0 and pattern_bytes[ang_kps_i] is not pattern_bytes[ang_kps_j]
+                set ang_kps_j to ang_kps_pi[ang_kps_j - 1]
+            end
+            if pattern_bytes[ang_kps_i] is pattern_bytes[ang_kps_j] then
+                set ang_kps_j to ang_kps_j + 1
+            end
+            append("ang_kps_pi", ang_kps_j)
+            set ang_kps_i to ang_kps_i + 1
+        end
+        set ang_kps_q to 0
+        set ang_kps_t to 0
+        while ang_kps_t < ang_kps_text_len
+            set ang_kps_byte to nothing
+            if reverse_scan then
+                set ang_kps_byte to text_bytes[ang_kps_text_len - 1 - ang_kps_t]
+            else
+                set ang_kps_byte to text_bytes[ang_kps_t]
+            end
+            while ang_kps_q > 0 and ang_kps_byte is not pattern_bytes[ang_kps_q]
+                set ang_kps_q to ang_kps_pi[ang_kps_q - 1]
+            end
+            if ang_kps_byte is pattern_bytes[ang_kps_q] then
+                set ang_kps_q to ang_kps_q + 1
+            end
+            if ang_kps_q is ang_kps_m then
+                if ang_kps_t is ang_kps_text_len - 1 then
+                    give back yes
+                end
+                set ang_kps_q to ang_kps_pi[ang_kps_q - 1]
+            end
+            set ang_kps_t to ang_kps_t + 1
+        end
+        give back ang_kps_q > 0
+    end
+
+    to _ang_part_separator_overlap_budgeted(part, separator, work, enforce)
+        // Linear overlap scan charged deterministically to the canonical
+        // work budget before any byte scanning occurs.
+        if not is_text(part) or not is_text(separator) then
+            give back {overlap: no, exceeded: no, work: work}
+        end
+        set ang_psob_sep_len to _ang_checked_length(separator, "separator")
+        set ang_psob_part_len to _ang_checked_length(part, "key part")
+        if ang_psob_sep_len > ANG_MAX_SEPARATOR_CHARS or ang_psob_part_len > ANG_MAX_ENCODED_KEY_CHARS then
+            give back {overlap: no, exceeded: no, work: work}
+        end
+        set ang_psob_cost to (ang_psob_part_len + ang_psob_sep_len) * 4
+        set ang_psob_work to work + ang_psob_cost
+        if enforce and ang_psob_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {overlap: no, exceeded: yes, work: ang_psob_work}
+        end
+        if ang_psob_sep_len is 0 or ang_psob_part_len is 0 then
+            give back {overlap: no, exceeded: no, work: ang_psob_work}
+        end
+        if text.contains(part, separator) then
+            give back {overlap: yes, exceeded: no, work: ang_psob_work}
+        end
+        // A one-character separator has no proper non-empty boundary overlap.
+        if ang_psob_sep_len is 1 then
+            give back {overlap: no, exceeded: no, work: ang_psob_work}
+        end
+        set ang_psob_part_bytes to nothing
+        set ang_psob_sep_bytes to nothing
+        try
+            set ang_psob_part_bytes to bytes.from_text(part)
+            set ang_psob_sep_bytes to bytes.from_text(separator)
+        catch problem
+            give back {overlap: no, exceeded: no, work: ang_psob_work}
+        end
+        if not is_list(ang_psob_part_bytes) or not is_list(ang_psob_sep_bytes) then
+            give back {overlap: no, exceeded: no, work: ang_psob_work}
+        end
+        if _ang_kmp_prefix_suffix(ang_psob_sep_bytes, ang_psob_part_bytes, no) then
+            give back {overlap: yes, exceeded: no, work: ang_psob_work}
+        end
+        set ang_psob_rev_sep to []
+        set ang_psob_rev_index to length(ang_psob_sep_bytes) - 1
+        while ang_psob_rev_index >= 0
+            append("ang_psob_rev_sep", ang_psob_sep_bytes[ang_psob_rev_index])
+            set ang_psob_rev_index to ang_psob_rev_index - 1
+        end
+        if _ang_kmp_prefix_suffix(ang_psob_rev_sep, ang_psob_part_bytes, yes) then
+            give back {overlap: yes, exceeded: no, work: ang_psob_work}
+        end
+        give back {overlap: no, exceeded: no, work: ang_psob_work}
+    end
+
     to _ang_part_separator_overlap(part, separator)
         // A non-structural part must be encoded when it contains the separator
         // or overlaps either join boundary: ending with a non-empty prefix of
         // the separator, or starting with a non-empty suffix of it.
-        if not is_text(part) or not is_text(separator) then
-            give back no
-        end
-        set ang_pso_sep_len to length(separator)
-        set ang_pso_part_len to length(part)
-        if ang_pso_sep_len is 0 or ang_pso_part_len is 0 then
-            give back no
-        end
-        if text.contains(part, separator) then
+        set ang_pso_res to _ang_part_separator_overlap_budgeted(part, separator, 0, no)
+        if ang_pso_res.overlap then
             give back yes
-        end
-        // A one-character separator has no proper non-empty boundary overlap.
-        if ang_pso_sep_len is 1 then
-            give back no
-        end
-        set ang_pso_k to 1
-        set ang_pso_max to ang_pso_part_len
-        if ang_pso_sep_len < ang_pso_max then
-            set ang_pso_max to ang_pso_sep_len
-        end
-        while ang_pso_k <= ang_pso_max
-            if text.slice(part, ang_pso_part_len - ang_pso_k, ang_pso_k) is text.slice(separator, 0, ang_pso_k) then
-                give back yes
-            end
-            if text.slice(part, 0, ang_pso_k) is text.slice(separator, ang_pso_sep_len - ang_pso_k, ang_pso_k) then
-                give back yes
-            end
-            set ang_pso_k to ang_pso_k + 1
         end
         give back no
     end
 
-    to _ang_decoded_part_is_canonical(text_value, separator, structural)
-        if not is_text(text_value) or text_value is "" then
-            give back no
+    to _ang_decoded_part_is_canonical_budgeted(text_value, separator, structural, work, enforce)
+        if not is_text(text_value) then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        // The encoded empty part is the canonical "~e" form.
+        if text_value is "" then
+            give back {ok: yes, exceeded: no, work: work}
         end
         if text.starts_with(text_value, "~") or text.starts_with(text_value, "_") then
-            give back yes
+            give back {ok: yes, exceeded: no, work: work}
         end
         if _ang_is_reserved_key(text_value) then
-            give back yes
+            give back {ok: yes, exceeded: no, work: work}
         end
         if _ang_text_has_unsafe_bytes(text_value) then
-            give back yes
+            give back {ok: yes, exceeded: no, work: work}
         end
-        if not structural and is_text(separator) and _ang_part_separator_overlap(text_value, separator) then
-            give back yes
+        if not structural and is_text(separator) then
+            set ang_dpib_ov to _ang_part_separator_overlap_budgeted(text_value, separator, work, enforce)
+            set work to ang_dpib_ov.work
+            if ang_dpib_ov.exceeded then
+                give back {ok: no, exceeded: yes, work: work}
+            end
+            if ang_dpib_ov.overlap then
+                give back {ok: yes, exceeded: no, work: work}
+            end
         end
-        give back no
+        give back {ok: no, exceeded: no, work: work}
+    end
+
+    to _ang_decoded_part_is_canonical(text_value, separator, structural)
+        set ang_dpi_res to _ang_decoded_part_is_canonical_budgeted(text_value, separator, structural, 0, no)
+        give back ang_dpi_res.ok
     end
 
     to _ang_canonical_encoded_part_text(part)
@@ -2009,14 +2157,19 @@ module ai_ngram
         give back ang_cep_text
     end
 
-    to _ang_encoded_part_is_canonical(part, separator, structural)
+    to _ang_encoded_part_is_canonical_budgeted(part, separator, structural, work, enforce)
         // "~e<hex>" is canonical only when the decoded text must be encoded:
         // empty, reserved/unsafe/prefix, or (non-structural) contains separator.
-        set ang_epc_text to _ang_canonical_encoded_part_text(part)
-        if ang_epc_text is nothing then
-            give back no
+        set ang_epcb_text to _ang_canonical_encoded_part_text(part)
+        if ang_epcb_text is nothing then
+            give back {ok: no, exceeded: no, work: work}
         end
-        give back _ang_decoded_part_is_canonical(ang_epc_text, separator, structural)
+        give back _ang_decoded_part_is_canonical_budgeted(ang_epcb_text, separator, structural, work, enforce)
+    end
+
+    to _ang_encoded_part_is_canonical(part, separator, structural)
+        set ang_epc_res to _ang_encoded_part_is_canonical_budgeted(part, separator, structural, 0, no)
+        give back ang_epc_res.ok
     end
 
     to _ang_is_canonical_structural_key(value)
@@ -2090,81 +2243,110 @@ module ai_ngram
         give back yes
     end
 
-    to _ang_canonical_rest_with_sep(value, hex_end, separator)
+    to _ang_canonical_rest_with_sep_budgeted(value, hex_end, separator, work, enforce)
         set ang_ccws_len to _ang_checked_length(value, "key")
         if not is_text(separator) then
-            give back no
+            give back {ok: no, exceeded: no, work: work}
         end
         set ang_ccws_sep_len to _ang_checked_length(separator, "separator")
         if ang_ccws_sep_len < 1 or ang_ccws_sep_len > ANG_MAX_SEPARATOR_CHARS then
-            give back no
+            give back {ok: no, exceeded: no, work: work}
         end
         if hex_end + ang_ccws_sep_len > ang_ccws_len then
-            give back no
+            give back {ok: no, exceeded: no, work: work}
         end
         if text.slice(value, hex_end, ang_ccws_sep_len) is not separator then
-            give back no
+            give back {ok: no, exceeded: no, work: work}
         end
         if _ang_has_unsafe_key_char(separator) then
-            give back no
+            give back {ok: no, exceeded: no, work: work}
         end
         if ang_ccws_sep_len is 1 and text.index_of(ANG_HEX_ALPHABET, separator) is not nothing then
-            give back no
+            give back {ok: no, exceeded: no, work: work}
         end
         set ang_ccws_rest_len to ang_ccws_len - hex_end - ang_ccws_sep_len
         if ang_ccws_rest_len < 1 then
-            give back no
+            give back {ok: no, exceeded: no, work: work}
         end
         set ang_ccws_rest to text.slice(value, hex_end + ang_ccws_sep_len, ang_ccws_rest_len)
         if text.starts_with(ang_ccws_rest, "_") then
-            give back no
+            give back {ok: no, exceeded: no, work: work}
         end
         if text.starts_with(ang_ccws_rest, separator) then
-            give back no
+            give back {ok: no, exceeded: no, work: work}
         end
         set ang_ccws_parts to text.split(ang_ccws_rest, separator)
+        set ang_ccws_work to work + ang_ccws_rest_len + ang_ccws_sep_len * length(ang_ccws_parts)
+        if enforce and ang_ccws_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {ok: no, exceeded: yes, work: ang_ccws_work}
+        end
         for each ang_ccws_part in ang_ccws_parts
             if not is_text(ang_ccws_part) or ang_ccws_part is "" then
-                give back no
+                give back {ok: no, exceeded: no, work: ang_ccws_work}
             end
             if text.starts_with(ang_ccws_part, "~") then
-                if not _ang_encoded_part_is_canonical(ang_ccws_part, separator, no) then
-                    give back no
+                set ang_ccws_enc_res to _ang_encoded_part_is_canonical_budgeted(ang_ccws_part, separator, no, ang_ccws_work, enforce)
+                set ang_ccws_work to ang_ccws_enc_res.work
+                if ang_ccws_enc_res.exceeded then
+                    give back {ok: no, exceeded: yes, work: ang_ccws_work}
+                end
+                if not ang_ccws_enc_res.ok then
+                    give back {ok: no, exceeded: no, work: ang_ccws_work}
                 end
             else
                 if text.starts_with(ang_ccws_part, "_") then
-                    give back no
+                    give back {ok: no, exceeded: no, work: ang_ccws_work}
                 end
                 if _ang_is_reserved_key(ang_ccws_part) then
-                    give back no
+                    give back {ok: no, exceeded: no, work: ang_ccws_work}
                 end
                 if _ang_text_has_unsafe_bytes(ang_ccws_part) then
-                    give back no
+                    give back {ok: no, exceeded: no, work: ang_ccws_work}
                 end
-                if _ang_part_separator_overlap(ang_ccws_part, separator) then
-                    give back no
+                set ang_ccws_ov to _ang_part_separator_overlap_budgeted(ang_ccws_part, separator, ang_ccws_work, enforce)
+                set ang_ccws_work to ang_ccws_ov.work
+                if ang_ccws_ov.exceeded then
+                    give back {ok: no, exceeded: yes, work: ang_ccws_work}
+                end
+                if ang_ccws_ov.overlap then
+                    give back {ok: no, exceeded: no, work: ang_ccws_work}
                 end
             end
         end
-        give back yes
+        give back {ok: yes, exceeded: no, work: ang_ccws_work}
+    end
+
+    to _ang_canonical_rest_with_sep(value, hex_end, separator)
+        set ang_ccws_res to _ang_canonical_rest_with_sep_budgeted(value, hex_end, separator, 0, no)
+        give back ang_ccws_res.ok
+    end
+
+    to _ang_canonical_composed_with_sep_decoded_budgeted(value, first_decoded, hex_end, separator, structural, work, enforce)
+        if not is_text(value) then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        _ang_checked_length(value, "key")
+        if not is_text(separator) then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        set ang_ccwdb_sep_len to _ang_checked_length(separator, "separator")
+        if ang_ccwdb_sep_len < 1 or ang_ccwdb_sep_len > ANG_MAX_SEPARATOR_CHARS then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        set ang_ccwdb_first_res to _ang_decoded_part_is_canonical_budgeted(first_decoded, separator, structural, work, enforce)
+        set ang_ccwdb_work to ang_ccwdb_first_res.work
+        if ang_ccwdb_first_res.exceeded then
+            give back {ok: no, exceeded: yes, work: ang_ccwdb_work}
+        end
+        if not ang_ccwdb_first_res.ok then
+            give back {ok: no, exceeded: no, work: ang_ccwdb_work}
+        end
+        give back _ang_canonical_rest_with_sep_budgeted(value, hex_end, separator, ang_ccwdb_work, enforce)
     end
 
     to _ang_canonical_composed_with_sep_decoded(value, first_decoded, hex_end, separator, structural)
-        if not is_text(value) then
-            give back no
-        end
-        set ang_ccws_len to _ang_checked_length(value, "key")
-        if not is_text(separator) then
-            give back no
-        end
-        set ang_ccws_sep_len to _ang_checked_length(separator, "separator")
-        if ang_ccws_sep_len < 1 or ang_ccws_sep_len > ANG_MAX_SEPARATOR_CHARS then
-            give back no
-        end
-        if not _ang_decoded_part_is_canonical(first_decoded, separator, structural) then
-            give back no
-        end
-        give back _ang_canonical_rest_with_sep(value, hex_end, separator)
+        set ang_ccwd_res to _ang_canonical_composed_with_sep_decoded_budgeted(value, first_decoded, hex_end, separator, structural, 0, no)
+        give back ang_ccwd_res.ok
     end
 
     to _ang_canonical_composed_with_sep(value, hex_text, hex_end, separator, structural)
@@ -2265,13 +2447,16 @@ module ai_ngram
             give back no
         end
         if separator is not nothing then
-            give back _ang_canonical_composed_with_sep_decoded(value, ang_ice_text, ang_ice_hex_end, separator, no)
-        end
-        if ang_ice_text is "" then
-            give back no
+            set ang_ice_sup_res to _ang_canonical_composed_with_sep_decoded_budgeted(value, ang_ice_text, ang_ice_hex_end, separator, no, 0, yes)
+            if ang_ice_sup_res.exceeded then
+                give back no
+            end
+            give back ang_ice_sup_res.ok
         end
         set ang_ice_prefix_base to no
-        if text.starts_with(ang_ice_text, "~") or text.starts_with(ang_ice_text, "_") then
+        if ang_ice_text is "" then
+            set ang_ice_prefix_base to yes
+        else if text.starts_with(ang_ice_text, "~") or text.starts_with(ang_ice_text, "_") then
             set ang_ice_prefix_base to yes
         else if _ang_is_reserved_key(ang_ice_text) then
             set ang_ice_prefix_base to yes
@@ -2284,6 +2469,16 @@ module ai_ngram
         set ang_ice_tail to text.slice(value, ang_ice_hex_end, ang_ice_tail_len)
         if _ang_text_has_unsafe_bytes(ang_ice_tail) then
             give back no
+        end
+        // An empty leading encoded part followed immediately by an ASCII
+        // letter (for example "~escaped") is ambiguous with an invalid encoded
+        // scalar run and is not accepted as an inferred-separator key. Keys
+        // with an explicit supplied separator remain unambiguous.
+        if ang_ice_text is "" then
+            set ang_ice_next_char to text.slice(value, ang_ice_hex_end, 1)
+            if regex.is_match(ang_ice_next_char, "\\A[A-Za-z]\\z") then
+                give back no
+            end
         end
         set ang_ice_sep_len to 1
         set ang_ice_max_sep to ang_ice_len - ang_ice_hex_end - 1
@@ -2314,8 +2509,18 @@ module ai_ngram
                         give back no
                     end
                 end
-                if ang_ice_prefix_ok and _ang_canonical_rest_with_sep(value, ang_ice_hex_end, ang_ice_sep) then
-                    give back yes
+                if ang_ice_prefix_ok then
+                    set ang_ice_rest_res to _ang_canonical_rest_with_sep_budgeted(value, ang_ice_hex_end, ang_ice_sep, ang_ice_work, yes)
+                    set ang_ice_work to ang_ice_rest_res.work
+                    if ang_ice_rest_res.exceeded then
+                        give back no
+                    end
+                    if ang_ice_rest_res.ok then
+                        give back yes
+                    end
+                    if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+                        give back no
+                    end
                 end
                 set ang_ice_sep_len to ang_ice_sep_len + 1
             end

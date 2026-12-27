@@ -3115,3 +3115,207 @@ test "counter entry names reject empty names and preserve punctuation names"
     set punctuation_trusted to N._ang_counter_result_impl({entries: punctuation_entries}, yes)
     expect keys(punctuation_trusted) to be punctuation_names
 end
+
+test "canonical empty parts stay unambiguous and collision free"
+    import ai_ngram to N
+    set empty_bigram to N._ang_key_window(["", "a"], 0, 2, " ", no)
+    set literal_parts to N._ang_key_window(["~e a"], 0, 1, " ", no)
+    expect empty_bigram to be "~e a"
+    expect literal_parts to be "~e7e652061"
+    expect empty_bigram is not literal_parts to be yes
+    expect N._ang_is_canonical_encoded_key(empty_bigram, " ") to be yes
+    expect N._ang_is_canonical_encoded_key(empty_bigram) to be yes
+    expect N._ang_is_sanitized_key_shape(empty_bigram, " ") to be yes
+    expect N._ang_sanitize_composed_key(empty_bigram, " ") to be empty_bigram
+    set double_empty to N._ang_key_window(["", ""], 0, 2, " ", no)
+    expect double_empty to be "~e ~e"
+    expect N._ang_is_canonical_encoded_key(double_empty, " ") to be yes
+    expect double_empty is not N._ang_key_window(["~e ~e"], 0, 1, " ", no) to be yes
+    set single_empty to N._ang_key_window([""], 0, 1, " ", no)
+    expect single_empty to be "~e"
+    expect N._ang_is_canonical_encoded_key(single_empty) to be yes
+    expect single_empty is not N._ang_key_window(["~"], 0, 1, " ", no) to be yes
+    expect N._ang_key_window(["_x", ""], 0, 2, " ", no) to be "~e5f78 ~e"
+    expect N._ang_key_window(["", "_x"], 0, 2, " ", no) to be "~e ~e5f78"
+end
+
+test "token budget helper validates oversized separator before empty-window short circuit"
+    import ai_ngram to N
+    set oversized_sep_caught to no
+    try
+        N._ang_check_token_budget(["a"], 5, 1025, "probe")
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: separator must contain at most 1024 characters") then
+            set oversized_sep_caught to yes
+        end
+    end
+    expect oversized_sep_caught to be yes
+    set empty_window_sep_caught to no
+    try
+        N._ang_check_token_budget([], 5, 1025, "probe")
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError: separator must contain at most 1024 characters") then
+            set empty_window_sep_caught to yes
+        end
+    end
+    expect empty_window_sep_caught to be yes
+    expect N._ang_check_token_budget(["a"], 5, 1024, "probe") to be 0
+end
+
+test "linear separator overlap handles boundary unicode and long patterns"
+    import ai_ngram to N
+    to ang_overlap_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back join(parts, "")
+    end
+    expect N._ang_token_key_part("aé", "é中", no) to be "~e" + N._ang_hex_text("aé")
+    expect N._ang_token_key_part("中a", "é中", no) to be "~e" + N._ang_hex_text("中a")
+    expect N._ang_token_key_part("é中a", "é中", no) to be "~e" + N._ang_hex_text("é中a")
+    expect N._ang_token_key_part("a", "é中", no) to be "a"
+    set long_sep to "z" + ang_overlap_repeat("a", 1022) + "b"
+    set long_part to ang_overlap_repeat("a", 1023) + "c"
+    expect length(long_sep) to be 1024
+    expect length(long_part) to be 1024
+    expect N._ang_token_key_part(long_part, long_sep, no) to be long_part
+    set canonical_long to "~e5f78" + long_sep + long_part
+    expect N._ang_is_canonical_encoded_key(canonical_long, long_sep) to be yes
+end
+
+test "supplied separator canonicalization charges and bounds overlap work"
+    import ai_ngram to N
+    import time
+    to ang_canon_repeat(piece, count)
+        set parts to []
+        set index to 0
+        while index < count
+            append("parts", piece)
+            set index to index + 1
+        end
+        give back join(parts, "")
+    end
+    set sep to "z" + ang_canon_repeat("a", 1022) + "b"
+    set part to ang_canon_repeat("a", 1023) + "c"
+    set valid_key to "~e5f78" + sep + part
+    set valid_started to time.now()
+    expect N._ang_is_canonical_encoded_key(valid_key, sep) to be yes
+    set valid_finished to time.now()
+    set valid_elapsed to (valid_finished.seconds - valid_started.seconds) + (valid_finished.nanoseconds - valid_started.nanoseconds) / 1000000000
+    expect valid_elapsed < 10 to be yes
+    set repeated_parts to []
+    set part_index to 0
+    while part_index < 420
+        append("repeated_parts", part)
+        set part_index to part_index + 1
+    end
+    set adversarial_key to "~e5f78" + sep + join(repeated_parts, sep)
+    expect length(adversarial_key) < 2000000 to be yes
+    set started to time.now()
+    expect N._ang_is_canonical_encoded_key(adversarial_key, sep) to be no
+    set finished to time.now()
+    set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
+    expect elapsed < 30 to be yes
+    set inferred_started to time.now()
+    expect N._ang_is_canonical_encoded_key(adversarial_key) to be no
+    set inferred_finished to time.now()
+    set inferred_elapsed to (inferred_finished.seconds - inferred_started.seconds) + (inferred_finished.nanoseconds - inferred_started.nanoseconds) / 1000000000
+    expect inferred_elapsed < 30 to be yes
+end
+
+test "separator boundary overlap matches exhaustive reference cases"
+    import ai_ngram to N
+    to ang_ref_overlap(part, sep)
+        if part is "" or sep is "" then
+            give back no
+        end
+        if contains(part, sep) then
+            give back yes
+        end
+        if length(sep) is 1 then
+            give back no
+        end
+        set k to 1
+        set max_k to length(part)
+        if length(sep) < max_k then
+            set max_k to length(sep)
+        end
+        while k <= max_k
+            if text.slice(part, length(part) - k, k) is text.slice(sep, 0, k) then
+                give back yes
+            end
+            if text.slice(part, 0, k) is text.slice(sep, length(sep) - k, k) then
+                give back yes
+            end
+            set k to k + 1
+        end
+        give back no
+    end
+    set samples to ["", "a", "b", "aa", "ab", "ba", "bb", "aab", "aba", "baa", "abb", "bab", "bba", "aé", "é中", "中a"]
+    set checked to 0
+    for each part in samples
+        for each sep in samples
+            set expected to ang_ref_overlap(part, sep)
+            set actual to N._ang_part_separator_overlap(part, sep)
+            expect actual to be expected
+            set checked to checked + 1
+        end
+    end
+    expect checked to be 256
+    expect N._ang_part_separator_overlap("aé", "é中") to be yes
+    expect N._ang_part_separator_overlap("中a", "é中") to be yes
+    expect N._ang_part_separator_overlap("é中a", "é中") to be yes
+    expect N._ang_part_separator_overlap("a", "é中") to be no
+end
+
+test "mixed Unicode grapheme worst cases stay bounded at 100000 characters"
+    import ai_ngram to N
+    import time
+    to ang_unicode_repeat(piece, count)
+        set out to ""
+        set block to piece
+        set remaining to count
+        while remaining > 0
+            set half to math.floor(remaining / 2)
+            if half * 2 < remaining then
+                set out to out + block
+            end
+            set remaining to half
+            if remaining > 0 then
+                set block to block + block
+            end
+        end
+        give back out
+    end
+    set seeds to [
+        "a\u0301e\u0301",
+        "👨‍👩‍👧‍👦🇺🇸1\ufe0f\u20e3",
+        "\u0d9a\u0dca\u0d9a\u0dca\u0d9a",
+        "\u0600\u0d9a\u0dca\u0d9a中",
+        "a\r\nb\u200d👍🏽"
+    ]
+    for each seed in seeds
+        set payload to ang_unicode_repeat(seed, 31)
+        set clusters to N._ang_graphemes_validated(payload)
+        expect join(clusters, "") to be payload
+        expect length(clusters) >= 1 to be yes
+    end
+    set unit to "e\u0301👨‍👩‍👧‍👦🇺🇸中\u0d9a\u0dca\u0d9a"
+    expect length(unit) to be 15
+    set mixed to ang_unicode_repeat(unit, 6666)
+    while length(mixed) < 100000
+        set mixed to mixed + "z"
+    end
+    expect length(mixed) to be 100000
+    set started to time.now()
+    set grams to N.char_ngrams(mixed, 2, "char")
+    set finished to time.now()
+    set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
+    expect length(grams) to be 33339
+    expect grams[0] to be "e\u0301👨‍👩‍👧‍👦"
+    expect grams[33338] to be "zz"
+    expect elapsed < 180 to be yes
+end
