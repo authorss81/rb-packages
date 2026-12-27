@@ -1,1 +1,0 @@
-../packages/cli_ansi_style/src/cli_ansi_style.rb

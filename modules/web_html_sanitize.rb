@@ -1,1 +1,0 @@
-../packages/web_html_sanitize/src/web_html_sanitize.rb

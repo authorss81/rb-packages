@@ -1,1 +1,1 @@
-../src/web_cookie_parse.rb
+web_cookie_parse.rb

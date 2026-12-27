@@ -1,1 +1,0 @@
-../packages/web_accept_language/src/web_accept_language.rb

@@ -1,1 +1,0 @@
-../packages/media_qr_encode/src/media_qr_encode.rb

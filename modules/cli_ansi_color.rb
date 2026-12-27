@@ -1,1 +1,0 @@
-../packages/cli_ansi_color/src/cli_ansi_color.rb

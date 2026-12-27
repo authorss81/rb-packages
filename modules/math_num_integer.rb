@@ -1,1 +1,0 @@
-../packages/math_num_integer/src/math_num_integer.rb

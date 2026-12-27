@@ -1,1 +1,0 @@
-../packages/media_color_convert/src/media_color_convert.rb

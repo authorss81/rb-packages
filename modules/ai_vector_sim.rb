@@ -1,1 +1,0 @@
-../packages/ai_vector_sim/src/ai_vector_sim.rb

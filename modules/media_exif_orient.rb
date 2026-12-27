@@ -1,1 +1,0 @@
-../packages/media_exif_orient/src/media_exif_orient.rb

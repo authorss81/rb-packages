@@ -1,1 +1,0 @@
-../packages/media_ppm_raster/src/media_ppm_raster.rb

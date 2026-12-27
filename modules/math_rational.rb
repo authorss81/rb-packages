@@ -1,1 +1,0 @@
-../packages/math_rational/src/math_rational.rb
