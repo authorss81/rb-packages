@@ -37,6 +37,43 @@ test "_mar_fail always raises and never returns normally"
     expect rejects(to ()
         A._mar_rate(0, "source_rate")
     end) to be yes
+    // Non-scalar reasons are never traversed or converted: huge, deeply
+    // nested, and record-wrapped values collapse to a bounded fixed label.
+    set huge to []
+    set huge_index to 0
+    while huge_index < 4096
+        set huge to push(huge, huge_index)
+        set huge_index to huge_index + 1
+    end
+    set nested to [1]
+    set nested_index to 0
+    while nested_index < 200
+        set nested to [nested]
+        set nested_index to nested_index + 1
+    end
+    expect A._mar_reason(huge) to be "error"
+    expect A._mar_reason(nested) to be "error"
+    expect A._mar_reason({reason: huge}) to be "error"
+    expect A._mar_reason(yes) to be "yes"
+    expect A._mar_reason(no) to be "no"
+    expect A._mar_reason(nothing) to be "nothing"
+    expect rejects(to ()
+        A._mar_fail(huge)
+    end) to be yes
+    expect rejects(to ()
+        A._mar_fail(nested)
+    end) to be yes
+    expect rejects(to ()
+        A._mar_fail({reason: huge})
+    end) to be yes
+    set caught_message to ""
+    try
+        A._mar_fail(huge)
+    catch error of Runtime
+        set caught_message to to_text(error)
+    end
+    expect text.contains(caught_message, "media_audio_resample: error") to be yes
+    expect length(caught_message) < 400 to be yes
 end
 test "_mar_priv_linear_core validates its own inputs and work caps"
     import media_audio_resample to A
@@ -421,10 +458,10 @@ test "all remaining _mar helpers reject hostile arguments self-sufficiently"
     end) to be yes
     expect A._mar_check_input_samples(1000000, 1) to be nothing
     expect rejects(to ()
-        A._mar_check_sinc_work(25000000, 1, 2)
+        A._mar_check_sinc_work(12501, 1, 2)
     end) to be yes
     expect rejects(to ()
-        A._mar_check_sinc_work(25000001, 1, 1)
+        A._mar_check_sinc_work(25001, 1, 1)
     end) to be yes
     expect rejects(to ()
         A._mar_check_sinc_work(1, 0, 1)
@@ -438,7 +475,7 @@ test "all remaining _mar helpers reject hostile arguments self-sufficiently"
     expect rejects(to ()
         A._mar_check_sinc_work(0 - 1, 1, 1)
     end) to be yes
-    expect A._mar_check_sinc_work(25000000, 1, 1) to be nothing
+    expect A._mar_check_sinc_work(25000, 1, 1) to be nothing
     expect rejects(to ()
         A._mar_resample_linear_mono_core("input", 2, 4, 4, no)
     end) to be yes

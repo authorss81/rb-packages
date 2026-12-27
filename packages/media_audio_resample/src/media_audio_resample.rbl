@@ -7,26 +7,96 @@ module media_audio_resample
     constant MAR_MAX_KERNEL_RADIUS to 128
     constant MAR_MAX_OUTPUT to 1000000
     constant MAR_MAX_INPUT to 1000000
-    constant MAR_MAX_SINC_WORK to 50000000
+    constant MAR_MAX_SINC_WORK to 50000
     constant MAR_SINC_TAP_COST to 2
-    constant MAR_MAX_SINC_TRIG_OPS to 100000000
+    constant MAR_MAX_SINC_TRIG_OPS to 100000
     constant MAR_MAX_SAMPLE_MAGNITUDE to 1e300
     constant MAR_MAX_OUTPUT_MAGNITUDE to 1e306
     constant MAR_MAX_LABEL_LENGTH to 32
+    constant MAR_MAX_REASON_LENGTH to 160
+    to _mar_reason(reason)
+        // Every public and private helper can receive caller-controlled text,
+        // and `export all` makes `_mar_fail` callable directly. Only scalar
+        // types are converted here: arbitrary lists, records, deeply nested
+        // structures, or cyclic values are never traversed or stringified.
+        // Text is bounded before sanitization, and anything outside printable
+        // ASCII (C0/C1 controls, ANSI escapes, bidi/format characters, astral
+        // or malformed scalars) is replaced one-for-one with "?" so the
+        // diagnostic stays bounded, valid UTF-8, and terminal-safe.
+        set mar_mr_raw to "error"
+        if is_text(reason) then
+            set mar_mr_raw to reason
+        else if is_number(reason) then
+            try
+                set mar_mr_raw to to_text(reason)
+            catch problem
+                set mar_mr_raw to "number"
+            end
+        else if reason is yes then
+            set mar_mr_raw to "yes"
+        else if reason is no then
+            set mar_mr_raw to "no"
+        else if reason is nothing then
+            set mar_mr_raw to "nothing"
+        end
+        set mar_mr_limit to length(mar_mr_raw)
+        if not mar_mr_limit is mar_mr_limit then
+            set mar_mr_limit to 1
+        end
+        if mar_mr_limit < 0 then
+            set mar_mr_limit to 0
+        end
+        set mar_mr_truncated to no
+        if mar_mr_limit > MAR_MAX_REASON_LENGTH then
+            set mar_mr_limit to MAR_MAX_REASON_LENGTH
+            set mar_mr_truncated to yes
+        end
+        set mar_mr_out to ""
+        set mar_mr_index to 0
+        while mar_mr_index < mar_mr_limit
+            set mar_mr_char to "?"
+            try
+                set mar_mr_char to text.slice(mar_mr_raw, mar_mr_index, 1)
+            catch problem
+                set mar_mr_char to "?"
+            end
+            if is_text(mar_mr_char) then
+                if length(mar_mr_char) is 1 then
+                    if regex.is_match(mar_mr_char, "\\A[\\x20-\\x7E]\\z") then
+                        set mar_mr_out to mar_mr_out + mar_mr_char
+                    else
+                        set mar_mr_out to mar_mr_out + "?"
+                    end
+                else
+                    set mar_mr_out to mar_mr_out + "?"
+                end
+            else
+                set mar_mr_out to mar_mr_out + "?"
+            end
+            set mar_mr_index to mar_mr_index + 1
+        end
+        if mar_mr_truncated then
+            set mar_mr_out to mar_mr_out + "..."
+        end
+        give back mar_mr_out
+    end
     to _mar_fail(reason)
-        set mar_f_message to "media_audio_resample: " + to_text(reason)
+        set mar_f_message to "media_audio_resample: " + _mar_reason(reason)
         assert(no, mar_f_message)
-        // SECURITY DEPENDENCY: this helper must never return normally, even
-        // when assertions are compiled out or a future build changes numeric
-        // error handling. The final statement deliberately performs an
-        // out-of-bounds list read, which is an unconditional runtime trap in
-        // the Redblue VM: it is not a numeric operation, so no IEEE
-        // Infinity/NaN mode can turn it into a normal return and let
-        // validation fall through as a no-op. Any replacement fail path must
-        // preserve an unconditional non-numeric trap and keep the
-        // "_mar_fail always raises" regression test passing.
+        // Fail-closed barrier independent of assertions and numeric edge
+        // semantics. The package prefix makes the text non-numeric, so the
+        // conversion raises even when assertions are compiled out. Additional
+        // independent runtime traps follow in case a future host changes
+        // conversion or numeric-error behavior; the helper can never return
+        // normally and let validation callers fall through as no-ops.
+        set mar_f_numeric_guard to to_number(mar_f_message)
+        set mar_f_zero to 0
+        set mar_f_div_guard to 1 / mar_f_zero
+        set mar_f_log_guard to math.log(0 - 1)
         set mar_f_empty to []
-        give back mar_f_empty[0]
+        set mar_f_bounds to length(mar_f_empty) + 1
+        set mar_f_guard to [mar_f_numeric_guard, mar_f_div_guard, mar_f_log_guard, mar_f_empty[mar_f_bounds]][0]
+        give back mar_f_guard
     end
     to _mar_label(label)
         // Only short, plain identifier-style labels matching [A-Za-z0-9_ -]
@@ -382,6 +452,20 @@ module media_audio_resample
         end
         give back nothing
     end
+    to _mar_sinc_kernel_span(radius, source_rate, target_rate)
+        set mar_sks_radius to _mar_bounded_count(radius, "zero_crossings", MAR_MAX_KERNEL_RADIUS)
+        set mar_sks_source to _mar_rate(source_rate, "source_rate")
+        set mar_sks_target to _mar_rate(target_rate, "target_rate")
+        set mar_sks_cutoff to _mar_min(1, mar_sks_target / mar_sks_source)
+        if mar_sks_cutoff <= 0 then
+            _mar_fail("sinc cutoff must be positive")
+        end
+        set mar_sks_support to mar_sks_radius / mar_sks_cutoff
+        if not _mar_is_finite(mar_sks_support) then
+            _mar_fail("sinc kernel support must be finite")
+        end
+        give back math.ceil(mar_sks_support)
+    end
     to _mar_check_sinc_work(out_count, radius, width)
         if not _mar_is_finite(out_count) then
             _mar_fail("sinc work output count must be a non-negative whole number")
@@ -399,7 +483,7 @@ module media_audio_resample
         end
         set mar_csw_span to mar_csw_width * 2 * mar_csw_radius
         // Exact integer multiply-and-compare instead of floating division so
-        // the 50000000 boundary does not depend on division rounding. The
+        // the work-cap boundary does not depend on division rounding. The
         // upper bound on out_count above keeps the product finite and exact.
         set mar_csw_work to out_count * mar_csw_span
         if mar_csw_work > MAR_MAX_SINC_WORK then
@@ -408,6 +492,39 @@ module media_audio_resample
         // Each tap evaluates one sine and one cosine, so bound the implied
         // transcendental work as well instead of counting only taps.
         _mar_check_sinc_trig_ops(mar_csw_work, MAR_SINC_TAP_COST)
+        give back nothing
+    end
+    to _mar_check_sinc_kernel_work(out_count, source_count, source_rate, target_rate, radius, width)
+        // Keep the historical output*2*radius budget check for direct helper
+        // callers, then bound the widened anti-aliasing support actually used
+        // by extreme downsampling. The per-output tap count is clamped to the
+        // available input, so tiny inputs at extreme ratios remain cheap.
+        _mar_check_sinc_work(out_count, radius, width)
+        if not _mar_is_finite(source_count) then
+            _mar_fail("input sample count must be a non-negative whole number")
+        end
+        if not _mar_is_whole(source_count) then
+            _mar_fail("input sample count must be a non-negative whole number")
+        end
+        if source_count < 0 then
+            _mar_fail("input sample count must be a non-negative whole number")
+        end
+        if source_count > MAR_MAX_INPUT then
+            _mar_fail("input must contain at most " + to_text(MAR_MAX_INPUT) + " samples")
+        end
+        set mar_csk_width to _mar_bounded_count(width, "width", MAR_MAX_CHANNELS)
+        set mar_csk_span to _mar_sinc_kernel_span(radius, source_rate, target_rate)
+        set mar_csk_taps_per_output to 0
+        if source_count < mar_csk_span * 2 then
+            set mar_csk_taps_per_output to source_count
+        else
+            set mar_csk_taps_per_output to mar_csk_span * 2
+        end
+        set mar_csk_work to out_count * mar_csk_width * mar_csk_taps_per_output
+        if mar_csk_work > MAR_MAX_SINC_WORK then
+            _mar_fail("sinc kernel work must be at most " + to_text(MAR_MAX_SINC_WORK) + " sample taps")
+        end
+        _mar_check_sinc_trig_ops(mar_csk_work, MAR_SINC_TAP_COST)
         give back nothing
     end
     to _mar_check_input_samples(count, width)
@@ -645,17 +762,20 @@ module media_audio_resample
         if output_count is not mar_rsc_requested then
             _mar_fail("output count must match input length and rates")
         end
+        if mar_rsc_source is not mar_rsc_target then
+            _mar_check_sinc_kernel_work(mar_rsc_requested, length(input), mar_rsc_source, mar_rsc_target, mar_rsc_radius, 1)
+        end
         _mar_validate_samples(input, "input")
         if mar_rsc_source is mar_rsc_target then
             set mar_rsc_same to _mar_priv_clone(input)
             _mar_priv_check_output(mar_rsc_same, "resample_sinc")
             give back mar_rsc_same
         end
-        _mar_check_sinc_work(mar_rsc_requested, mar_rsc_radius, 1)
         // Validate the kernel arguments once per core call, then use the
         // self-validating kernel helpers inside the tap loop.
         set mar_rsc_count to length(input)
         set mar_rsc_cutoff to _mar_min(1, mar_rsc_target / mar_rsc_source)
+        set mar_rsc_span to _mar_sinc_kernel_span(mar_rsc_radius, mar_rsc_source, mar_rsc_target)
         set mar_rsc_out to []
         set mar_rsc_index to 0
         while mar_rsc_index < mar_rsc_requested
@@ -666,28 +786,39 @@ module media_audio_resample
             set mar_rsc_sum_comp to 0
             set mar_rsc_weights_comp to 0
             set mar_rsc_weight_mag to 0
-            set mar_rsc_offset to 0 - mar_rsc_radius + 1
-            while mar_rsc_offset <= mar_rsc_radius
+            // Anti-aliasing downsampling widens the scaled sinc support to
+            // radius/cutoff source samples. Clamp the offset window to the
+            // finite input so extreme ratios stay O(input) and never iterate
+            // over off-buffer taps.
+            set mar_rsc_start_offset to 0 - mar_rsc_span + 1
+            if mar_rsc_start_offset < 0 - mar_rsc_center then
+                set mar_rsc_start_offset to 0 - mar_rsc_center
+            end
+            set mar_rsc_end_offset to mar_rsc_span
+            if mar_rsc_end_offset > mar_rsc_count - 1 - mar_rsc_center then
+                set mar_rsc_end_offset to mar_rsc_count - 1 - mar_rsc_center
+            end
+            set mar_rsc_offset to mar_rsc_start_offset
+            while mar_rsc_offset <= mar_rsc_end_offset
                 set mar_rsc_source_index to mar_rsc_center + mar_rsc_offset
-                if mar_rsc_source_index >= 0 and mar_rsc_source_index < mar_rsc_count then
-                    set mar_rsc_distance to mar_rsc_position - mar_rsc_source_index
-                    set mar_rsc_window to _mar_priv_sinc_window_unchecked(mar_rsc_distance, mar_rsc_radius)
-                    if mar_rsc_window > 0 then
-                        set mar_rsc_weight to _mar_priv_sinc_unchecked(mar_rsc_distance * mar_rsc_cutoff) * mar_rsc_window
-                        set mar_rsc_weight_mag to mar_rsc_weight_mag + math.abs(mar_rsc_weight)
-                        // Compensated (Kahan) summation keeps the weighted
-                        // signal sum and normalization denominator accurate
-                        // when kernel taps vary widely in scale.
-                        set mar_rsc_weight_term to mar_rsc_weight - mar_rsc_weights_comp
-                        set mar_rsc_weight_next to mar_rsc_weights + mar_rsc_weight_term
-                        set mar_rsc_weights_comp to (mar_rsc_weight_next - mar_rsc_weights) - mar_rsc_weight_term
-                        set mar_rsc_weights to mar_rsc_weight_next
-                        set mar_rsc_signal_term to input[mar_rsc_source_index] * mar_rsc_weight
-                        set mar_rsc_signal_delta to mar_rsc_signal_term - mar_rsc_sum_comp
-                        set mar_rsc_signal_next to mar_rsc_sum + mar_rsc_signal_delta
-                        set mar_rsc_sum_comp to (mar_rsc_signal_next - mar_rsc_sum) - mar_rsc_signal_delta
-                        set mar_rsc_sum to mar_rsc_signal_next
-                    end
+                set mar_rsc_distance to mar_rsc_position - mar_rsc_source_index
+                set mar_rsc_scaled_distance to mar_rsc_distance * mar_rsc_cutoff
+                set mar_rsc_window to _mar_priv_sinc_window_unchecked(mar_rsc_scaled_distance, mar_rsc_radius)
+                if mar_rsc_window > 0 then
+                    set mar_rsc_weight to _mar_priv_sinc_unchecked(mar_rsc_scaled_distance) * mar_rsc_window
+                    set mar_rsc_weight_mag to mar_rsc_weight_mag + math.abs(mar_rsc_weight)
+                    // Compensated (Kahan) summation keeps the weighted
+                    // signal sum and normalization denominator accurate
+                    // when kernel taps vary widely in scale.
+                    set mar_rsc_weight_term to mar_rsc_weight - mar_rsc_weights_comp
+                    set mar_rsc_weight_next to mar_rsc_weights + mar_rsc_weight_term
+                    set mar_rsc_weights_comp to (mar_rsc_weight_next - mar_rsc_weights) - mar_rsc_weight_term
+                    set mar_rsc_weights to mar_rsc_weight_next
+                    set mar_rsc_signal_term to input[mar_rsc_source_index] * mar_rsc_weight
+                    set mar_rsc_signal_delta to mar_rsc_signal_term - mar_rsc_sum_comp
+                    set mar_rsc_signal_next to mar_rsc_sum + mar_rsc_signal_delta
+                    set mar_rsc_sum_comp to (mar_rsc_signal_next - mar_rsc_sum) - mar_rsc_signal_delta
+                    set mar_rsc_sum to mar_rsc_signal_next
                 end
                 set mar_rsc_offset to mar_rsc_offset + 1
             end
@@ -736,7 +867,7 @@ module media_audio_resample
             _mar_fail("output count must match input length and rates")
         end
         if mar_rsc_source is not mar_rsc_target then
-            _mar_check_sinc_work(mar_rsc_expected, mar_rsc_radius_checked, 1)
+            _mar_check_sinc_kernel_work(mar_rsc_expected, length(input), mar_rsc_source, mar_rsc_target, mar_rsc_radius_checked, 1)
         end
         _mar_validate_samples(input, "input")
         give back _mar_priv_sinc_core(input, mar_rsc_source, mar_rsc_target, mar_rsc_radius_checked, mar_rsc_expected)
@@ -754,10 +885,12 @@ module media_audio_resample
         end
         set mar_rsr_out_count to _mar_output_length(mar_rsr_count, mar_rsr_source, mar_rsr_target)
         _mar_check_input_samples(mar_rsr_count, 1)
-        _mar_check_layout(input, "input")
+        // Reject oversized widened kernel work before scanning the input
+        // layout or validating individual sample values.
         if mar_rsr_source is not mar_rsr_target then
-            _mar_check_sinc_work(mar_rsr_out_count, mar_rsr_radius, 1)
+            _mar_check_sinc_kernel_work(mar_rsr_out_count, mar_rsr_count, mar_rsr_source, mar_rsr_target, mar_rsr_radius, 1)
         end
+        _mar_check_layout(input, "input")
         _mar_validate_samples(input, "input")
         give back _mar_priv_sinc_core(input, mar_rsr_source, mar_rsr_target, mar_rsr_radius, mar_rsr_out_count)
     end
@@ -790,10 +923,10 @@ module media_audio_resample
                 _mar_fail("samples must use at most " + to_text(MAR_MAX_CHANNELS) + " channels")
             end
             set mar_rs_total_out to _mar_check_total_output(length(samples), mar_rs_width, mar_rs_source, mar_rs_target)
-            if mar_rs_source is not mar_rs_target then
-                _mar_check_sinc_work(mar_rs_total_out, mar_rs_radius, mar_rs_width)
-            end
             _mar_check_input_samples(length(samples), mar_rs_width)
+            if mar_rs_source is not mar_rs_target then
+                _mar_check_sinc_kernel_work(mar_rs_total_out, length(samples), mar_rs_source, mar_rs_target, mar_rs_radius, mar_rs_width)
+            end
             _mar_priv_check_frame_columns(samples, mar_rs_width, "samples")
             set mar_rs_channel_outputs to []
             set mar_rs_channel to 0

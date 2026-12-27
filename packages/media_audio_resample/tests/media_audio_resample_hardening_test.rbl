@@ -766,10 +766,10 @@ test "resample_sinc caps total frame output and global kernel work"
     expect text.contains(work_message, "sinc kernel work must be at most") to be yes
     set small_frames to []
     set frame_index to 0
-    while frame_index < 10
+    while frame_index < 2
         set frame to []
         set channel to 0
-        while channel < 200
+        while channel < 40
             set frame to push(frame, 1)
             set channel to channel + 1
         end
@@ -777,8 +777,8 @@ test "resample_sinc caps total frame output and global kernel work"
         set frame_index to frame_index + 1
     end
     set small_result to A.resample_sinc(small_frames, 1, 2, 128)
-    expect length(small_result) to be 20
-    expect length(small_result[0]) to be 200
+    expect length(small_result) to be 4
+    expect length(small_result[0]) to be 40
     expect math.abs(small_result[0][0] - 1) < 0.000000001 to be yes
 end
 test "resample functions cap equal-rate frame output"

@@ -45,8 +45,10 @@ expect result to be [0, 0.5, 1, 1]
 
 Resamples with a Hann-windowed sinc kernel. `zero_crossings` is optional and
 defaults to `8`. Downsampling applies a cutoff of `target_rate / source_rate`
-so the interpolation acts as an anti-aliasing low-pass filter. Weights are
-normalized per output sample, so constant signals remain constant.
+and widens the kernel support to `ceil(zero_crossings / cutoff)` source taps
+on each side (clipped to the finite input), so the interpolation acts as an
+anti-aliasing low-pass filter even at extreme ratios. Weights are normalized
+per output sample, so constant signals remain constant.
 
 ```redblue
 set result to A.resample_sinc([1, 1, 1, 1], 2, 4)
@@ -119,10 +121,14 @@ large allocation or kernel loop:
 - `MAR_MAX_INPUT` = `1000000`: resampling and channel conversion inputs may not
   contain more than this many samples in total (`frames * width` for frame
   lists), bounding validation and extreme-downsampling work.
-- `MAR_MAX_SINC_WORK` = `50000000`: estimated sinc sample taps
-  (`output frames * frame width * 2 * radius`) may not exceed this value across
-  all channels.
-- `MAR_SINC_TAP_COST` = `2` and `MAR_MAX_SINC_TRIG_OPS` = `100000000`: each
+- `MAR_MAX_SINC_WORK` = `50000`: estimated sinc sample taps may not exceed
+  this value across all channels. Both the nominal `output frames * frame
+  width * 2 * radius` estimate and the widened downsampling estimate
+  (`output frames * frame width * min(input frames, 2 * ceil(radius / cutoff))`,
+  with `cutoff = min(1, target_rate / source_rate)`) are checked, keeping
+  synchronous kernel work practical while clamping tiny-input extreme-ratio
+  calls to the available source taps.
+- `MAR_SINC_TAP_COST` = `2` and `MAR_MAX_SINC_TRIG_OPS` = `100000`: each
   sinc tap evaluates one sine and one cosine, so the implied transcendental
   work (`taps * tap_cost`) is bounded explicitly in addition to the tap count
   via `_mar_check_sinc_trig_ops`, allowing the trig budget to reject calls
@@ -134,6 +140,11 @@ large allocation or kernel loop:
   restricted to short plain text; labels containing `:`, the package prefix,
   control characters, or excessive length are replaced with `value` so callers
   cannot inject arbitrary text into an error.
+- `MAR_MAX_REASON_LENGTH` = `160`: `_mar_fail` sanitizes reason text to
+  printable ASCII (other code points, including controls, ANSI escapes, and
+  bidi characters, become `?`) and truncates long reasons with `...`, keeping
+  package-prefixed diagnostics single-line and bounded while preserving their
+  readable content.
 
 Output, input, and sinc-work caps are checked before sample validation,
 copying, or result allocation. Inputs at or below the caps are unaffected.
@@ -141,8 +152,10 @@ Channel conversion bounds the total input count before walking frame widths,
 matching `resample_linear`, so hostile oversized inputs fail on the cap rather
 than on frame shape.
 
-The sinc kernel is validated once per call and the inner loop uses unchecked
-kernel helpers, so per-tap work no longer re-validates its own arguments.
+The sinc kernel is validated once per call, widened support is bounded
+against the work cap before sample validation or looping, and the inner loop
+uses unchecked kernel helpers, so per-tap work no longer re-validates its own
+arguments.
 Containers that mix frame lists with bare samples are rejected with an explicit
 `must not mix frames and flat samples` error by the resamplers, the channel
 converter, and the duration helpers.
@@ -300,3 +313,7 @@ were removed so the runner exercises exactly one copy of each test:
   magnitude rejection, extreme and fractional sinc radii on frames, maximum
   radius finite single-sample sinc output, maximum-width channel grouping and
   nested-frame rejection, and duration validation at the channel cap.
+- `media_audio_resample_slice9_review_502_test.rbl` — widened anti-aliasing
+  support at extreme downsampling ratios, rejection of aliased content while
+  preserving constants, widened sinc work and transcendental budgets enforced
+  before looping, and sanitized/truncated `_mar_fail` diagnostics.

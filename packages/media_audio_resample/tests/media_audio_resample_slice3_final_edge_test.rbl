@@ -88,14 +88,14 @@ test "sinc work cap is exact at the boundary and rejected one over"
     import media_audio_resample to A
     set exact_ok to no
     try
-        A._mar_check_sinc_work(250000, 100, 1)
-        A._mar_check_sinc_work(125000, 100, 2)
+        A._mar_check_sinc_work(250, 100, 1)
+        A._mar_check_sinc_work(125, 100, 2)
         set exact_ok to yes
     catch error of Runtime
         set exact_ok to no
     end
     expect exact_ok to be yes
-    set over_cases to [[250001, 100, 1], [125001, 100, 2], [1, 128, 195313]]
+    set over_cases to [[251, 100, 1], [126, 100, 2], [1, 128, 195313]]
     for each item in over_cases
         set caught to no
         try

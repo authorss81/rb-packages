@@ -222,7 +222,7 @@ test "frame output and sinc work caps precede frame shape and sample checks"
         set work_message to to_text(error)
     end
     expect work_caught to be yes
-    expect text.contains(work_message, "media_audio_resample: sinc kernel work must be at most 50000000 sample taps") to be yes
+    expect text.contains(work_message, "media_audio_resample: sinc kernel work must be at most 50000 sample taps") to be yes
     expect text.contains(work_message, "only numbers") to be no
 end
 test "malformed flat inputs fail sample validation when caps are satisfied"

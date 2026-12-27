@@ -45,7 +45,7 @@ test "sinc stress preserves a long constant signal over many ratios and radii"
     import media_audio_resample to A
     set source to []
     set index to 0
-    while index < 2048
+    while index < 512
         set source to push(source, 0 - 0.5)
         set index to index + 1
     end
@@ -67,16 +67,16 @@ test "sinc stress reconstructs a long tone when upsampling and downsampling"
     import media_audio_resample to A
     set source to []
     set index to 0
-    while index < 2048
-        set source to push(source, math.sin(2 * 3.141592653589793 * 6 * index / 2048))
+    while index < 512
+        set source to push(source, math.sin(2 * 3.141592653589793 * 6 * index / 512))
         set index to index + 1
     end
-    set up to A.resample_sinc(source, 2048, 4096)
-    expect length(up) to be 4096
+    set up to A.resample_sinc(source, 512, 1024)
+    expect length(up) to be 1024
     set maximum to 0
-    set index to 128
-    while index < 3968
-        set expected to math.sin(2 * 3.141592653589793 * 6 * index / 4096)
+    set index to 32
+    while index < 992
+        set expected to math.sin(2 * 3.141592653589793 * 6 * index / 1024)
         set difference to math.abs(up[index] - expected)
         if difference > maximum then
             set maximum to difference
@@ -84,12 +84,12 @@ test "sinc stress reconstructs a long tone when upsampling and downsampling"
         set index to index + 1
     end
     expect maximum < 0.002 to be yes
-    set down to A.resample_sinc(source, 2048, 1024)
-    expect length(down) to be 1024
+    set down to A.resample_sinc(source, 512, 256)
+    expect length(down) to be 256
     set maximum to 0
-    set index to 64
-    while index < 960
-        set expected to math.sin(2 * 3.141592653589793 * 6 * index / 1024)
+    set index to 16
+    while index < 240
+        set expected to math.sin(2 * 3.141592653589793 * 6 * index / 256)
         set difference to math.abs(down[index] - expected)
         if difference > maximum then
             set maximum to difference

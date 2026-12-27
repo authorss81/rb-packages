@@ -189,7 +189,14 @@ test "flat and frame shapes are preserved for every resampler"
             set frames to push(frames, frame)
             set frame_index to frame_index + 1
         end
-        set original to frames
+        set snapshot to []
+        for each source_frame in frames
+            set frame_copy to []
+            for each source_value in source_frame
+                set frame_copy to push(frame_copy, source_value)
+            end
+            set snapshot to push(snapshot, frame_copy)
+        end
         for each pair in pairs
             set linear to A.resample_linear(frames, pair[0], pair[1])
             set sinc to A.resample_sinc(frames, pair[0], pair[1])
@@ -206,7 +213,7 @@ test "flat and frame shapes are preserved for every resampler"
                 set index to index + 1
             end
         end
-        expect frames to be original
+        expect frames to be snapshot
         set flat to []
         set index to 0
         while index < 6

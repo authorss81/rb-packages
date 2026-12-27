@@ -4,12 +4,12 @@
 // returned lists/frames must be isolated from their inputs.
 test "sinc work uses an exact integer boundary for non-divisor spans"
     import media_audio_resample to A
-    expect A._mar_check_sinc_work(25000000, 1, 1) to be nothing
-    expect A._mar_check_sinc_work(5000000, 5, 1) to be nothing
-    expect A._mar_check_sinc_work(3571428, 1, 7) to be nothing
-    expect A._mar_check_sinc_work(8333333, 1, 3) to be nothing
-    expect A._mar_check_sinc_work(762, 128, 256) to be nothing
-    set cases to [[25000001, 1, 1], [5000001, 5, 1], [3571429, 1, 7], [8333334, 1, 3], [763, 128, 256]]
+    expect A._mar_check_sinc_work(25000, 1, 1) to be nothing
+    expect A._mar_check_sinc_work(5000, 5, 1) to be nothing
+    expect A._mar_check_sinc_work(3571, 1, 7) to be nothing
+    expect A._mar_check_sinc_work(8333, 1, 3) to be nothing
+    expect A._mar_check_sinc_work(195, 128, 1) to be nothing
+    set cases to [[25001, 1, 1], [5001, 5, 1], [3572, 1, 7], [8334, 1, 3], [196, 128, 1], [9, 128, 256]]
     for each bad in cases
         set message to ""
         set caught to no

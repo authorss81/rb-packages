@@ -139,8 +139,8 @@ test "sinc work helper validates count radius and width"
     set exact_ok to no
     try
         A._mar_check_sinc_work(0, 1, 1)
-        A._mar_check_sinc_work(250000, 100, 1)
-        A._mar_check_sinc_work(125000, 100, 2)
+        A._mar_check_sinc_work(250, 100, 1)
+        A._mar_check_sinc_work(125, 100, 2)
         set exact_ok to yes
     catch error of Runtime
         set exact_ok to no
@@ -188,7 +188,7 @@ test "sinc work helper validates count radius and width"
     set over_message to ""
     set over_caught to no
     try
-        A._mar_check_sinc_work(250001, 100, 1)
+        A._mar_check_sinc_work(251, 100, 1)
     catch error of Runtime
         set over_caught to yes
         set over_message to to_text(error)

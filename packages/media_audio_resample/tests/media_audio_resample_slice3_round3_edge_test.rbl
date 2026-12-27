@@ -177,7 +177,7 @@ test "sinc work check rejects huge output counts without raw arithmetic errors"
     end
     expect caught to be yes
     expect text.contains(message, "media_audio_resample: sinc kernel work") to be yes
-    expect A._mar_check_sinc_work(25000000, 1, 1) to be nothing
+    expect A._mar_check_sinc_work(25000, 1, 1) to be nothing
 end
 test "output length rejects huge whole counts before multiplying"
     import media_audio_resample to A
