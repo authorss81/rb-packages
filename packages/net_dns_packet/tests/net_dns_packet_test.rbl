@@ -32,7 +32,7 @@ test "decodes compression pointers"
     import net_dns_packet
     set wire to [3, 119, 119, 119, 7, 101, 120, 97, 109, 112, 108, 101, 3, 99, 111, 109, 0, 3, 119, 119, 119, 192, 4]
     expect net_dns_packet.decode_qname(wire) to be "www.example.com"
-    expect net_dns_packet.decode_qname(wire, 17) to be "www.example.com"
+    expect net_dns_packet.decode_qname(wire, 17, "name") to be "www.example.com"
 end
 
 test "rejects malformed wire names"
@@ -112,7 +112,10 @@ test "builds a DNS header from a record"
     expect net_dns_packet.build_header({id: 7, flags: {qr: 1, rd: 1}, qd: 2, an: 3, ns: 4, ar: 5}) to be [0, 7, 129, 0, 0, 2, 0, 3, 0, 4, 0, 5]
 end
 
-test "clamps invalid header fields"
+test "rejects invalid positional header fields fail closed"
     import net_dns_packet
-    expect net_dns_packet.build_header(1, 70000, 65536, -1, 2.5, nothing) to be [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    expect net_dns_packet.build_header(1, 70000, 65536, -1, 2.5, nothing) to be nothing
+    expect net_dns_packet.build_header(1, 0, 1, 0, 0, 0) to be [0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+    expect net_dns_packet.build_header(-1, 0, 0, 0, 0, 0) to be nothing
+    expect net_dns_packet.build_header(1.5, 0, 0, 0, 0, 0) to be nothing
 end

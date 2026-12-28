@@ -1,4 +1,106 @@
+import hash
+
 module net_dns_packet
+    constant DNS_MAX_WIRE_BYTES to 65535
+    constant DNS_MAX_NAME_COUNT to 1024
+    constant DNS_MAX_DECODE_WORK to 65536
+    constant DNS_MAX_EXPANDED_BYTES to 65536
+    constant DNS_MAX_POINTER_HOPS to 128
+    constant DNS_DECODE_CACHE_CAPACITY to 16
+
+    // Explicit bounded LRU cache for sealed decode contexts. Keys are compact
+    // deterministic SHA-256 digests over canonical wire bytes plus shaping
+    // flags, so cache keys never retain whole caller wire lists. The store is
+    // process-private, capped at DNS_DECODE_CACHE_CAPACITY entries, and
+    // exposes narrow stats/maintenance hooks for validation tests.
+    constant _NDP_DECODE_CACHE_FACTORY to to ()
+        set ndp_cache_entries to []
+        set ndp_cache_hits to 0
+        set ndp_cache_misses to 0
+        set ndp_cache_evictions to 0
+        to ndp_cache_get(key)
+            set ndp_found_index to -1
+            set ndp_index to 0
+            while ndp_index < length(ndp_cache_entries)
+                if ndp_cache_entries[ndp_index].key is key then
+                    set ndp_found_index to ndp_index
+                end
+                set ndp_index to ndp_index + 1
+            end
+            if ndp_found_index < 0 then
+                set ndp_cache_misses to ndp_cache_misses + 1
+                give back {hit: no, value: nothing}
+            end
+            set ndp_found_entry to ndp_cache_entries[ndp_found_index]
+            set ndp_reordered to [ndp_found_entry]
+            set ndp_index to 0
+            while ndp_index < length(ndp_cache_entries)
+                if not (ndp_index is ndp_found_index) then
+                    set ndp_reordered to push(ndp_reordered, ndp_cache_entries[ndp_index])
+                end
+                set ndp_index to ndp_index + 1
+            end
+            set ndp_cache_entries to ndp_reordered
+            set ndp_cache_hits to ndp_cache_hits + 1
+            give back {hit: yes, value: ndp_found_entry.value}
+        end
+        to ndp_cache_put(key, value)
+            set ndp_rebuilt to [{key: key, value: value}]
+            set ndp_index to 0
+            while ndp_index < length(ndp_cache_entries)
+                if not (ndp_cache_entries[ndp_index].key is key) then
+                    set ndp_rebuilt to push(ndp_rebuilt, ndp_cache_entries[ndp_index])
+                end
+                set ndp_index to ndp_index + 1
+            end
+            set ndp_cache_entries to ndp_rebuilt
+            while length(ndp_cache_entries) > DNS_DECODE_CACHE_CAPACITY
+                set ndp_trimmed to []
+                set ndp_index to 0
+                while ndp_index < length(ndp_cache_entries) - 1
+                    set ndp_trimmed to push(ndp_trimmed, ndp_cache_entries[ndp_index])
+                    set ndp_index to ndp_index + 1
+                end
+                set ndp_cache_entries to ndp_trimmed
+                set ndp_cache_evictions to ndp_cache_evictions + 1
+            end
+            give back value
+        end
+        to ndp_cache_clear()
+            set ndp_cache_entries to []
+            set ndp_cache_hits to 0
+            set ndp_cache_misses to 0
+            set ndp_cache_evictions to 0
+            give back yes
+        end
+        to ndp_cache_stats()
+            give back {
+                hits: ndp_cache_hits,
+                misses: ndp_cache_misses,
+                evictions: ndp_cache_evictions,
+                size: length(ndp_cache_entries),
+                capacity: DNS_DECODE_CACHE_CAPACITY
+            }
+        end
+        give back {
+            get: ndp_cache_get,
+            put: ndp_cache_put,
+            clear: ndp_cache_clear,
+            stats: ndp_cache_stats
+        }
+    end
+    constant _NDP_DECODE_CACHE to _NDP_DECODE_CACHE_FACTORY()
+
+    to decode_cache_stats()
+        set stats_fn to _NDP_DECODE_CACHE.stats
+        give back stats_fn()
+    end
+
+    to clear_decode_cache()
+        set clear_fn to _NDP_DECODE_CACHE.clear
+        give back clear_fn()
+    end
+
     to is_digit_byte(value)
         give back value >= 48 and value <= 57
     end
@@ -30,32 +132,55 @@ module net_dns_packet
         give back no
     end
 
-    to label_is_valid(label)
-        set raw to bytes_from_text(label)
-        set count to length(raw)
-        if count < 1 then
+    to is_finite_number(value)
+        if not is_number(value) then
             give back no
         end
-        if count > 63 then
+        try
+            if not (value is value) then
+                give back no
+            end
+            if not (value - value is 0) then
+                give back no
+            end
+        catch problem
             give back no
         end
-        if label is "*" then
+        give back yes
+    end
+
+    to label_bytes_are_valid(raw)
+        set label_byte_count to length(raw)
+        if label_byte_count < 1 then
+            give back no
+        end
+        if label_byte_count > 63 then
+            give back no
+        end
+        if label_byte_count is 1 and raw[0] is 42 then
             give back yes
         end
         if raw[0] is 45 then
             give back no
         end
-        if raw[count - 1] is 45 then
+        if raw[label_byte_count - 1] is 45 then
             give back no
         end
         set index to 0
-        while index < count
+        while index < label_byte_count
             if not is_label_byte(raw[index]) then
                 give back no
             end
             set index to index + 1
         end
         give back yes
+    end
+
+    to label_is_valid(label)
+        if not is_text(label) then
+            give back no
+        end
+        give back label_bytes_are_valid(bytes_from_text(label))
     end
 
     to wire_length_of(domain)
@@ -77,6 +202,9 @@ module net_dns_packet
         if domain is "." then
             give back yes
         end
+        if length(domain) > 254 then
+            give back no
+        end
         set body to domain
         if ends_with(body, ".") then
             set body to text.slice(body, 0, length(body) - 1)
@@ -97,10 +225,15 @@ module net_dns_packet
             give back no
         end
         set labels to split(body, ".")
+        set label_position to 0
         for each label in labels
             if not label_is_valid(label) then
                 give back no
             end
+            if label is "*" and label_position > 0 then
+                give back no
+            end
+            set label_position to label_position + 1
         end
         if wire_length_of(body) > 255 then
             give back no
@@ -141,48 +274,342 @@ module net_dns_packet
         give back slice_output
     end
 
-    to decode_at(wire, start, visited)
+    to canonical_wire(wire)
+        if not is_list(wire) then
+            give back nothing
+        end
+        if length(wire) > DNS_MAX_WIRE_BYTES then
+            give back nothing
+        end
+        set cw_canonical to []
+        set cw_check_index to 0
+        while cw_check_index < length(wire)
+            set cw_check_byte to wire[cw_check_index]
+            if not is_finite_number(cw_check_byte) then
+                give back nothing
+            end
+            if not (floor(cw_check_byte) is cw_check_byte) then
+                give back nothing
+            end
+            if cw_check_byte < 0 or cw_check_byte > 255 then
+                give back nothing
+            end
+            if cw_check_byte is 0 then
+                set cw_canonical to push(cw_canonical, 0)
+            else
+                set cw_canonical to push(cw_canonical, floor(cw_check_byte))
+            end
+            set cw_check_index to cw_check_index + 1
+        end
+        give back cw_canonical
+    end
+
+    to wire_bytes_are_valid(wire)
+        give back not (canonical_wire(wire) is nothing)
+    end
+
+    to field_of(record, name, fallback)
+        if not is_record(record) then
+            give back fallback
+        end
+        set lookup_names to keys(record)
+        set lookup_values to values(record)
+        set lookup_index to 0
+        while lookup_index < length(lookup_names)
+            if lookup_names[lookup_index] is name then
+                give back lookup_values[lookup_index]
+            end
+            set lookup_index to lookup_index + 1
+        end
+        give back fallback
+    end
+
+    to record_has_field(record, name)
+        if not is_record(record) then
+            give back no
+        end
+        set has_names to keys(record)
+        set has_index to 0
+        while has_index < length(has_names)
+            if has_names[has_index] is name then
+                give back yes
+            end
+            set has_index to has_index + 1
+        end
+        give back no
+    end
+
+    to field_any(record, names, fallback)
+        set alias_index to 0
+        while alias_index < length(names)
+            set alias_name to names[alias_index]
+            if record_has_field(record, alias_name) then
+                give back field_of(record, alias_name, nothing)
+            end
+            set alias_index to alias_index + 1
+        end
+        give back fallback
+    end
+
+    to context_is_valid(ctx)
+        if not is_record(ctx) then
+            give back no
+        end
+        for each ctxval_name in ["wire", "boundaries", "work", "expanded", "min_offset", "strict", "collect_boundaries", "boundaries_sealed"]
+            if not record_has_field(ctx, ctxval_name) then
+                give back no
+            end
+        end
+        if not is_list(ctx.wire) then
+            give back no
+        end
+        if not is_record(ctx.boundaries) then
+            give back no
+        end
+        if not is_finite_number(ctx.work) then
+            give back no
+        end
+        if not (floor(ctx.work) is ctx.work) then
+            give back no
+        end
+        if not is_finite_number(ctx.expanded) then
+            give back no
+        end
+        if not (floor(ctx.expanded) is ctx.expanded) then
+            give back no
+        end
+        if not is_finite_number(ctx.min_offset) then
+            give back no
+        end
+        if not (floor(ctx.min_offset) is ctx.min_offset) then
+            give back no
+        end
+        if ctx.min_offset < 0 or ctx.min_offset > length(ctx.wire) then
+            give back no
+        end
+        if not (ctx.strict is yes or ctx.strict is no) then
+            give back no
+        end
+        if not (ctx.collect_boundaries is yes or ctx.collect_boundaries is no) then
+            give back no
+        end
+        if not (ctx.boundaries_sealed is yes or ctx.boundaries_sealed is no) then
+            give back no
+        end
+        give back yes
+    end
+
+    to valid_offset_value(offset, maximum)
+        if not is_finite_number(offset) then
+            give back no
+        end
+        if not (floor(offset) is offset) then
+            give back no
+        end
+        if offset < 0 or offset > maximum then
+            give back no
+        end
+        give back yes
+    end
+
+    to new_decode_context(wire, min_offset)
+        set ndc_canonical to canonical_wire(wire)
+        if ndc_canonical is nothing then
+            give back nothing
+        end
+        if not valid_offset_value(min_offset, length(ndc_canonical)) then
+            give back nothing
+        end
+        set ndc_safe_min to 0
+        if not (min_offset is 0) then
+            set ndc_safe_min to floor(min_offset)
+        end
+        give back {
+            wire: ndc_canonical,
+            boundaries: collections.defaultdict(no),
+            work: DNS_MAX_DECODE_WORK,
+            expanded: DNS_MAX_EXPANDED_BYTES,
+            min_offset: ndc_safe_min,
+            strict: yes,
+            collect_boundaries: yes,
+            boundaries_sealed: no
+        }
+    end
+
+    to context_with_bounds(ctx, boundaries, work, expanded)
+        give back {
+            wire: ctx.wire,
+            boundaries: boundaries,
+            work: work,
+            expanded: expanded,
+            min_offset: ctx.min_offset,
+            strict: ctx.strict,
+            collect_boundaries: ctx.collect_boundaries,
+            boundaries_sealed: ctx.boundaries_sealed
+        }
+    end
+
+    to context_register(ctx, offset)
+        if not context_is_valid(ctx) then
+            give back nothing
+        end
+        if not valid_offset_value(offset, length(ctx.wire)) then
+            give back nothing
+        end
+        if ctx.work < 1 then
+            give back context_with_bounds(ctx, ctx.boundaries, -1, ctx.expanded)
+        end
+        // Sealed/cached decode contexts are read-only: never learn boundaries during decode.
+        if ctx.boundaries_sealed or not ctx.collect_boundaries then
+            give back context_with_bounds(ctx, ctx.boundaries, ctx.work - 1, ctx.expanded)
+        end
+        set boundary_key to to_text(offset)
+        if collections.get(ctx.boundaries, boundary_key).value is yes then
+            give back context_with_bounds(ctx, ctx.boundaries, ctx.work - 1, ctx.expanded)
+        end
+        // Scan-only copy-on-write registration: returns a new boundary map so no
+        // existing context (including any cached/sealed one) is ever mutated.
+        set next_boundaries to collections.put(ctx.boundaries, boundary_key, yes)
+        give back context_with_bounds(ctx, next_boundaries, ctx.work - 1, ctx.expanded)
+    end
+
+    to context_is_boundary(ctx, offset)
+        if not context_is_valid(ctx) then
+            give back no
+        end
+        if not valid_offset_value(offset, length(ctx.wire)) then
+            give back no
+        end
+        if offset < ctx.min_offset then
+            give back no
+        end
+        if collections.get(ctx.boundaries, to_text(offset)).value is yes then
+            give back yes
+        end
+        give back no
+    end
+
+    to context_spend_work(ctx, units)
+        if ctx.work < units then
+            give back context_with_bounds(ctx, ctx.boundaries, -1, ctx.expanded)
+        end
+        give back context_with_bounds(ctx, ctx.boundaries, ctx.work - units, ctx.expanded)
+    end
+
+    to context_spend_expanded(ctx, units)
+        if ctx.expanded < units then
+            give back context_with_bounds(ctx, ctx.boundaries, ctx.work, -1)
+        end
+        give back context_with_bounds(ctx, ctx.boundaries, ctx.work, ctx.expanded - units)
+    end
+
+    to decode_name_ctx_canonical(wire, start, ctx)
         set dec_position to start
         set dec_labels to []
         set dec_next_offset to nothing
         set dec_ok to yes
-        set dec_visited to visited
+        set dec_visited to collections.defaultdict(no)
         set dec_done to no
+        set dec_expanded_length to 1
+        set dec_pointer_hops to 0
+        set dec_ctx to ctx
         while dec_ok and not dec_done
-            if dec_position < 0 or dec_position >= length(wire) then
+            if dec_ctx.work < 1 then
                 set dec_ok to no
             else
-                if contains(dec_visited, dec_position) then
+                set dec_ctx to context_spend_work(dec_ctx, 1)
+                if dec_position < 0 or dec_position >= length(wire) then
                     set dec_ok to no
                 else
-                    set dec_visited to push(dec_visited, dec_position)
-                    set dec_marker to wire[dec_position]
-                    if dec_marker is 0 then
-                        if dec_next_offset is nothing then
-                            set dec_next_offset to dec_position + 1
-                        end
-                        set dec_done to yes
+                    set dec_visit_key to to_text(dec_position)
+                    if collections.get(dec_visited, dec_visit_key).value is yes then
+                        set dec_ok to no
                     else
-                        if dec_marker >= 192 then
-                            if dec_position + 1 >= length(wire) then
-                                set dec_ok to no
-                            else
-                                set dec_target to (dec_marker - 192) * 256 + wire[dec_position + 1]
-                                if dec_next_offset is nothing then
-                                    set dec_next_offset to dec_position + 2
-                                end
-                                set dec_position to dec_target
-                            end
+                        set dec_visited to collections.put(dec_visited, dec_visit_key, yes)
+                        // Decode is strictly read-only with respect to cached/sealed
+                        // boundary registries: only scan-built, unsealed contexts may
+                        // learn new boundaries, and collections.put() is copy-on-write.
+                        if dec_ctx.boundaries_sealed or not dec_ctx.collect_boundaries then
+                            set dec_ctx to context_spend_work(dec_ctx, 1)
                         else
-                            if dec_marker > 63 then
-                                set dec_ok to no
+                            set dec_ctx to context_register(dec_ctx, dec_position)
+                        end
+                        if dec_ctx.work < 0 then
+                            set dec_ok to no
+                        else
+                            set dec_marker to wire[dec_position]
+                            if dec_marker is 0 then
+                                if dec_next_offset is nothing then
+                                    set dec_next_offset to dec_position + 1
+                                end
+                                set dec_done to yes
                             else
-                                if dec_position + 1 + dec_marker > length(wire) then
-                                    set dec_ok to no
+                                if dec_marker >= 192 then
+                                    if dec_pointer_hops >= DNS_MAX_POINTER_HOPS then
+                                        set dec_ok to no
+                                    else
+                                        if dec_position + 1 >= length(wire) then
+                                            set dec_ok to no
+                                        else
+                                            set dec_target to (dec_marker - 192) * 256 + wire[dec_position + 1]
+                                            if dec_target >= dec_position then
+                                                set dec_ok to no
+                                            else
+                                                if dec_target < dec_ctx.min_offset then
+                                                    set dec_ok to no
+                                                else
+                                                    if dec_target >= length(wire) then
+                                                        set dec_ok to no
+                                                    else
+                                                        if not context_is_boundary(dec_ctx, dec_target) then
+                                                            set dec_ok to no
+                                                        else
+                                                            if collections.get(dec_visited, to_text(dec_target)).value is yes then
+                                                                set dec_ok to no
+                                                            else
+                                                                set dec_pointer_hops to dec_pointer_hops + 1
+                                                                if dec_next_offset is nothing then
+                                                                    set dec_next_offset to dec_position + 2
+                                                                end
+                                                                set dec_position to dec_target
+                                                            end
+                                                        end
+                                                    end
+                                                end
+                                            end
+                                        end
+                                    end
                                 else
-                                    set dec_label to slice_bytes(wire, dec_position + 1, dec_marker)
-                                    set dec_labels to push(dec_labels, dec_label)
-                                    set dec_position to dec_position + 1 + dec_marker
+                                    if dec_marker > 63 then
+                                        set dec_ok to no
+                                    else
+                                        if dec_position + 1 + dec_marker > length(wire) then
+                                            set dec_ok to no
+                                        else
+                                            set dec_label_size to 1 + dec_marker
+                                            if dec_expanded_length + dec_label_size > 255 then
+                                                set dec_ok to no
+                                            else
+                                                set dec_label to slice_bytes(wire, dec_position + 1, dec_marker)
+                                                if not label_bytes_are_valid(dec_label) then
+                                                    set dec_ok to no
+                                                else
+                                                    if length(dec_label) is 1 and dec_label[0] is 42 and length(dec_labels) > 0 then
+                                                        set dec_ok to no
+                                                    else
+                                                        set dec_ctx to context_spend_expanded(dec_ctx, dec_label_size)
+                                                        if dec_ctx.expanded < 0 then
+                                                            set dec_ok to no
+                                                        else
+                                                            set dec_expanded_length to dec_expanded_length + dec_label_size
+                                                            set dec_labels to push(dec_labels, dec_label)
+                                                            set dec_position to dec_position + dec_label_size
+                                                        end
+                                                    end
+                                                end
+                                            end
+                                        end
+                                    end
                                 end
                             end
                         end
@@ -191,47 +618,1392 @@ module net_dns_packet
             end
         end
         if dec_ok and not (dec_next_offset is nothing) then
-            give back {ok: yes, labels: dec_labels, next_offset: dec_next_offset}
+            give back {ok: yes, labels: dec_labels, next_offset: dec_next_offset, ctx: dec_ctx}
         end
-        give back {ok: no, labels: [], next_offset: start}
+        give back {ok: no, labels: [], next_offset: start, ctx: ctx}
     end
 
-    to decode_qname(wire, start)
-        if not is_list(wire) then
+    to decode_name_ctx(wire, start, ctx)
+        set dname_canonical to canonical_wire(wire)
+        if dname_canonical is nothing then
+            give back {ok: no, labels: [], next_offset: 0, ctx: ctx}
+        end
+        if not context_is_valid(ctx) then
+            give back {ok: no, labels: [], next_offset: 0, ctx: ctx}
+        end
+        if not valid_offset_value(start, length(dname_canonical) + 1) then
+            give back {ok: no, labels: [], next_offset: 0, ctx: ctx}
+        end
+        set dname_start to 0
+        if not (start is 0) then
+            set dname_start to floor(start)
+        end
+        give back decode_name_ctx_canonical(dname_canonical, dname_start, ctx)
+    end
+
+    to scan_name_sequence_checked(wire, base, ctx)
+        set scan_ctx to ctx
+        set scan_pos to base
+        set scan_steps to 0
+        while scan_pos >= 0 and scan_pos < length(wire) and scan_steps < DNS_MAX_NAME_COUNT
+            set scan_result to decode_name_ctx_canonical(wire, scan_pos, scan_ctx)
+            if not scan_result.ok then
+                give back nothing
+            end
+            set scan_ctx to scan_result.ctx
+            if scan_result.next_offset <= scan_pos then
+                give back nothing
+            end
+            set scan_pos to scan_result.next_offset
+            set scan_steps to scan_steps + 1
+        end
+        if scan_pos < length(wire) then
+            give back nothing
+        end
+        give back context_register(scan_ctx, scan_pos)
+    end
+
+    to scan_name_sequence(wire, base, ctx)
+        set sns_canonical to canonical_wire(wire)
+        if sns_canonical is nothing then
+            give back nothing
+        end
+        if not context_is_valid(ctx) then
+            give back nothing
+        end
+        if not valid_offset_value(base, length(sns_canonical)) then
+            give back nothing
+        end
+        give back scan_name_sequence_checked(sns_canonical, base, ctx)
+    end
+
+    // Canonical mode allowlist at every API boundary: aliases are normalized
+    // before validation and before LRU cache lookup so "raw"/"name" and
+    // "packet"/"header" share one canonical key and unknown modes fail closed.
+    to normalize_mode(mode)
+        if mode is nothing then
+            give back "auto"
+        end
+        if not is_text(mode) then
+            give back "invalid"
+        end
+        if mode is "header" or mode is "packet" then
+            give back "header"
+        end
+        if mode is "name" or mode is "raw" then
+            give back "name"
+        end
+        give back "invalid"
+    end
+
+    to context_accepts_mode(mode, wanted)
+        set normalized to normalize_mode(mode)
+        set normalized_wanted to normalize_mode(wanted)
+        if normalized is "invalid" or normalized_wanted is "invalid" then
+            give back no
+        end
+        if normalized_wanted is "auto" then
+            give back no
+        end
+        if normalized is "auto" then
+            give back yes
+        end
+        give back normalized is normalized_wanted
+    end
+
+    to context_reset_budgets(ctx)
+        if not context_is_valid(ctx) then
+            give back nothing
+        end
+        // Sealed contexts are used by cached decodes: fresh budgets, but boundaries
+        // remain the immutable scan-built map and are never mutated during decode.
+        // collections.put() is copy-on-write, so sharing the scan-built boundary map
+        // with cached sealed contexts cannot let any decode mutate that map (or any
+        // other context's view of it).
+        set reset_ctx to context_with_bounds(ctx, ctx.boundaries, DNS_MAX_DECODE_WORK, DNS_MAX_EXPANDED_BYTES)
+        give back {
+            wire: reset_ctx.wire,
+            boundaries: reset_ctx.boundaries,
+            work: reset_ctx.work,
+            expanded: reset_ctx.expanded,
+            min_offset: reset_ctx.min_offset,
+            strict: yes,
+            collect_boundaries: no,
+            boundaries_sealed: yes
+        }
+    end
+
+    to name_text_from_labels(labels)
+        if not is_list(labels) then
+            give back nothing
+        end
+        set ntfl_parts to []
+        set ntfl_used_wire to 1
+        set ntfl_label_index to 0
+        for each ntfl_label in labels
+            if not is_list(ntfl_label) then
+                give back nothing
+            end
+            set ntfl_raw to canonical_wire(ntfl_label)
+            if ntfl_raw is nothing then
+                give back nothing
+            end
+            if not label_bytes_are_valid(ntfl_raw) then
+                give back nothing
+            end
+            if length(ntfl_raw) is 1 and ntfl_raw[0] is 42 and ntfl_label_index > 0 then
+                give back nothing
+            end
+            set ntfl_used_wire to ntfl_used_wire + length(ntfl_raw) + 1
+            if ntfl_used_wire > 255 then
+                give back nothing
+            end
+            set ntfl_parts to push(ntfl_parts, bytes_text(ntfl_raw))
+            set ntfl_label_index to ntfl_label_index + 1
+        end
+        if length(ntfl_parts) is 0 then
+            give back "."
+        end
+        give back join(ntfl_parts, ".")
+    end
+
+    to read_u16(wire, offset)
+        if offset < 0 or offset + 1 >= length(wire) then
+            give back nothing
+        end
+        give back wire[offset] * 256 + wire[offset + 1]
+    end
+
+    to read_u32(wire, offset)
+        if offset < 0 or offset + 3 >= length(wire) then
+            give back nothing
+        end
+        give back wire[offset] * 16777216 + wire[offset + 1] * 65536 + wire[offset + 2] * 256 + wire[offset + 3]
+    end
+
+    to rdata_type_is(record_type, candidates)
+        set candidate_index to 0
+        while candidate_index < length(candidates)
+            if record_type is candidates[candidate_index] then
+                give back yes
+            end
+            set candidate_index to candidate_index + 1
+        end
+        give back no
+    end
+
+    to parse_rdata_name(wire, position, data_end, ctx)
+        if position < 0 or position >= data_end then
+            give back nothing
+        end
+        set result to decode_name_ctx_canonical(wire, position, ctx)
+        if not result.ok then
+            give back nothing
+        end
+        if result.next_offset <= position or result.next_offset > data_end then
+            give back nothing
+        end
+        give back {
+            name: name_text_from_labels(result.labels),
+            labels: result.labels,
+            next_offset: result.next_offset,
+            ctx: result.ctx
+        }
+    end
+
+    to skip_character_string(wire, position, limit)
+        if position < 0 or position >= limit then
+            give back nothing
+        end
+        set string_length to wire[position]
+        if position + 1 + string_length > limit then
+            give back nothing
+        end
+        give back position + 1 + string_length
+    end
+
+    to parse_uncompressed_rdata_name(wire, position, data_end, ctx)
+        if position < 0 or position >= data_end then
+            give back nothing
+        end
+        set check_pos to position
+        set check_done to no
+        set check_valid to no
+        while check_pos < data_end and not check_done
+            set check_marker to wire[check_pos]
+            if check_marker is 0 then
+                set check_valid to yes
+                set check_done to yes
+            else
+                if check_marker > 63 then
+                    give back nothing
+                end
+                set check_pos to check_pos + 1 + check_marker
+                if check_pos > data_end then
+                    give back nothing
+                end
+            end
+        end
+        if not check_valid then
+            give back nothing
+        end
+        give back parse_rdata_name(wire, position, data_end, ctx)
+    end
+
+    to validate_nxt_bitmap(wire, position, data_end)
+        if position < 0 or position >= data_end then
+            give back no
+        end
+        set bitmap_length to data_end - position
+        if bitmap_length < 1 then
+            give back no
+        end
+        if bitmap_length > 128 then
+            give back no
+        end
+        if wire[data_end - 1] is 0 then
+            give back no
+        end
+        set bitmap_index to position
+        set has_bit to no
+        while bitmap_index < data_end
+            if not (wire[bitmap_index] is 0) then
+                set has_bit to yes
+            end
+            set bitmap_index to bitmap_index + 1
+        end
+        if not has_bit then
+            give back no
+        end
+        give back yes
+    end
+
+    to validate_nsec_bitmap(wire, position, data_end)
+        if position < 0 or position >= data_end then
+            give back no
+        end
+        set nsec_pos to position
+        set previous_window to -1
+        while nsec_pos < data_end
+            if nsec_pos + 2 > data_end then
+                give back no
+            end
+            set nsec_window to wire[nsec_pos]
+            set nsec_length to wire[nsec_pos + 1]
+            if nsec_length < 1 or nsec_length > 32 then
+                give back no
+            end
+            if nsec_pos + 2 + nsec_length > data_end then
+                give back no
+            end
+            if nsec_window <= previous_window then
+                give back no
+            end
+            set bitmap_end to nsec_pos + 2 + nsec_length
+            if wire[bitmap_end - 1] is 0 then
+                give back no
+            end
+            set bitmap_index to nsec_pos + 2
+            set has_bit to no
+            while bitmap_index < bitmap_end
+                if not (wire[bitmap_index] is 0) then
+                    set has_bit to yes
+                end
+                set bitmap_index to bitmap_index + 1
+            end
+            if not has_bit then
+                give back no
+            end
+            set previous_window to nsec_window
+            set nsec_pos to bitmap_end
+        end
+        if not (nsec_pos is data_end) then
+            give back no
+        end
+        give back yes
+    end
+
+    to parse_svcb_mandatory_keys(wire, position, data_end)
+        set value_length to data_end - position
+        if value_length < 2 or not (value_length % 2 is 0) then
+            give back nothing
+        end
+        set keys to []
+        set pos to position
+        set previous to -1
+        while pos < data_end
+            if pos + 2 > data_end then
+                give back nothing
+            end
+            set key to read_u16(wire, pos)
+            if key is nothing then
+                give back nothing
+            end
+            if key is 0 or key <= previous then
+                give back nothing
+            end
+            set keys to push(keys, key)
+            set previous to key
+            set pos to pos + 2
+        end
+        if not (pos is data_end) then
+            give back nothing
+        end
+        give back keys
+    end
+
+    to validate_svcb_alpn(wire, position, data_end)
+        if position >= data_end then
+            give back no
+        end
+        set pos to position
+        while pos < data_end
+            set id_length to wire[pos]
+            if id_length < 1 then
+                give back no
+            end
+            if pos + 1 + id_length > data_end then
+                give back no
+            end
+            set pos to pos + 1 + id_length
+        end
+        if not (pos is data_end) then
+            give back no
+        end
+        give back yes
+    end
+
+    to validate_svcb_ech_config_list(wire, value_start, value_end)
+        set list_length to value_end - value_start
+        if list_length < 2 then
+            give back no
+        end
+        set declared_length to read_u16(wire, value_start)
+        if declared_length is nothing then
+            give back no
+        end
+        if not (declared_length + 2 is list_length) then
+            give back no
+        end
+        set pos to value_start + 2
+        while pos < value_end
+            if pos + 4 > value_end then
+                give back no
+            end
+            set config_version to read_u16(wire, pos)
+            set entry_length to read_u16(wire, pos + 2)
+            if config_version is nothing or entry_length is nothing then
+                give back no
+            end
+            if not (config_version is 65037) then
+                give back no
+            end
+            set next_pos to pos + 4 + entry_length
+            if next_pos > value_end then
+                give back no
+            end
+            set pos to next_pos
+        end
+        if not (pos is value_end) then
+            give back no
+        end
+        give back yes
+    end
+
+    to validate_svcb_param_value(wire, key, value_start, value_end)
+        set value_length to value_end - value_start
+        if key is 1 then
+            give back validate_svcb_alpn(wire, value_start, value_end)
+        end
+        if key is 2 then
+            give back value_length is 0
+        end
+        if key is 3 then
+            give back value_length is 2
+        end
+        if key is 4 then
+            if value_length < 4 or not (value_length % 4 is 0) then
+                give back no
+            end
+            give back yes
+        end
+        if key is 5 then
+            give back validate_svcb_ech_config_list(wire, value_start, value_end)
+        end
+        if key is 6 then
+            if value_length < 16 or not (value_length % 16 is 0) then
+                give back no
+            end
+            give back yes
+        end
+        give back yes
+    end
+
+    to validate_svcb_params(wire, position, data_end, priority)
+        if position < 0 or position > data_end then
+            give back no
+        end
+        if priority is 0 then
+            if not (position is data_end) then
+                give back no
+            end
+            give back yes
+        end
+        set svcb_pos to position
+        set previous_key to -1
+        set present_keys to collections.defaultdict(no)
+        set mandatory_keys to []
+        while svcb_pos < data_end
+            if svcb_pos + 4 > data_end then
+                give back no
+            end
+            set svcb_key to read_u16(wire, svcb_pos)
+            set svcb_length to read_u16(wire, svcb_pos + 2)
+            if svcb_key is nothing or svcb_length is nothing then
+                give back no
+            end
+            if svcb_key <= previous_key then
+                give back no
+            end
+            set value_start to svcb_pos + 4
+            set value_end to value_start + svcb_length
+            if value_end > data_end then
+                give back no
+            end
+            if svcb_key is 0 then
+                set parsed_mandatory to parse_svcb_mandatory_keys(wire, value_start, value_end)
+                if parsed_mandatory is nothing then
+                    give back no
+                end
+                set mandatory_keys to parsed_mandatory
+            else
+                if not validate_svcb_param_value(wire, svcb_key, value_start, value_end) then
+                    give back no
+                end
+            end
+            set present_keys to collections.put(present_keys, to_text(svcb_key), yes)
+            set previous_key to svcb_key
+            set svcb_pos to value_end
+        end
+        if not (svcb_pos is data_end) then
+            give back no
+        end
+        for each mandatory_key in mandatory_keys
+            if not (collections.get(present_keys, to_text(mandatory_key)).value is yes) then
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to validate_tkey_tail(wire, position, data_end)
+        if position < 0 or position + 14 > data_end then
+            give back no
+        end
+        set key_length to read_u16(wire, position + 12)
+        if key_length is nothing then
+            give back no
+        end
+        set key_end to position + 14 + key_length
+        if key_end > data_end or key_end + 2 > data_end then
+            give back no
+        end
+        set other_length to read_u16(wire, key_end)
+        if other_length is nothing then
+            give back no
+        end
+        if not (key_end + 2 + other_length is data_end) then
+            give back no
+        end
+        give back yes
+    end
+
+    to validate_tsig_tail(wire, position, data_end)
+        if position < 0 or position + 10 > data_end then
+            give back no
+        end
+        set mac_length to read_u16(wire, position + 8)
+        if mac_length is nothing then
+            give back no
+        end
+        set mac_end to position + 10 + mac_length
+        if mac_end > data_end or mac_end + 6 > data_end then
+            give back no
+        end
+        set other_length to read_u16(wire, mac_end + 4)
+        if other_length is nothing then
+            give back no
+        end
+        if not (mac_end + 6 + other_length is data_end) then
+            give back no
+        end
+        give back yes
+    end
+
+    to rdata_type_has_name_fields(record_type)
+        give back rdata_type_is(record_type, [2, 3, 4, 5, 6, 7, 8, 9, 12, 14, 15, 17, 18, 21, 23, 24, 26, 30, 33, 35, 36, 38, 39, 45, 46, 47, 55, 58, 64, 65, 66, 107, 249, 250, 260])
+    end
+
+    to parse_rdata_for_type(wire, record_type, data_start, data_end, ctx)
+        set rd_ctx to ctx
+        set rd_names to []
+        set rd_ok to yes
+        set rd_handled to no
+        if rdata_type_is(record_type, [2, 3, 4, 5, 7, 8, 9, 12]) then
+            set rd_handled to yes
+            set parsed to parse_rdata_name(wire, data_start, data_end, rd_ctx)
+            if parsed is nothing then
+                set rd_ok to no
+            else
+                set rd_ctx to parsed.ctx
+                set rd_names to push(rd_names, parsed.name)
+                if not (parsed.next_offset is data_end) then
+                    set rd_ok to no
+                end
+            end
+        end
+        if rd_ok and rdata_type_is(record_type, [23, 39]) then
+            set rd_handled to yes
+            set parsed to parse_uncompressed_rdata_name(wire, data_start, data_end, rd_ctx)
+            if parsed is nothing then
+                set rd_ok to no
+            else
+                set rd_ctx to parsed.ctx
+                set rd_names to push(rd_names, parsed.name)
+                if not (parsed.next_offset is data_end) then
+                    set rd_ok to no
+                end
+            end
+        end
+        if rd_ok and rdata_type_is(record_type, [30, 47, 249, 250]) then
+            set rd_handled to yes
+            set parsed to parse_uncompressed_rdata_name(wire, data_start, data_end, rd_ctx)
+            if parsed is nothing then
+                set rd_ok to no
+            else
+                set rd_ctx to parsed.ctx
+                set rd_names to push(rd_names, parsed.name)
+                if record_type is 30 then
+                    if not validate_nxt_bitmap(wire, parsed.next_offset, data_end) then
+                        set rd_ok to no
+                    end
+                end
+                if rd_ok and record_type is 47 then
+                    if not validate_nsec_bitmap(wire, parsed.next_offset, data_end) then
+                        set rd_ok to no
+                    end
+                end
+                if rd_ok and record_type is 249 then
+                    if not validate_tkey_tail(wire, parsed.next_offset, data_end) then
+                        set rd_ok to no
+                    end
+                end
+                if rd_ok and record_type is 250 then
+                    if not validate_tsig_tail(wire, parsed.next_offset, data_end) then
+                        set rd_ok to no
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 14 then
+            set rd_handled to yes
+            set parsed_one to parse_rdata_name(wire, data_start, data_end, rd_ctx)
+            if parsed_one is nothing then
+                set rd_ok to no
+            else
+                set rd_ctx to parsed_one.ctx
+                set rd_names to push(rd_names, parsed_one.name)
+                set parsed_two to parse_rdata_name(wire, parsed_one.next_offset, data_end, rd_ctx)
+                if parsed_two is nothing then
+                    set rd_ok to no
+                else
+                    set rd_ctx to parsed_two.ctx
+                    set rd_names to push(rd_names, parsed_two.name)
+                    if not (parsed_two.next_offset is data_end) then
+                        set rd_ok to no
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 17 then
+            set rd_handled to yes
+            set parsed_one to parse_uncompressed_rdata_name(wire, data_start, data_end, rd_ctx)
+            if parsed_one is nothing then
+                set rd_ok to no
+            else
+                set rd_ctx to parsed_one.ctx
+                set rd_names to push(rd_names, parsed_one.name)
+                set parsed_two to parse_uncompressed_rdata_name(wire, parsed_one.next_offset, data_end, rd_ctx)
+                if parsed_two is nothing then
+                    set rd_ok to no
+                else
+                    set rd_ctx to parsed_two.ctx
+                    set rd_names to push(rd_names, parsed_two.name)
+                    if not (parsed_two.next_offset is data_end) then
+                        set rd_ok to no
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 15 then
+            set rd_handled to yes
+            if data_start + 2 > data_end then
+                set rd_ok to no
+            else
+                set parsed to parse_rdata_name(wire, data_start + 2, data_end, rd_ctx)
+                if parsed is nothing then
+                    set rd_ok to no
+                else
+                    set rd_ctx to parsed.ctx
+                    set rd_names to push(rd_names, parsed.name)
+                    if not (parsed.next_offset is data_end) then
+                        set rd_ok to no
+                    end
+                end
+            end
+        end
+        if rd_ok and rdata_type_is(record_type, [18, 21, 36]) then
+            set rd_handled to yes
+            if data_start + 2 > data_end then
+                set rd_ok to no
+            else
+                set parsed to parse_uncompressed_rdata_name(wire, data_start + 2, data_end, rd_ctx)
+                if parsed is nothing then
+                    set rd_ok to no
+                else
+                    set rd_ctx to parsed.ctx
+                    set rd_names to push(rd_names, parsed.name)
+                    if not (parsed.next_offset is data_end) then
+                        set rd_ok to no
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 26 then
+            set rd_handled to yes
+            if data_start + 2 > data_end then
+                set rd_ok to no
+            else
+                set parsed_one to parse_uncompressed_rdata_name(wire, data_start + 2, data_end, rd_ctx)
+                if parsed_one is nothing then
+                    set rd_ok to no
+                else
+                    set rd_ctx to parsed_one.ctx
+                    set rd_names to push(rd_names, parsed_one.name)
+                    set parsed_two to parse_uncompressed_rdata_name(wire, parsed_one.next_offset, data_end, rd_ctx)
+                    if parsed_two is nothing then
+                        set rd_ok to no
+                    else
+                        set rd_ctx to parsed_two.ctx
+                        set rd_names to push(rd_names, parsed_two.name)
+                        if not (parsed_two.next_offset is data_end) then
+                            set rd_ok to no
+                        end
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 6 then
+            set rd_handled to yes
+            set parsed_one to parse_rdata_name(wire, data_start, data_end, rd_ctx)
+            if parsed_one is nothing then
+                set rd_ok to no
+            else
+                set rd_ctx to parsed_one.ctx
+                set rd_names to push(rd_names, parsed_one.name)
+                set parsed_two to parse_rdata_name(wire, parsed_one.next_offset, data_end, rd_ctx)
+                if parsed_two is nothing then
+                    set rd_ok to no
+                else
+                    set rd_ctx to parsed_two.ctx
+                    set rd_names to push(rd_names, parsed_two.name)
+                    if not (parsed_two.next_offset + 20 is data_end) then
+                        set rd_ok to no
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 33 then
+            set rd_handled to yes
+            if data_start + 6 > data_end then
+                set rd_ok to no
+            else
+                set parsed to parse_uncompressed_rdata_name(wire, data_start + 6, data_end, rd_ctx)
+                if parsed is nothing then
+                    set rd_ok to no
+                else
+                    set rd_ctx to parsed.ctx
+                    set rd_names to push(rd_names, parsed.name)
+                    if not (parsed.next_offset is data_end) then
+                        set rd_ok to no
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 35 then
+            set rd_handled to yes
+            if data_start + 4 > data_end then
+                set rd_ok to no
+            else
+                set naptr_pos to data_start + 4
+                set naptr_index to 0
+                while rd_ok and naptr_index < 3
+                    set next_naptr_pos to skip_character_string(wire, naptr_pos, data_end)
+                    if next_naptr_pos is nothing then
+                        set rd_ok to no
+                    else
+                        set naptr_pos to next_naptr_pos
+                    end
+                    set naptr_index to naptr_index + 1
+                end
+                if rd_ok then
+                    set parsed to parse_uncompressed_rdata_name(wire, naptr_pos, data_end, rd_ctx)
+                    if parsed is nothing then
+                        set rd_ok to no
+                    else
+                        set rd_ctx to parsed.ctx
+                        set rd_names to push(rd_names, parsed.name)
+                        if not (parsed.next_offset is data_end) then
+                            set rd_ok to no
+                        end
+                    end
+                end
+            end
+        end
+        if rd_ok and (record_type is 24 or record_type is 46) then
+            set rd_handled to yes
+            if data_start + 18 > data_end then
+                set rd_ok to no
+            else
+                set parsed to parse_uncompressed_rdata_name(wire, data_start + 18, data_end, rd_ctx)
+                if parsed is nothing then
+                    set rd_ok to no
+                else
+                    if parsed.next_offset >= data_end then
+                        set rd_ok to no
+                    else
+                        set rd_ctx to parsed.ctx
+                        set rd_names to push(rd_names, parsed.name)
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 58 then
+            set rd_handled to yes
+            set parsed_one to parse_uncompressed_rdata_name(wire, data_start, data_end, rd_ctx)
+            if parsed_one is nothing then
+                set rd_ok to no
+            else
+                set rd_ctx to parsed_one.ctx
+                set rd_names to push(rd_names, parsed_one.name)
+                set parsed_two to parse_uncompressed_rdata_name(wire, parsed_one.next_offset, data_end, rd_ctx)
+                if parsed_two is nothing then
+                    set rd_ok to no
+                else
+                    set rd_ctx to parsed_two.ctx
+                    set rd_names to push(rd_names, parsed_two.name)
+                    if not (parsed_two.next_offset is data_end) then
+                        set rd_ok to no
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 66 then
+            set rd_handled to yes
+            if data_start + 5 > data_end then
+                set rd_ok to no
+            else
+                set parsed to parse_uncompressed_rdata_name(wire, data_start + 5, data_end, rd_ctx)
+                if parsed is nothing then
+                    set rd_ok to no
+                else
+                    set rd_ctx to parsed.ctx
+                    set rd_names to push(rd_names, parsed.name)
+                    if not (parsed.next_offset is data_end) then
+                        set rd_ok to no
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 107 then
+            set rd_handled to yes
+            if data_start + 2 > data_end then
+                set rd_ok to no
+            else
+                set parsed to parse_uncompressed_rdata_name(wire, data_start + 2, data_end, rd_ctx)
+                if parsed is nothing then
+                    set rd_ok to no
+                else
+                    set rd_ctx to parsed.ctx
+                    set rd_names to push(rd_names, parsed.name)
+                    if not (parsed.next_offset is data_end) then
+                        set rd_ok to no
+                    end
+                end
+            end
+        end
+        if rd_ok and (record_type is 64 or record_type is 65) then
+            set rd_handled to yes
+            if data_start + 2 > data_end then
+                set rd_ok to no
+            else
+                set svcb_priority to read_u16(wire, data_start)
+                if svcb_priority is nothing then
+                    set rd_ok to no
+                end
+                if rd_ok then
+                    // RFC 9460: TargetName is an uncompressed name. AliasMode (SvcPriority 0)
+                    // requires empty SvcParams (enforced below). A root TargetName (".") is
+                    // valid wire-format in both modes: in AliasMode it signals that the service
+                    // is unavailable (Section 2.5.1), and in ServiceMode the owner name is the
+                    // effective target (Section 2.5.2; interpretation is caller-level).
+                    set parsed to parse_uncompressed_rdata_name(wire, data_start + 2, data_end, rd_ctx)
+                    if parsed is nothing then
+                        set rd_ok to no
+                    else
+                        if rd_ok and not validate_svcb_params(wire, parsed.next_offset, data_end, svcb_priority) then
+                            set rd_ok to no
+                        end
+                        if rd_ok then
+                            set rd_ctx to parsed.ctx
+                            set rd_names to push(rd_names, parsed.name)
+                        end
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 38 then
+            set rd_handled to yes
+            if data_start + 1 > data_end then
+                set rd_ok to no
+            else
+                set a6_prefix to wire[data_start]
+                if a6_prefix > 128 then
+                    set rd_ok to no
+                else
+                    set a6_suffix_bytes to floor((128 - a6_prefix + 7) / 8)
+                    set a6_pos to data_start + 1 + a6_suffix_bytes
+                    if a6_pos > data_end then
+                        set rd_ok to no
+                    else
+                        if a6_prefix > 0 then
+                            set parsed to parse_uncompressed_rdata_name(wire, a6_pos, data_end, rd_ctx)
+                            if parsed is nothing then
+                                set rd_ok to no
+                            else
+                                set rd_ctx to parsed.ctx
+                                set rd_names to push(rd_names, parsed.name)
+                                if not (parsed.next_offset is data_end) then
+                                    set rd_ok to no
+                                end
+                            end
+                        else
+                            if not (a6_pos is data_end) then
+                                set rd_ok to no
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 55 then
+            set rd_handled to yes
+            if data_start + 4 > data_end then
+                set rd_ok to no
+            else
+                set hip_hit_length to wire[data_start]
+                set hip_pk_length to read_u16(wire, data_start + 2)
+                if hip_pk_length is nothing then
+                    set rd_ok to no
+                else
+                    set hip_pos to data_start + 4 + hip_hit_length + hip_pk_length
+                    if hip_pos > data_end then
+                        set rd_ok to no
+                    end
+                    while rd_ok and hip_pos < data_end
+                        set parsed to parse_uncompressed_rdata_name(wire, hip_pos, data_end, rd_ctx)
+                        if parsed is nothing then
+                            set rd_ok to no
+                        else
+                            set rd_ctx to parsed.ctx
+                            set rd_names to push(rd_names, parsed.name)
+                            set hip_pos to parsed.next_offset
+                        end
+                    end
+                    if rd_ok and not (hip_pos is data_end) then
+                        set rd_ok to no
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 45 then
+            set rd_handled to yes
+            if data_start + 3 > data_end then
+                set rd_ok to no
+            else
+                set ipseckey_gateway_type to wire[data_start + 1]
+                set ipseckey_algorithm to wire[data_start + 2]
+                set ipseckey_pos to data_start + 3
+                if ipseckey_algorithm > 2 then
+                    set rd_ok to no
+                end
+                if rd_ok and ipseckey_gateway_type is 0 then
+                    set ipseckey_pos to ipseckey_pos
+                end
+                if rd_ok and ipseckey_gateway_type is 1 then
+                    if ipseckey_pos + 4 > data_end then
+                        set rd_ok to no
+                    else
+                        set ipseckey_pos to ipseckey_pos + 4
+                    end
+                end
+                if rd_ok and ipseckey_gateway_type is 2 then
+                    if ipseckey_pos + 16 > data_end then
+                        set rd_ok to no
+                    else
+                        set ipseckey_pos to ipseckey_pos + 16
+                    end
+                end
+                if rd_ok and ipseckey_gateway_type is 3 then
+                    set parsed to parse_uncompressed_rdata_name(wire, ipseckey_pos, data_end, rd_ctx)
+                    if parsed is nothing then
+                        set rd_ok to no
+                    else
+                        set rd_ctx to parsed.ctx
+                        set rd_names to push(rd_names, parsed.name)
+                        set ipseckey_pos to parsed.next_offset
+                    end
+                end
+                if rd_ok and not (ipseckey_gateway_type is 0) and not (ipseckey_gateway_type is 1) and not (ipseckey_gateway_type is 2) and not (ipseckey_gateway_type is 3) then
+                    set rd_ok to no
+                end
+                if rd_ok then
+                    if ipseckey_algorithm is 0 then
+                        if not (ipseckey_pos is data_end) then
+                            set rd_ok to no
+                        end
+                    else
+                        if ipseckey_pos >= data_end then
+                            set rd_ok to no
+                        end
+                    end
+                end
+            end
+        end
+        if rd_ok and record_type is 260 then
+            set rd_handled to yes
+            if data_start + 2 > data_end then
+                set rd_ok to no
+            else
+                set amt_relay_type to wire[data_start + 1] % 128
+                set amt_pos to data_start + 2
+                if amt_relay_type is 0 then
+                    set amt_pos to amt_pos
+                else
+                    if amt_relay_type is 1 then
+                        set amt_pos to amt_pos + 4
+                    else
+                        if amt_relay_type is 2 then
+                            set amt_pos to amt_pos + 16
+                        else
+                            if amt_relay_type is 3 then
+                                set parsed to parse_uncompressed_rdata_name(wire, amt_pos, data_end, rd_ctx)
+                                if parsed is nothing then
+                                    set rd_ok to no
+                                else
+                                    set rd_ctx to parsed.ctx
+                                    set rd_names to push(rd_names, parsed.name)
+                                    set amt_pos to parsed.next_offset
+                                end
+                            else
+                                set rd_ok to no
+                            end
+                        end
+                    end
+                end
+                if rd_ok and not (amt_pos is data_end) then
+                    set rd_ok to no
+                end
+            end
+        end
+        if rd_ok and rdata_type_has_name_fields(record_type) and not rd_handled then
+            set rd_ok to no
+        end
+        if not rd_ok then
+            give back nothing
+        end
+        give back {ok: yes, names: rd_names, ctx: rd_ctx}
+    end
+
+    to scan_dns_sections_checked(wire, ctx, allow_trailing)
+        set scan_ctx to ctx
+        set qd to read_u16(wire, 4)
+        set an to read_u16(wire, 6)
+        set ns to read_u16(wire, 8)
+        set ar to read_u16(wire, 10)
+        if qd is nothing or an is nothing or ns is nothing or ar is nothing then
+            give back nothing
+        end
+        if qd + an + ns + ar > DNS_MAX_NAME_COUNT then
+            give back nothing
+        end
+        set scan_pos to 12
+        set question_index to 0
+        while question_index < qd
+            if scan_pos < 0 or scan_pos >= length(wire) then
+                give back nothing
+            end
+            set question_result to decode_name_ctx_canonical(wire, scan_pos, scan_ctx)
+            set scan_ctx to question_result.ctx
+            if not question_result.ok then
+                give back nothing
+            end
+            set scan_pos to question_result.next_offset
+            if scan_pos < 0 or scan_pos + 4 > length(wire) then
+                give back nothing
+            end
+            set scan_pos to scan_pos + 4
+            set question_index to question_index + 1
+        end
+        set section_counts to [an, ns, ar]
+        for each section_count in section_counts
+            set record_index to 0
+            while record_index < section_count
+                if scan_pos < 0 or scan_pos >= length(wire) then
+                    give back nothing
+                end
+                set record_result to decode_name_ctx_canonical(wire, scan_pos, scan_ctx)
+                set scan_ctx to record_result.ctx
+                if not record_result.ok then
+                    give back nothing
+                end
+                set scan_pos to record_result.next_offset
+                if scan_pos < 0 or scan_pos + 10 > length(wire) then
+                    give back nothing
+                end
+                set rdlength to read_u16(wire, scan_pos + 8)
+                if rdlength is nothing then
+                    give back nothing
+                end
+                set data_end to scan_pos + 10 + rdlength
+                if data_end > length(wire) then
+                    give back nothing
+                end
+                set rdata_type to read_u16(wire, scan_pos)
+                if rdata_type is nothing then
+                    give back nothing
+                end
+                set scanned_rdata to parse_rdata_for_type(wire, rdata_type, scan_pos + 10, data_end, scan_ctx)
+                if scanned_rdata is nothing then
+                    give back nothing
+                end
+                set scan_ctx to scanned_rdata.ctx
+                set scan_pos to data_end
+                set record_index to record_index + 1
+            end
+        end
+        if scan_pos is length(wire) then
+            give back context_register(scan_ctx, scan_pos)
+        end
+        if allow_trailing then
+            give back scan_ctx
+        end
+        give back nothing
+    end
+
+    // Cached decode-context builders live after scan_dns_sections_checked and
+    // parse_rdata_for_type so their lexical scope contains every scan helper;
+    // this keeps direct calls to build_decode_context safe for every mode.
+    to decode_cache_key(canonical, high_flag, canonical_mode)
+        // Key on canonical bytes + mode + offset-class only. Trailing-byte framing is
+        // enforced by decode_query_sections; name decode contexts are boundary maps.
+        set dck_parts to []
+        set dck_parts to push(dck_parts, canonical_mode)
+        if high_flag then
+            set dck_parts to push(dck_parts, "high")
+        else
+            set dck_parts to push(dck_parts, "low")
+        end
+        set dck_byte_index to 0
+        while dck_byte_index < length(canonical)
+            set dck_parts to push(dck_parts, to_text(canonical[dck_byte_index]))
+            set dck_byte_index to dck_byte_index + 1
+        end
+        give back to_text(length(canonical)) + ":" + hash.sha256(join(dck_parts, ","))
+    end
+
+    to build_decode_context_miss(canonical, high_flag, canonical_mode, allow_trailing)
+        if canonical_mode is "auto" then
+            give back build_auto_context(canonical, high_flag, allow_trailing)
+        end
+        if canonical_mode is "header" then
+            if length(canonical) < 12 or not high_flag then
+                give back nothing
+            end
+            set bdcm_header_base to new_decode_context(canonical, 12)
+            if bdcm_header_base is nothing then
+                give back nothing
+            end
+            // Context building for qname lookups allows trailing bytes; packet framing
+            // strictness is enforced by decode_query_sections().
+            set bdcm_header_scanned to scan_dns_sections_checked(canonical, bdcm_header_base, yes)
+            if bdcm_header_scanned is nothing then
+                give back nothing
+            end
+            give back context_reset_budgets(bdcm_header_scanned)
+        end
+        if canonical_mode is "name" then
+            set bdcm_raw_base to new_decode_context(canonical, 0)
+            if bdcm_raw_base is nothing then
+                give back nothing
+            end
+            set bdcm_raw_scanned to scan_name_sequence_checked(canonical, 0, bdcm_raw_base)
+            if bdcm_raw_scanned is nothing then
+                give back nothing
+            end
+            give back context_reset_budgets(bdcm_raw_scanned)
+        end
+        give back nothing
+    end
+
+    to build_decode_context_canonical(canonical, high_start, canonical_mode, allow_trailing)
+        set bdcc_high_flag to no
+        if high_start then
+            set bdcc_high_flag to yes
+        end
+        set bdcc_cache_key to decode_cache_key(canonical, bdcc_high_flag, canonical_mode)
+        set bdcc_lookup_fn to _NDP_DECODE_CACHE.get
+        set bdcc_cached_lookup to bdcc_lookup_fn(bdcc_cache_key)
+        if bdcc_cached_lookup.hit then
+            give back bdcc_cached_lookup.value
+        end
+        set bdcc_built_context to build_decode_context_miss(canonical, bdcc_high_flag, canonical_mode, allow_trailing)
+        set bdcc_put_fn to _NDP_DECODE_CACHE.put
+        set bdcc_ignored to bdcc_put_fn(bdcc_cache_key, bdcc_built_context)
+        give back bdcc_built_context
+    end
+
+    to build_decode_context(wire, high_start, mode, allow_trailing)
+        set bdc_canonical to canonical_wire(wire)
+        if bdc_canonical is nothing then
+            give back nothing
+        end
+        set bdc_canonical_mode to normalize_mode(mode)
+        if bdc_canonical_mode is "invalid" then
+            give back nothing
+        end
+        give back build_decode_context_canonical(bdc_canonical, high_start, bdc_canonical_mode, allow_trailing)
+    end
+
+    to select_decode_context(wire, start, canonical_mode, allow_trailing)
+        if canonical_mode is "invalid" then
+            give back nothing
+        end
+        set sdc_high_start to no
+        if start >= 12 then
+            set sdc_high_start to yes
+        end
+        // Auto mode at header-shaped offsets fails closed when the header/section
+        // scan fails: raw fallback requires explicit "name"/"raw" mode.
+        give back build_decode_context_canonical(wire, sdc_high_start, canonical_mode, allow_trailing)
+    end
+
+    to build_auto_context(wire, high_start, allow_trailing)
+        if length(wire) >= 12 and high_start then
+            set bac_header_base to new_decode_context(wire, 12)
+            if bac_header_base is nothing then
+                give back nothing
+            end
+            set bac_header_scanned to scan_dns_sections_checked(wire, bac_header_base, yes)
+            if not (bac_header_scanned is nothing) then
+                give back context_reset_budgets(bac_header_scanned)
+            end
+            give back nothing
+        end
+        if high_start then
+            give back nothing
+        end
+        set bac_raw_base to new_decode_context(wire, 0)
+        if bac_raw_base is nothing then
+            give back nothing
+        end
+        set bac_raw_scanned to scan_name_sequence_checked(wire, 0, bac_raw_base)
+        if bac_raw_scanned is nothing then
+            give back nothing
+        end
+        give back context_reset_budgets(bac_raw_scanned)
+    end
+
+    to name_from_labels(labels)
+        if not is_list(labels) then
+            give back nothing
+        end
+        set safe_labels to []
+        set used_wire to 1
+        set label_index to 0
+        for each label in labels
+            if not is_list(label) then
+                give back nothing
+            end
+            set raw_label to canonical_wire(label)
+            if raw_label is nothing then
+                give back nothing
+            end
+            if not label_bytes_are_valid(raw_label) then
+                give back nothing
+            end
+            if length(raw_label) is 1 and raw_label[0] is 42 and label_index > 0 then
+                give back nothing
+            end
+            set used_wire to used_wire + length(raw_label) + 1
+            if used_wire > 255 then
+                give back nothing
+            end
+            set safe_labels to push(safe_labels, raw_label)
+            set label_index to label_index + 1
+        end
+        give back name_text_from_labels(safe_labels)
+    end
+
+    to decode_qname_result(wire, start, mode, allow_trailing)
+        set canonical to canonical_wire(wire)
+        if canonical is nothing then
+            give back nothing
+        end
+        set canonical_mode to normalize_mode(mode)
+        if canonical_mode is "invalid" then
             give back nothing
         end
         if start is nothing then
             set start to 0
         end
-        if not is_number(start) then
+        if not is_finite_number(start) then
             give back nothing
         end
         if not (floor(start) is start) then
             give back nothing
         end
-        if start < 0 or start >= length(wire) then
+        set start_offset to 0
+        if not (start is 0) then
+            set start_offset to floor(start)
+        end
+        if start_offset < 0 or start_offset >= length(canonical) then
             give back nothing
         end
-        set result to decode_at(wire, start, [])
+        set ctx to select_decode_context(canonical, start_offset, canonical_mode, allow_trailing)
+        if ctx is nothing then
+            give back nothing
+        end
+        if not ctx.strict or not context_is_boundary(ctx, start_offset) then
+            give back nothing
+        end
+        set result to decode_name_ctx_canonical(canonical, start_offset, ctx)
         if not result.ok then
             give back nothing
         end
-        set parts to []
-        for each label in result.labels
-            set index to 0
-            while index < length(label)
-                set value to label[index]
-                if value < 1 or value > 127 then
+        give back {ok: yes, name: name_text_from_labels(result.labels), labels: result.labels, next_offset: result.next_offset}
+    end
+
+    to decode_qname(wire, start, mode, allow_trailing)
+        set result to decode_qname_result(wire, start, mode, allow_trailing)
+        if result is nothing then
+            give back nothing
+        end
+        if result.name is "." and length(result.labels) is 0 then
+            give back ""
+        end
+        give back result.name
+    end
+
+    to decode_qname_sequence(wire, start, count, mode, allow_trailing)
+        set canonical to canonical_wire(wire)
+        if canonical is nothing then
+            give back nothing
+        end
+        set canonical_mode to normalize_mode(mode)
+        if canonical_mode is "invalid" then
+            give back nothing
+        end
+        if start is nothing then
+            set start to 0
+        end
+        if not is_finite_number(start) then
+            give back nothing
+        end
+        if not (floor(start) is start) then
+            give back nothing
+        end
+        set offset to 0
+        if not (start is 0) then
+            set offset to floor(start)
+        end
+        if offset < 0 then
+            give back nothing
+        end
+        if not is_finite_number(count) then
+            give back nothing
+        end
+        if not (floor(count) is count) then
+            give back nothing
+        end
+        set total_count to floor(count)
+        if total_count < 0 then
+            give back nothing
+        end
+        if total_count > DNS_MAX_NAME_COUNT then
+            give back nothing
+        end
+        if total_count is 0 then
+            if offset > length(canonical) then
+                give back nothing
+            end
+            if canonical_mode is "header" then
+                if length(canonical) < 12 or offset < 12 then
                     give back nothing
                 end
-                set index to index + 1
             end
-            set parts to push(parts, bytes_text(label))
+            set zero_ctx to select_decode_context(canonical, offset, canonical_mode, allow_trailing)
+            if zero_ctx is nothing then
+                give back nothing
+            end
+            if not zero_ctx.strict or not context_is_boundary(zero_ctx, offset) then
+                give back nothing
+            end
+            give back {ok: yes, names: [], next_offset: offset}
         end
-        give back join(parts, ".")
+        if offset >= length(canonical) then
+            give back nothing
+        end
+        set names to []
+        set sequence_index to 0
+        set seq_ctx to select_decode_context(canonical, offset, canonical_mode, allow_trailing)
+        if seq_ctx is nothing then
+            give back nothing
+        end
+        if not seq_ctx.strict or not context_is_boundary(seq_ctx, offset) then
+            give back nothing
+        end
+        while sequence_index < total_count
+            if not seq_ctx.strict or not context_is_boundary(seq_ctx, offset) then
+                give back nothing
+            end
+            set result to decode_name_ctx_canonical(canonical, offset, seq_ctx)
+            if not result.ok then
+                give back nothing
+            end
+            set seq_ctx to result.ctx
+            set names to push(names, name_text_from_labels(result.labels))
+            set offset to result.next_offset
+            set sequence_index to sequence_index + 1
+        end
+        give back {ok: yes, names: names, next_offset: offset}
     end
 
     to type_name_for(number)
+        set number to floor(number)
+        if number is 0 then
+            give back "TYPE0"
+        end
         if number is 1 then
             give back "A"
         end
@@ -318,6 +2090,9 @@ module net_dns_packet
         end
         if number is 29 then
             give back "LOC"
+        end
+        if number is 30 then
+            give back "NXT"
         end
         if number is 31 then
             give back "EID"
@@ -421,6 +2196,9 @@ module net_dns_packet
         if number is 65 then
             give back "HTTPS"
         end
+        if number is 66 then
+            give back "DSYNC"
+        end
         if number is 99 then
             give back "SPF"
         end
@@ -466,6 +2244,12 @@ module net_dns_packet
         if number is 252 then
             give back "AXFR"
         end
+        if number is 253 then
+            give back "MAILB"
+        end
+        if number is 254 then
+            give back "MAILA"
+        end
         if number is 255 then
             give back "ANY"
         end
@@ -474,6 +2258,27 @@ module net_dns_packet
         end
         if number is 257 then
             give back "CAA"
+        end
+        if number is 258 then
+            give back "AVC"
+        end
+        if number is 259 then
+            give back "DOA"
+        end
+        if number is 260 then
+            give back "AMTRELAY"
+        end
+        if number is 261 then
+            give back "RESINFO"
+        end
+        if number is 262 then
+            give back "WALLET"
+        end
+        if number is 263 then
+            give back "CLA"
+        end
+        if number is 264 then
+            give back "IPN"
         end
         if number is 32768 then
             give back "TA"
@@ -484,86 +2289,95 @@ module net_dns_packet
         give back "TYPE" + to_text(number)
     end
 
+    to is_known_type_name(name)
+        set known_names to ["A", "NS", "MD", "MF", "CNAME", "SOA", "MB", "MG", "MR", "NULL", "WKS", "PTR", "HINFO", "MINFO", "MX", "TXT", "RP", "AFSDB", "X25", "ISDN", "RT", "NSAP", "NSAP-PTR", "SIG", "KEY", "PX", "GPOS", "AAAA", "LOC", "NXT", "EID", "NIMLOC", "SRV", "ATMA", "NAPTR", "KX", "CERT", "A6", "DNAME", "SINK", "OPT", "APL", "DS", "SSHFP", "IPSECKEY", "RRSIG", "NSEC", "DNSKEY", "DHCID", "NSEC3", "NSEC3PARAM", "TLSA", "SMIMEA", "HIP", "NINFO", "RKEY", "TALINK", "CDS", "CDNSKEY", "OPENPGPKEY", "CSYNC", "ZONEMD", "SVCB", "HTTPS", "DSYNC", "SPF", "UINFO", "UID", "GID", "UNSPEC", "NID", "L32", "L64", "LP", "EUI48", "EUI64", "TKEY", "TSIG", "IXFR", "AXFR", "MAILB", "MAILA", "ANY", "URI", "CAA", "AVC", "DOA", "AMTRELAY", "RESINFO", "WALLET", "CLA", "IPN", "TA", "DLV"]
+        for each known in known_names
+            if name is known then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to is_type_name_byte(value)
+        if is_upper_byte(value) then
+            give back yes
+        end
+        if is_lower_byte(value) then
+            give back yes
+        end
+        if is_digit_byte(value) then
+            give back yes
+        end
+        if value is 45 then
+            give back yes
+        end
+        give back no
+    end
+
     to type_name_for_text(name)
+        if not is_text(name) then
+            give back ""
+        end
+        if length(name) > 36 then
+            give back ""
+        end
+        set raw_name_bytes to bytes_from_text(name)
+        if length(raw_name_bytes) > 36 then
+            give back ""
+        end
+        for each raw_byte in raw_name_bytes
+            if not is_type_name_byte(raw_byte) then
+                give back ""
+            end
+        end
         set upper to uppercase(name)
-        if upper is "A" then
-            give back "A"
+        if length(upper) > 36 then
+            give back ""
         end
-        if upper is "NS" then
-            give back "NS"
-        end
-        if upper is "CNAME" then
-            give back "CNAME"
-        end
-        if upper is "SOA" then
-            give back "SOA"
-        end
-        if upper is "PTR" then
-            give back "PTR"
-        end
-        if upper is "MX" then
-            give back "MX"
-        end
-        if upper is "TXT" then
-            give back "TXT"
-        end
-        if upper is "AAAA" then
-            give back "AAAA"
-        end
-        if upper is "SRV" then
-            give back "SRV"
-        end
-        if upper is "NAPTR" then
-            give back "NAPTR"
-        end
-        if upper is "OPT" then
-            give back "OPT"
-        end
-        if upper is "DS" then
-            give back "DS"
-        end
-        if upper is "RRSIG" then
-            give back "RRSIG"
-        end
-        if upper is "NSEC" then
-            give back "NSEC"
-        end
-        if upper is "DNSKEY" then
-            give back "DNSKEY"
-        end
-        if upper is "SVCB" then
-            give back "SVCB"
-        end
-        if upper is "HTTPS" then
-            give back "HTTPS"
-        end
-        if upper is "CAA" then
-            give back "CAA"
-        end
-        if upper is "ANY" then
-            give back "ANY"
-        end
-        if upper is "AXFR" then
-            give back "AXFR"
-        end
-        if upper is "IXFR" then
-            give back "IXFR"
+        if is_known_type_name(upper) then
+            give back upper
         end
         if starts_with(upper, "TYPE") then
-            give back upper
+            set suffix to text.slice(upper, 4, length(upper) - 4)
+            if length(suffix) < 1 then
+                give back ""
+            end
+            set suffix_bytes to bytes_from_text(suffix)
+            if length(suffix_bytes) > 32 then
+                give back ""
+            end
+            set parsed_type to 0
+            for each digit in suffix_bytes
+                if not is_digit_byte(digit) then
+                    give back ""
+                end
+                set parsed_type to parsed_type * 10 + (digit - 48)
+                if parsed_type > 65535 then
+                    give back ""
+                end
+            end
+            give back "TYPE" + to_text(parsed_type)
         end
         give back ""
     end
 
     to record_type_name(record_type)
         if is_number(record_type) then
+            if not is_finite_number(record_type) then
+                give back ""
+            end
             if record_type < 0 or record_type > 65535 then
                 give back ""
             end
             if not (floor(record_type) is record_type) then
                 give back ""
             end
-            give back type_name_for(record_type)
+            set normalized_type to 0
+            if not (record_type is 0) then
+                set normalized_type to floor(record_type)
+            end
+            give back type_name_for(normalized_type)
         end
         if is_text(record_type) then
             give back type_name_for_text(record_type)
@@ -571,33 +2385,6 @@ module net_dns_packet
         give back ""
     end
 
-    to field_of(record, name, fallback)
-        if not is_record(record) then
-            give back fallback
-        end
-        set lookup_names to keys(record)
-        set lookup_values to values(record)
-        set lookup_index to 0
-        while lookup_index < length(lookup_names)
-            if lookup_names[lookup_index] is name then
-                give back lookup_values[lookup_index]
-            end
-            set lookup_index to lookup_index + 1
-        end
-        give back fallback
-    end
-
-    to field_any(record, names, fallback)
-        set alias_index to 0
-        while alias_index < length(names)
-            set alias_value to field_of(record, names[alias_index], nothing)
-            if not (alias_value is nothing) then
-                give back alias_value
-            end
-            set alias_index to alias_index + 1
-        end
-        give back fallback
-    end
 
     to flag_on(value)
         if value is 1 then
@@ -606,74 +2393,152 @@ module net_dns_packet
         if value is yes then
             give back yes
         end
-        give back no
+        if value is 0 then
+            give back no
+        end
+        if value is no then
+            give back no
+        end
+        give back nothing
+    end
+
+    to small_uint_field(value, modulus)
+        if not is_finite_number(value) then
+            give back nothing
+        end
+        if not (floor(value) is value) then
+            give back nothing
+        end
+        if value < 0 then
+            give back nothing
+        end
+        if value >= modulus then
+            give back nothing
+        end
+        if value is 0 then
+            give back 0
+        end
+        give back floor(value)
     end
 
     to flags_from_record(record)
+        if not is_record(record) then
+            give back nothing
+        end
         set flags to 0
-        if flag_on(field_of(record, "qr", 0)) then
+        set qr_flag to flag_on(field_of(record, "qr", 0))
+        if qr_flag is nothing then
+            give back nothing
+        end
+        if qr_flag then
             set flags to flags + 32768
         end
-        set opcode to field_of(record, "opcode", 0)
-        if is_number(opcode) then
-            set flags to flags + (floor(opcode) % 16) * 2048
+        set opcode_value to small_uint_field(field_of(record, "opcode", 0), 16)
+        if opcode_value is nothing then
+            give back nothing
         end
-        if flag_on(field_of(record, "aa", 0)) then
+        set flags to flags + opcode_value * 2048
+        set aa_flag to flag_on(field_of(record, "aa", 0))
+        if aa_flag is nothing then
+            give back nothing
+        end
+        if aa_flag then
             set flags to flags + 1024
         end
-        if flag_on(field_of(record, "tc", 0)) then
+        set tc_flag to flag_on(field_of(record, "tc", 0))
+        if tc_flag is nothing then
+            give back nothing
+        end
+        if tc_flag then
             set flags to flags + 512
         end
-        if flag_on(field_of(record, "rd", 0)) then
+        set rd_flag to flag_on(field_of(record, "rd", 0))
+        if rd_flag is nothing then
+            give back nothing
+        end
+        if rd_flag then
             set flags to flags + 256
         end
-        if flag_on(field_of(record, "ra", 0)) then
+        set ra_flag to flag_on(field_of(record, "ra", 0))
+        if ra_flag is nothing then
+            give back nothing
+        end
+        if ra_flag then
             set flags to flags + 128
         end
-        set z to field_of(record, "z", 0)
-        if is_number(z) then
-            set flags to flags + (floor(z) % 8) * 16
+        set z_value to small_uint_field(field_of(record, "z", 0), 8)
+        if z_value is nothing then
+            give back nothing
         end
-        set rcode to field_of(record, "rcode", 0)
-        if is_number(rcode) then
-            set flags to flags + floor(rcode) % 16
+        set flags to flags + z_value * 16
+        set rcode_value to small_uint_field(field_of(record, "rcode", 0), 16)
+        if rcode_value is nothing then
+            give back nothing
         end
+        set flags to flags + rcode_value
         give back flags
     end
 
     to to_u16(value)
-        if not is_number(value) then
-            give back 0
+        if not is_finite_number(value) then
+            give back nothing
         end
         if value < 0 or value > 65535 then
-            give back 0
+            give back nothing
         end
         if not (floor(value) is value) then
+            give back nothing
+        end
+        if value is 0 then
             give back 0
         end
-        give back value
+        set normalized to floor(value)
+        if normalized is 0 then
+            give back 0
+        end
+        give back normalized
     end
 
     to header_bytes(id, flags, qdcount, ancount, nscount, arcount)
-        set output to []
         set words to [to_u16(id), to_u16(flags), to_u16(qdcount), to_u16(ancount), to_u16(nscount), to_u16(arcount)]
+        set output to []
         for each word in words
+            if word is nothing then
+                give back nothing
+            end
             set output to push(output, floor(word / 256))
             set output to push(output, word % 256)
         end
         give back output
     end
 
+    to to_u16_legacy(value)
+        give back to_u16(value)
+    end
+
     to build_header(id, flags, qdcount, ancount, nscount, arcount)
         if is_record(id) then
             set header to id
             set header_id to field_any(header, ["id", "transaction_id"], 0)
-            set header_flags to field_of(header, "flags", nothing)
-            if header_flags is nothing then
+            if to_u16(header_id) is nothing then
+                give back nothing
+            end
+            set header_flags to 0
+            if record_has_field(header, "flags") then
+                set raw_flags to field_of(header, "flags", nothing)
+                if raw_flags is nothing then
+                    give back nothing
+                end
+                if is_record(raw_flags) then
+                    set header_flags to flags_from_record(raw_flags)
+                else
+                    set header_flags to to_u16(raw_flags)
+                end
+            else
                 set header_flags to flags_from_record(header)
             end
-            if is_record(header_flags) then
-                set header_flags to flags_from_record(header_flags)
+            if header_flags is nothing then
+                give back nothing
             end
             set header_qd to field_any(header, ["qdcount", "qd", "questions"], 0)
             set header_an to field_any(header, ["ancount", "an", "answers"], 0)
@@ -683,13 +2548,167 @@ module net_dns_packet
         end
         if is_record(flags) then
             set flags to flags_from_record(flags)
+            if flags is nothing then
+                give back nothing
+            end
         end
         give back header_bytes(id, flags, qdcount, ancount, nscount, arcount)
     end
 
+    to decode_resource_records(wire, start, record_count, ctx)
+        set records to []
+        set position to start
+        set record_index to 0
+        set rec_ctx to ctx
+        while record_index < record_count
+            set name_result to decode_name_ctx_canonical(wire, position, rec_ctx)
+            if not name_result.ok then
+                give back nothing
+            end
+            set rec_ctx to name_result.ctx
+            set position to name_result.next_offset
+            if position < 0 or position + 10 > length(wire) then
+                give back nothing
+            end
+            set record_type to read_u16(wire, position)
+            set record_class to read_u16(wire, position + 2)
+            set record_ttl to read_u32(wire, position + 4)
+            set record_rdlength to read_u16(wire, position + 8)
+            if record_type is nothing or record_class is nothing or record_ttl is nothing or record_rdlength is nothing then
+                give back nothing
+            end
+            set data_start to position + 10
+            if data_start + record_rdlength > length(wire) then
+                give back nothing
+            end
+            set record_rdata to slice_bytes(wire, data_start, record_rdlength)
+            set parsed_rdata to parse_rdata_for_type(wire, record_type, data_start, data_start + record_rdlength, rec_ctx)
+            if parsed_rdata is nothing then
+                give back nothing
+            end
+            set rec_ctx to parsed_rdata.ctx
+            set record_rdata_name to nothing
+            if length(parsed_rdata.names) > 0 then
+                set record_rdata_name to parsed_rdata.names[0]
+            end
+            set records to push(records, {
+                name: name_text_from_labels(name_result.labels),
+                labels: name_result.labels,
+                type: record_type,
+                record_type: record_type,
+                type_name: record_type_name(record_type),
+                class: record_class,
+                record_class: record_class,
+                ttl: record_ttl,
+                rdlength: record_rdlength,
+                rdata: record_rdata,
+                rdata_name: record_rdata_name,
+                rdata_names: parsed_rdata.names
+            })
+            set position to data_start + record_rdlength
+            set record_index to record_index + 1
+        end
+        give back {ok: yes, records: records, next_offset: position, ctx: rec_ctx}
+    end
+
+    to decode_query_sections(wire, allow_trailing)
+        set canonical to canonical_wire(wire)
+        if canonical is nothing then
+            give back nothing
+        end
+        if length(canonical) < 12 then
+            give back nothing
+        end
+        set header_id to read_u16(canonical, 0)
+        set header_flags to read_u16(canonical, 2)
+        set question_count to read_u16(canonical, 4)
+        set answer_count to read_u16(canonical, 6)
+        set authority_count to read_u16(canonical, 8)
+        set additional_count to read_u16(canonical, 10)
+        if header_id is nothing or header_flags is nothing or question_count is nothing or answer_count is nothing or authority_count is nothing or additional_count is nothing then
+            give back nothing
+        end
+        set total_records to question_count + answer_count + authority_count + additional_count
+        if total_records > DNS_MAX_NAME_COUNT then
+            give back nothing
+        end
+        set q_ctx to new_decode_context(canonical, 12)
+        set position to 12
+        set questions to []
+        set question_index to 0
+        while question_index < question_count
+            set question_name to decode_name_ctx_canonical(canonical, position, q_ctx)
+            if not question_name.ok then
+                give back nothing
+            end
+            set q_ctx to question_name.ctx
+            set position to question_name.next_offset
+            if position < 0 or position + 4 > length(canonical) then
+                give back nothing
+            end
+            set question_type to read_u16(canonical, position)
+            set question_class to read_u16(canonical, position + 2)
+            if question_type is nothing or question_class is nothing then
+                give back nothing
+            end
+            set position to position + 4
+            set questions to push(questions, {
+                name: name_text_from_labels(question_name.labels),
+                labels: question_name.labels,
+                type: question_type,
+                record_type: question_type,
+                type_name: record_type_name(question_type),
+                class: question_class,
+                record_class: question_class,
+                qtype: question_type,
+                qclass: question_class
+            })
+            set question_index to question_index + 1
+        end
+        set answer_section to decode_resource_records(canonical, position, answer_count, q_ctx)
+        if answer_section is nothing then
+            give back nothing
+        end
+        set authority_section to decode_resource_records(canonical, answer_section.next_offset, authority_count, answer_section.ctx)
+        if authority_section is nothing then
+            give back nothing
+        end
+        set additional_section to decode_resource_records(canonical, authority_section.next_offset, additional_count, authority_section.ctx)
+        if additional_section is nothing then
+            give back nothing
+        end
+        if additional_section.next_offset > length(canonical) then
+            give back nothing
+        end
+        if additional_section.next_offset < length(canonical) and not allow_trailing then
+            give back nothing
+        end
+        give back {
+            ok: yes,
+            id: header_id,
+            flags: header_flags,
+            qdcount: question_count,
+            ancount: answer_count,
+            nscount: authority_count,
+            arcount: additional_count,
+            questions: questions,
+            answers: answer_section.records,
+            authority: authority_section.records,
+            additional: additional_section.records,
+            next_offset: additional_section.next_offset
+        }
+    end
+
+
     export encode_qname
     export decode_qname
+    export decode_qname_result
+    export decode_qname_sequence
+    export decode_query_sections
+    export name_from_labels
     export build_header
     export record_type_name
     export validate_domain
+    export decode_cache_stats
+    export clear_decode_cache
 end
