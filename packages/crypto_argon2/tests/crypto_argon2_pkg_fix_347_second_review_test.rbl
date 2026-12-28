@@ -89,8 +89,8 @@ test "path probe is gated to fixed allowlisted candidates and bounded ancestors"
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
-    set good_file to {kind: "file", is_symlink: no, uid: 0, mode: 420, dev: 1, inode: 111, size: 123}
-    set good_dir to {kind: "directory", is_symlink: no, uid: 0, mode: 493, dev: 1, inode: 5, size: 123}
+    set good_file to {kind: "file", is_symlink: no, uid: 0, mode: 420, dev: 1, inode: 111, size: 123, mtime: 1700000000, mtime_ns: 1700000000000, ctime: 1700000000, ctime_ns: 1700000000000}
+    set good_dir to {kind: "directory", is_symlink: no, uid: 0, mode: 493, dev: 1, inode: 5, size: 123, mtime: 1700000000, mtime_ns: 1700000000000, ctime: 1700000000, ctime_ns: 1700000000000}
     try
         set selected to B.test_set_scenario("path")
         expect selected to be yes

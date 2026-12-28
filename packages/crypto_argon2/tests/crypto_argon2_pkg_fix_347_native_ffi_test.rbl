@@ -154,9 +154,11 @@ test "mocked native FFI hostile scenarios fail closed with complete cleanup"
             expect summary.double_free to be no
             expect summary.overflow to be no
             expect summary.close_count to be summary.open_count
-            if scenario.name is "asn1_free_throw" then
+            if scenario.name is "asn1_free_throw" or scenario.name is "asn1_set0_throw" then
                 expect summary.live_count > 0 to be yes
-                expect contains(status.demotion_reason, "holder free failed") to be yes
+                if scenario.name is "asn1_free_throw" then
+                    expect contains(status.demotion_reason, "holder free failed") to be yes
+                end
             else
                 expect summary.live_count to be 0
                 expect summary.free_count to be summary.alloc_count
@@ -551,8 +553,11 @@ end
 
 test "strict ASCII selectors reject Unicode whitespace/case-fold and control bytes"
     import crypto_argon2 to F
+    import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
+    set selected to B.test_set_scenario("kat")
+    expect selected to be yes
     set bad_selectors to [
         " argon2id ",
         "argon2id ",
@@ -588,6 +593,8 @@ test "strict ASCII selectors reject Unicode whitespace/case-fold and control byt
     expect padded_encoded to be "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA"
     set padded_encoded2 to A.argon2_hash("password", "saltsalt", " Argon2id ", 8, 1, 1, 16, nothing, nothing, " phc ", cap)
     expect padded_encoded2 to be padded_encoded
+    set reset to B.test_set_scenario("real")
+    expect reset to be yes
 end
 
 

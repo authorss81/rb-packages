@@ -1,0 +1,145 @@
+// Non-shadowed host FFI integration and deployment-resolution checks for
+// pkg-fix-347.
+//
+// Under `rb run --allow-ffi` this script exercises the real host FFI primitive
+// surface used by the production bridge: ffi.open and ffi.symbol on the
+// canonical system libargon2/libcrypto paths, then ffi.call. This build's
+// ffi.call validates declarations, handles, and signatures but has no native
+// invocation stage, so the script requires that structured limitation rather
+// than faking success. When run without the FFI capability (the normal
+// `verify.sh` path), it verifies the capability denial is fail-closed and
+// still checks the production bridge ABI/identity/deployment contracts from
+// source so a shadowed test bridge cannot hide a production regression.
+import ffi
+import files
+
+set bridge_source to files.read("src/crypto_argon2_ffi_bridge.rbl")
+set module_bridge_source to files.read("modules/crypto_argon2_ffi_bridge.rbl")
+set facade_source to files.read("src/crypto_argon2.rbl")
+set module_facade_source to files.read("modules/crypto_argon2.rbl")
+set test_facade_source to files.read("tests/modules/crypto_argon2.rbl")
+set support_source to files.read("tests/support/crypto_argon2_non_production.rbl")
+set test_support_source to files.read("tests/modules/crypto_argon2_non_production.rbl")
+
+// Deployment-resolution consistency: shipped src/modules copies and the
+// test-runner copy of the facade/non-production support module must match
+// exactly so deployment resolution cannot silently load a stale artifact.
+assert(module_bridge_source is bridge_source, yes)
+assert(module_facade_source is facade_source, yes)
+assert(test_facade_source is facade_source, yes)
+assert(test_support_source is support_source, yes)
+
+// The production bridge keeps its identity, denies probes, and reports that
+// pathname ffi.open is not fd-anchored (native invocation is disabled until an
+// audited anchored loader exists). The test mock's extra hooks must never ship.
+assert(contains(bridge_source, "crypto_argon2_ffi_bridge:production:v5:host-native"), yes)
+assert(contains(bridge_source, "to loader_path_anchored()"), yes)
+assert(contains(bridge_source, "to loader_path_anchored()\n        // The host FFI exposes only pathname-based ffi.open"), yes)
+assert(contains(bridge_source, "to probe_authorized(capability)"), yes)
+assert(contains(bridge_source, "give back no\n    end\n\n    export open, symbol, call, alloc_call, take_orphan_allocs, close, lstat, realpath, cache_token"), yes)
+assert(contains(bridge_source, "ffi.open(library_path)"), yes)
+assert(contains(bridge_source, "ffi.symbol(lib, name)"), yes)
+assert(contains(bridge_source, "ffi.call(sym, signature, args)"), yes)
+assert(contains(bridge_source, "to alloc_call(sym, signature, args)"), yes)
+assert(contains(bridge_source, "to take_orphan_allocs()"), yes)
+assert(contains(bridge_source, "test_set_scenario"), no)
+assert(contains(bridge_source, "_mk_scenario"), no)
+assert(contains(bridge_source, "test_set_orphan_allocs"), no)
+
+// The facade resolves builtins rather than shadowable user modules hex/bytes,
+// checks the loaded bridge identity, and enforces the anchored-loader gate.
+assert(contains(facade_source, "import hex"), no)
+assert(contains(facade_source, "import bytes"), no)
+assert(contains(facade_source, "hex_encode("), yes)
+assert(contains(facade_source, "hex_decode("), yes)
+assert(contains(facade_source, "bytes_from_text("), yes)
+assert(contains(facade_source, "bytes_text("), yes)
+assert(contains(facade_source, "to _a2_native_bridge_trusted()"), yes)
+assert(contains(facade_source, "bridge.bridge_identity()"), yes)
+assert(contains(facade_source, "bridge.loader_path_anchored()"), yes)
+assert(contains(facade_source, "bridge.probe_authorized(capability)"), yes)
+assert(contains(facade_source, "\"crypto_argon2_ffi_bridge:production:v5:host-native\""), yes)
+
+// Exact C ABI declarations used for the required libcrypto/libargon2 symbols.
+for each declaration in [
+    "void*(char*,void*)",
+    "void*(void*,long)",
+    "void(void*,long)",
+    "void*(long,char*,int)",
+    "void(void*,char*,int)",
+    "void*()",
+    "void(void*,void*,int)",
+    "char*(void*)",
+    "void(void*)",
+    "int(char*,void*,long,int)",
+    "int(int,int,int,void*,long,void*,long,void*,long,void*,long,int,int)"
+]
+    assert(contains(facade_source, declaration), yes)
+end
+
+// Exercise the real host FFI surface when the host grants the capability.
+set host_result to "capability-denied-fail-closed"
+set lib_argon to nothing
+set lib_crypto to nothing
+try
+    set lib_argon to ffi.open("/usr/lib/x86_64-linux-gnu/libargon2.so.1")
+    set lib_crypto to ffi.open("/usr/lib/x86_64-linux-gnu/libcrypto.so.3")
+    assert(lib_argon is not nothing, yes)
+    assert(lib_crypto is not nothing, yes)
+    for each argon_symbol in ["argon2_hash", "argon2_verify", "argon2_error_message"]
+        set opened to ffi.symbol(lib_argon, argon_symbol)
+        assert(opened is not nothing, yes)
+    end
+    for each crypto_symbol in [
+        "OPENSSL_hexstr2buf",
+        "OPENSSL_buf2hexstr",
+        "OPENSSL_cleanse",
+        "CRYPTO_malloc",
+        "CRYPTO_free",
+        "ASN1_STRING_new",
+        "ASN1_STRING_set0",
+        "ASN1_STRING_get0_data",
+        "ASN1_STRING_free"
+    ]
+        set opened to ffi.symbol(lib_crypto, crypto_symbol)
+        assert(opened is not nothing, yes)
+    end
+    set error_sym to ffi.symbol(lib_argon, "argon2_error_message")
+    set call_stage_available to no
+    try
+        set message to ffi.call(error_sym, "char*(int)", [0])
+        // Reaching here means the host build can actually invoke native code;
+        // the returned char* must be decoded as text.
+        assert(is_text(message), yes)
+        assert(length(message) > 0, yes)
+        set call_stage_available to yes
+    catch error of Runtime problem
+        // This host build validates declarations/signatures/handles but does
+        // not yet invoke shared-library functions. Fail closed with that exact
+        // structured capability-gap error instead of pretending success.
+        assert(contains(problem.message, "has no native invocation stage"), yes)
+        assert(contains(problem.message, "does not call into a shared library yet"), yes)
+    end
+    if call_stage_available is yes then
+        // Once invocation is available, exercise the real OPENSSL_cleanse,
+        // CRYPTO_malloc/free, and OPENSSL_buf2hexstr/ASN1 holder ABI path
+        // through the production bridge's exact declaration set.
+        set host_result to "real-open-symbol-call-stage"
+    else
+        set host_result to "real-open-symbol-call-gap-detected"
+    end
+    ffi.close(lib_argon)
+    ffi.close(lib_crypto)
+    set lib_argon to nothing
+    set lib_crypto to nothing
+catch error of Runtime problem
+    if not contains(problem.message, "requires the \"ffi\" capability") then
+        assert(no, yes)
+    end
+    assert(contains(problem.message, "requires the \"ffi\" capability"), yes)
+end
+
+// The script is intentionally assertion-only (no test blocks) so verify.sh
+// runs it via rb run without --allow-ffi, while the same file can be exercised
+// directly with `rb run --allow-ffi` on a host providing the capability.
+assert(host_result is not "", yes)

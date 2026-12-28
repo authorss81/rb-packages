@@ -37,6 +37,14 @@ module crypto_argon2_ffi_bridge
     set _mk_uncleansed_frees to 0
     set _mk_last_hex_cap to 0
     set _mk_last_hex_cleanse_len to 0
+    set _mk_probe_denied to no
+    set _mk_bridge_identity_override to nothing
+    set _mk_loader_anchored to yes
+    set _mk_last_verify_password_nonnull to no
+    set _mk_last_hash_pwd_nonnull to no
+    set _mk_last_hash_pwd_len to -1
+    set _mk_last_hash_salt_nonnull to no
+    set _mk_last_hash_salt_len to -1
 
     to _mk_reset()
         set _mk_next_id to 1
@@ -67,6 +75,14 @@ module crypto_argon2_ffi_bridge
         set _mk_uncleansed_frees to 0
         set _mk_last_hex_cap to 0
         set _mk_last_hex_cleanse_len to 0
+        set _mk_probe_denied to no
+        set _mk_bridge_identity_override to nothing
+        set _mk_loader_anchored to yes
+        set _mk_last_verify_password_nonnull to no
+        set _mk_last_hash_pwd_nonnull to no
+        set _mk_last_hash_pwd_len to -1
+        set _mk_last_hash_salt_nonnull to no
+        set _mk_last_hash_salt_len to -1
     end
 
     to test_set_scenario(name)
@@ -180,7 +196,12 @@ module crypto_argon2_ffi_bridge
             last_verify_encoded: _mk_last_verify_encoded,
             uncleansed_frees: _mk_uncleansed_frees,
             last_hex_cap: _mk_last_hex_cap,
-            last_hex_cleanse_len: _mk_last_hex_cleanse_len
+            last_hex_cleanse_len: _mk_last_hex_cleanse_len,
+            last_verify_password_nonnull: _mk_last_verify_password_nonnull,
+            last_hash_pwd_nonnull: _mk_last_hash_pwd_nonnull,
+            last_hash_pwd_len: _mk_last_hash_pwd_len,
+            last_hash_salt_nonnull: _mk_last_hash_salt_nonnull,
+            last_hash_salt_len: _mk_last_hash_salt_len
         }
     end
 
@@ -394,6 +415,10 @@ module crypto_argon2_ffi_bridge
         set encoded_len to args[10]
         set type_num to args[11]
         set version to args[12]
+        set _mk_last_hash_pwd_nonnull to pwd_ptr is not nothing
+        set _mk_last_hash_pwd_len to pwd_len
+        set _mk_last_hash_salt_nonnull to salt_ptr is not nothing
+        set _mk_last_hash_salt_len to salt_len
         set hash_bytes to hex.decode("fa830f1085352b133cb1b059bb3e15b0")
         set expected_encoded to _mk_fake_encoded(8)
         if _mk_scenario is "kat" then
@@ -568,6 +593,44 @@ module crypto_argon2_ffi_bridge
 
     to cache_token()
         give back _mk_scenario + ":" + to_text(_mk_generation)
+    end
+
+    to bridge_identity()
+        if is_text(_mk_bridge_identity_override) then
+            give back _mk_bridge_identity_override
+        end
+        give back "crypto_argon2_ffi_bridge:production:v5:host-native"
+    end
+
+    to loader_path_anchored()
+        give back _mk_loader_anchored
+    end
+
+    to probe_authorized(capability)
+        if is_record(capability) and _mk_probe_denied is not yes and _mk_scenario is not "real" then
+            give back yes
+        end
+        give back no
+    end
+
+    to test_set_orphan_allocs(entries)
+        set _mk_orphan_allocs to entries
+        give back yes
+    end
+
+    to test_set_probe_authorized(value)
+        set _mk_probe_denied to value is no
+        give back yes
+    end
+
+    to test_set_bridge_identity(value)
+        set _mk_bridge_identity_override to value
+        give back yes
+    end
+
+    to test_set_loader_path_anchored(value)
+        set _mk_loader_anchored to value
+        give back yes
     end
 
     to _mk_colon_hex(data)
@@ -770,7 +833,7 @@ module crypto_argon2_ffi_bridge
             if h is not nothing then
                 _mk_replace({id: h.id, kind: h.kind, data: h.data, cap: h.cap, text: h.text, freed: h.freed, ref: args[1]})
             end
-            if _mk_scenario is "asn1_set0_post_throw" then
+            if _mk_scenario is "asn1_set0_post_throw" or _mk_scenario is "asn1_set0_post_throw_probe_fail" or _mk_scenario is "asn1_set0_post_throw_probe_nothing" then
                 assert(no, "mock ASN1_STRING_set0 post-call failure")
             end
             give back nothing
@@ -780,6 +843,12 @@ module crypto_argon2_ffi_bridge
             _mk_expect_ptr(args[0], name, "holder", no)
             set h to _mk_find(args[0])
             if h is nothing then
+                give back nothing
+            end
+            if _mk_scenario is "asn1_set0_post_throw_probe_fail" then
+                assert(no, "mock ASN1_STRING_get0_data failure")
+            end
+            if _mk_scenario is "asn1_set0_post_throw_probe_nothing" then
                 give back nothing
             end
             set d to _mk_find(h.ref)
@@ -838,6 +907,7 @@ module crypto_argon2_ffi_bridge
             _mk_expect_number(args[3], name, "type")
             set _mk_verify_count to _mk_verify_count + 1
             set pwd_rec to _mk_find(args[1])
+            set _mk_last_verify_password_nonnull to args[1] is not nothing
             set _mk_last_verify_password_len to args[2]
             set _mk_last_verify_type to args[3]
             if is_text(args[0]) then
@@ -893,6 +963,9 @@ module crypto_argon2_ffi_bridge
             append("_mk_orphan_allocs", {ptr: ptr, len: math.floor(args[1]) * 3})
             assert(no, "mock OPENSSL_buf2hexstr post-call failure")
         end
+        if _mk_scenario is "orphan_custom" and name is "CRYPTO_malloc" then
+            assert(no, "mock CRYPTO_malloc post-call failure")
+        end
         give back ptr
     end
 
@@ -903,7 +976,9 @@ module crypto_argon2_ffi_bridge
     end
 
     export open, symbol, call, alloc_call, take_orphan_allocs, close, lstat, realpath, cache_token
-    export test_set_scenario, test_summary, test_set_verify_rc
+    export bridge_identity, loader_path_anchored, probe_authorized
+    export test_set_scenario, test_summary, test_set_verify_rc, test_set_orphan_allocs
+    export test_set_probe_authorized, test_set_bridge_identity, test_set_loader_path_anchored
     export test_clear_path_overrides, test_clear_path_overrides_no_token, test_set_stat_override, test_set_stat_missing, test_set_stat_throw
     export test_set_realpath_override, test_set_realpath_throw
     export test_set_stat_override_no_token, test_set_stat_missing_no_token, test_set_realpath_override_no_token
