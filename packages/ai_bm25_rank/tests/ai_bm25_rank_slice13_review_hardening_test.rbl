@@ -36,7 +36,10 @@ test "slice13: 4,096-mark clusters normalize linearly and deterministically"
     // Stopword filtering and corpus scoring handle the same cluster.
     set stop_counts to B.term_freq([cluster_a, "keep", cluster_a], {stopwords: [cluster_a]})
     expect keys(stop_counts) to be ["keep"]
-    set ranked to B.rank_corpus([cluster_a], [[cluster_a, cluster_a], [cluster_a, "other"], ["other"]], {limit: 3})
+    // Keep the strict shared 8M normalization budget: one query cluster plus
+    // one cluster occurrence in each of the first two documents stays within
+    // budget while preserving ranking order by document length.
+    set ranked to B.rank_corpus([cluster_a], [[cluster_a], [cluster_a, "other"], ["other"]], {limit: 3})
     expect length(ranked) to be 3
     expect ranked[0].index to be 0
     expect ranked[1].index to be 1

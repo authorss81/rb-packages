@@ -126,7 +126,13 @@ test "slice6: count validation rejects negatives independently of callers"
         set caught to caught + 1
     end
     expect caught to be 3
-    expect B.idf_from_counts(0, 0) to be 0
+    set zero_count_caught to no
+    try
+        B.idf_from_counts(0, 0)
+    catch problem
+        set zero_count_caught to yes
+    end
+    expect zero_count_caught to be yes
 end
 test "slice6: guard-before-work rejects malformed entries in lists and corpora"
     import ai_bm25_rank to B

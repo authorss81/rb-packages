@@ -1,5 +1,5 @@
 // Slice 37 review hardening: mixed compatibility/canonical expansion work,
-// one-per-request non-ASCII query normalization allowance, pre-tokenized-list
+// shared non-ASCII query/corpus normalization budget, pre-tokenized-list
 // delimiter policy exception, format/zero-width/combining content filtering,
 // hostile record callback-name escaping, and eager list snapshot isolation.
 test "slice37: mixed compatibility and canonical expansion is budgeted on folded length"
@@ -49,12 +49,11 @@ test "slice37: mixed compatibility and canonical expansion is budgeted on folded
     expect contains(spacing_message, "text normalization requires more than 8000000 character operations") to be yes
 end
 
-test "slice37: non-ASCII query allowance applies once across multiple query terms"
+test "slice37: shared normalization budget includes non-ASCII query terms"
     import ai_bm25_rank to B
-    // 500 non-ASCII query terms each charge 500 normalization ops (canonical
-    // special ẹ-like range é + mark path) = 250,000 query ops. Applying the
-    // 200,000 allowance once leaves 50,000 ops; applying it per term would
-    // zero the query charge and let a 7,960,000-op corpus pass the 8M ceiling.
+    // 500 non-ASCII query terms each charge normalization ops through the
+    // canonical-special path. Query work is charged directly against the same
+    // 8,000,000 ceiling as the corpus with no non-ASCII allowance or reset.
     set query to []
     set query_index to 0
     while query_index < 500

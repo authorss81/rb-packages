@@ -48,9 +48,21 @@ test "extra: whitespace-only idf terms return zero and still validate the corpus
     end
     expect caught to be yes
 end
-test "extra: canonical stopwords option wins over its alias"
+test "extra: stopword aliases work individually and reject conflicts"
     import ai_bm25_rank to B
     expect B.tokenize("The CAT", {stopwords: "THE,cat"}) to be []
-    expect B.tokenize("The CAT", {stopwords: ["the"], stop_words: ["cat"]}) to be ["cat"]
     expect B.tokenize("The CAT", {stop_words: ["the"]}) to be ["cat"]
+    expect B.tokenize("The CAT", {stop: ["cat"]}) to be ["the"]
+    set caught to 0
+    try
+        B.tokenize("The CAT", {stopwords: ["the"], stop_words: ["cat"]})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.tokenize("The CAT", {stopwords: ["the"], stop: ["cat"]})
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 2
 end

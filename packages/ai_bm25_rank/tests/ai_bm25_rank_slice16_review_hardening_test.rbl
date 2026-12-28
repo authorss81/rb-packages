@@ -95,9 +95,13 @@ test "slice16: record-API and prototype-like field names stay safe and exact"
     for each name in actual_names
         expect collections.field(alias_counts, name) to be 1
     end
-    // Ordinary non-reserved names still use direct fields.
-    set safe_names to ["cat", "dog", "snake_case", "123"]
+    // Ordinary identifier-shaped non-reserved names still use direct fields.
+    set safe_names to ["cat", "dog", "snake_case"]
     expect keys(B.term_freq(safe_names)) to be safe_names
+    // Digit-leading names deterministically take the injective escaped path.
+    set numeric_names to B.term_freq(["123"], {lowercase: no})
+    expect keys(numeric_names) to be ["x313233"]
+    expect collections.field(numeric_names, "x313233") to be 1
     // NUL names force the injective escaped path for every field, and an
     // ordinary token equal to another token's escaped spelling cannot collide.
     set nul_token to "a" + "\u0000" + "b"

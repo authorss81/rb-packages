@@ -175,7 +175,9 @@ test "resume: rank enforces the cumulative corpus character budget"
         set document to document + 1
     end
     append("exact_documents", text.slice(chunk, 0, 1000))
-    expect length(B.rank("cat", exact_documents, {limit: 1})) to be 1
+    // Use an empty query so the 2,000,000-character corpus boundary is tested
+    // independently of the shared 8,000,000-operation normalization budget.
+    expect length(B.rank("", exact_documents, {limit: 1})) to be 1
     set over_documents to []
     set document to 0
     while document < 10
@@ -184,12 +186,15 @@ test "resume: rank enforces the cumulative corpus character budget"
     end
     append("over_documents", text.slice(chunk, 0, 1001))
     set caught to no
+    set message to ""
     try
-        B.rank("cat", over_documents)
-    catch problem
+        B.rank("", over_documents)
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "corpus must contain at most 2000000 characters") to be yes
     expect B.rank("cat", ["cat"], {limit: 1})[0].score > 0 to be yes
 end
 test "resume: rank_corpus accepts the document cap and rejects one past it"

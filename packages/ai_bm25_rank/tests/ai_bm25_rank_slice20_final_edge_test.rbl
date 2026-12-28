@@ -22,13 +22,31 @@ end
 
 test "slice20: term_freq canonical aliases and max min_length"
     import ai_bm25_rank to B
-    set counts to B.term_freq("A a", {lowercase: no, lower: yes})
+    set counts to B.term_freq("A a", {lowercase: no})
     expect keys(counts) to be ["A", "a"]
     expect collections.field(counts, "A") to be 1
     expect collections.field(counts, "a") to be 1
+    set alias_counts to B.term_freq("A a", {lower: no})
+    expect keys(alias_counts) to be ["A", "a"]
+    set conflict_caught to no
+    try
+        B.term_freq("A a", {lowercase: no, lower: yes})
+    catch problem
+        set conflict_caught to yes
+    end
+    expect conflict_caught to be yes
     expect keys(B.term_freq("abc", {min_length: 4503599627370495})) to be []
-    set numeric to B.term_freq("42 abc", {keep_numbers: no, keep_numeric: yes})
+    set numeric to B.term_freq("42 abc", {keep_numbers: no})
     expect keys(numeric) to be ["abc"]
+    set numeric_alias to B.term_freq("42 abc", {keep_numeric: no})
+    expect keys(numeric_alias) to be ["abc"]
+    set keep_conflict to no
+    try
+        B.term_freq("42 abc", {keep_numbers: no, keep_numeric: yes})
+    catch problem
+        set keep_conflict to yes
+    end
+    expect keep_conflict to be yes
     set caught to no
     set message to ""
     try
@@ -43,8 +61,20 @@ end
 
 test "slice20: idf_from_counts zero endpoints and count ceiling failures"
     import ai_bm25_rank to B
-    expect B.idf_from_counts(-0.0, 0) to be 0
-    expect B.idf_from_counts(0, -0.0) to be 0
+    set zero_df_caught to no
+    set zero_n_caught to no
+    try
+        B.idf_from_counts(-0.0, 0)
+    catch problem
+        set zero_df_caught to yes
+    end
+    try
+        B.idf_from_counts(0, -0.0)
+    catch problem
+        set zero_n_caught to yes
+    end
+    expect zero_df_caught to be yes
+    expect zero_n_caught to be yes
     set messages to []
     try
         B.idf_from_counts(nothing, 1)
@@ -94,7 +124,7 @@ test "slice20: idf filtered term list validates corpus and canonical lowercase"
     expect length(messages) to be 2
     expect contains(messages[0], "ai_bm25_rank: documents must be a list of documents") to be yes
     expect contains(messages[1], "ai_bm25_rank: idf term must contain exactly one token") to be yes
-    expect B.idf("Cat", ["cat", "dog"], {lowercase: no, lower: yes}) to be B.idf_from_counts(0, 2)
+    expect B.idf("Cat", ["cat", "dog"], {lower: no}) to be B.idf_from_counts(0, 2)
 end
 
 test "slice20: score_doc normalized duplicate query terms and b alias rejection"
@@ -105,13 +135,20 @@ test "slice20: score_doc normalized duplicate query terms and b alias rejection"
     expect single > 0 to be yes
     expect math.abs(single - repeated) < 0.000000001 to be yes
     set long_corpus to ["cat cat dog", "cat dog dog"]
-    set b_zero to B.score_doc("cat", "cat cat dog", long_corpus, {b: 0, b_param: 1})
+    set b_alias to B.score_doc("cat", "cat cat dog", long_corpus, {b_param: 0})
     set b_expected to B.score_doc("cat", "cat cat dog", long_corpus, {b: 0})
-    expect math.abs(b_zero - b_expected) < 0.000000001 to be yes
+    expect math.abs(b_alias - b_expected) < 0.000000001 to be yes
+    set b_conflict to no
+    try
+        B.score_doc("cat", "cat cat dog", long_corpus, {b: 0, b_param: 1})
+    catch problem
+        set b_conflict to yes
+    end
+    expect b_conflict to be yes
     set caught to no
     set message to ""
     try
-        B.score_doc("cat", "cat", long_corpus, {b: 0, b_param: nothing})
+        B.score_doc("cat", "cat", long_corpus, {b_param: nothing})
     catch error of Runtime problem
         set caught to yes
         set message to to_text(problem.message)
@@ -161,9 +198,9 @@ end
 
 test "slice20: term_frequencies alias precedence and malformed stopword"
     import ai_bm25_rank to B
-    set counts to B.term_frequencies(["A", "a"], {lowercase: no, lower: yes})
+    set counts to B.term_frequencies(["A", "a"], {lower: no})
     expect keys(counts) to be ["A", "a"]
-    set filtered to B.term_frequencies("42 abc", {keep_numbers: no, keep_numeric: yes})
+    set filtered to B.term_frequencies("42 abc", {keep_numeric: no})
     expect keys(filtered) to be ["abc"]
     set caught to no
     set message to ""
@@ -203,7 +240,7 @@ test "slice20: score_document alias malformed idf option fails closed"
     set caught to no
     set message to ""
     try
-        B.score_document("cat", "cat", ["cat"], {idf: nothing, use_idf: yes})
+        B.score_document("cat", "cat", ["cat"], {idf: nothing})
     catch error of Runtime problem
         set caught to yes
         set message to to_text(problem.message)

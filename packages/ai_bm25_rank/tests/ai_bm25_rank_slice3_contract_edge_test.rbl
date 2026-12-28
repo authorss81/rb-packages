@@ -14,12 +14,14 @@ end
 test "contract edge: numeric tokens are addressable in frequency records"
     import ai_bm25_rank to B
     set counts to B.term_freq("1 1 2 2 2 01")
-    expect keys(counts) to be ["1", "2", "01"]
-    expect collections.field(counts, "1") to be 2
-    expect collections.field(counts, "2") to be 3
-    expect collections.field(counts, "01") to be 1
+    // Digit-leading names use the deterministic injective ASCII escaped form.
+    expect keys(counts) to be ["x31", "x32", "x3031"]
+    expect collections.field(counts, "x31") to be 2
+    expect collections.field(counts, "x32") to be 3
+    expect collections.field(counts, "x3031") to be 1
     set filtered to B.term_freq("1 1 2", {stopwords: ["1"]})
-    expect keys(filtered) to be ["2"]
+    expect keys(filtered) to be ["x32"]
+    expect collections.field(filtered, "x32") to be 1
 end
 test "contract edge: keyword-like terms are usable frequency record fields"
     import ai_bm25_rank to B
@@ -83,7 +85,13 @@ test "contract edge: numeric-looking text terms stay textual in idf and scoring"
 end
 test "contract edge: auto-detected numeric idf args still accept valid counts"
     import ai_bm25_rank to B
-    expect B.idf(0, 0) to be 0
+    set zero_idf_caught to no
+    try
+        B.idf(0, 0)
+    catch problem
+        set zero_idf_caught to yes
+    end
+    expect zero_idf_caught to be yes
     expect B.idf(-0.0, 3) to be B.idf(0, 3)
     expect math.abs(B.idf(3, 3) - B.idf_from_counts(3, 3)) < 0.000000001 to be yes
     set caught to no
@@ -96,8 +104,17 @@ test "contract edge: auto-detected numeric idf args still accept valid counts"
 end
 test "contract edge: numeric and keyword stopwords compose with aliases"
     import ai_bm25_rank to B
-    expect B.tokenize("1 if 2 to 3 keys", {stopwords: "1,if,2", stop: ["to"]}) to be ["to", "3", "keys"]
+    expect B.tokenize("1 if 2 to 3 keys", {stopwords: "1,if,2"}) to be ["to", "3", "keys"]
+    expect B.tokenize("1 if 2 to 3 keys", {stop: ["to"]}) to be ["1", "if", "2", "3", "keys"]
     expect B.tokenize("1 if 2 to 3 keys", {stop_words: ["1", "to", "keys"]}) to be ["if", "2", "3"]
+    set conflict_caught to no
+    try
+        B.tokenize("1 if 2 to 3 keys", {stopwords: "1,if,2", stop: ["to"]})
+    catch problem
+        set conflict_caught to yes
+    end
+    expect conflict_caught to be yes
     set counts to B.term_freq("1 1 2 if to", {stopwords: ["1", "if", "to"], keep_numbers: yes})
-    expect keys(counts) to be ["2"]
+    expect keys(counts) to be ["x32"]
+    expect collections.field(counts, "x32") to be 1
 end

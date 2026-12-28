@@ -176,7 +176,13 @@ test "slice38: term_freq and idf public tail edge cases"
     expect collections.field(counts, "bird") to be 1
     expect collections.field(B.term_frequencies("cat cat dog"), "cat") to be 2
     // idf numeric count aliases, boundaries, and invalid arguments.
-    expect B.idf(0, 0) to be 0
+    set zero_idf_caught to no
+    try
+        B.idf(0, 0)
+    catch problem
+        set zero_idf_caught to yes
+    end
+    expect zero_idf_caught to be yes
     expect B.idf(0, 5) to be B.idf_from_counts(0, 5)
     expect B.idf(5, 5) to be B.idf_from_counts(5, 5)
     expect B.idf(5, 5) > 0 to be yes
@@ -282,11 +288,22 @@ test "slice38: rank_corpus stability, limit validation, and result isolation"
     expect shared to be ["cat", "cat"]
     expect corpus[1] to be ["cat", "cat"]
     // Limit and alias handling: zero returns empty, oversized returns all,
-    // first present alias wins after all present aliases validate.
+    // and multiple limit aliases fail closed.
     expect B.rank_corpus("cat", corpus, {limit: 0}) to be []
     expect length(B.rank_corpus("cat", corpus, {limit: 99})) to be 4
-    expect length(B.rank_corpus("cat", corpus, {limit: 1, top_k: 3})) to be 1
-    expect length(B.rank_corpus("cat", corpus, {top_k: 2, topk: 3})) to be 2
+    set rank_alias_conflicts to 0
+    try
+        B.rank_corpus("cat", corpus, {limit: 1, top_k: 3})
+    catch error of Runtime problem
+        set rank_alias_conflicts to rank_alias_conflicts + 1
+    end
+    try
+        B.rank_corpus("cat", corpus, {top_k: 2, topk: 3})
+    catch error of Runtime problem
+        set rank_alias_conflicts to rank_alias_conflicts + 1
+    end
+    expect rank_alias_conflicts to be 2
+    expect length(B.rank_corpus("cat", corpus, {top_k: 2})) to be 2
     set invalid_limits to [
         -1, 1.5, "1", yes, no, nothing, 4503599627370496
     ]

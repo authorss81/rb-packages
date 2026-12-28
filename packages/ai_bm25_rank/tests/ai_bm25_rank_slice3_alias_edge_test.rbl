@@ -1,42 +1,66 @@
 // Slice 3 alias/precedence and empty-input hardening. Purely additive: the
 // source, manifests, and every earlier test file are left untouched.
-test "hardening2: canonical options beat aliases at zero and no values"
+test "hardening2: aliases work individually and conflicting aliases fail closed"
     import ai_bm25_rank to B
     set corpus to ["cat cat dog", "cat dog dog", "bird bird bird"]
-    expect B.rank_corpus("cat", corpus, {limit: 0, top_k: 2}) to be []
-    expect B.tokenize("A B", {lowercase: no, lower: yes}) to be ["A", "B"]
-    expect B.tokenize("A B", {lowercase: yes, lower: no}) to be ["a", "b"]
-    expect B.tokenize("abc 123", {keep_numbers: yes, keep_numeric: no}) to be ["abc", "123"]
-    expect B.tokenize("abc 123", {keep_numbers: no, keep_numeric: yes}) to be ["abc"]
-    set canonical_no_idf to B.score_doc("cat", "cat cat dog", corpus, {use_idf: no, idf: yes})
-    set expected_no_idf to B.score_doc("cat", "cat cat dog", corpus, {use_idf: no})
-    expect math.abs(canonical_no_idf - expected_no_idf) < 0.000000001 to be yes
-    set canonical_b to B.score_doc("cat", "cat cat dog", corpus, {b: 0, b_param: 1})
-    set expected_b to B.score_doc("cat", "cat cat dog", corpus, {b: 0})
-    expect math.abs(canonical_b - expected_b) < 0.000000001 to be yes
+    expect B.rank_corpus("cat", corpus, {limit: 0}) to be []
+    expect length(B.rank_corpus("cat", corpus, {top_k: 2})) to be 2
+    expect B.tokenize("A B", {lowercase: no}) to be ["A", "B"]
+    expect B.tokenize("A B", {lower: no}) to be ["A", "B"]
+    expect B.tokenize("abc 123", {keep_numbers: yes}) to be ["abc", "123"]
+    expect B.tokenize("abc 123", {keep_numeric: no}) to be ["abc"]
+    expect math.abs(B.score_doc("cat", "cat cat dog", corpus, {idf: no}) - B.score_doc("cat", "cat cat dog", corpus, {use_idf: no})) < 0.000000001 to be yes
+    expect math.abs(B.score_doc("cat", "cat cat dog", corpus, {b_param: 0}) - B.score_doc("cat", "cat cat dog", corpus, {b: 0})) < 0.000000001 to be yes
+    set caught to 0
+    try
+        B.rank_corpus("cat", corpus, {limit: 0, top_k: 2})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.tokenize("A B", {lowercase: no, lower: yes})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.tokenize("abc 123", {keep_numbers: yes, keep_numeric: no})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.score_doc("cat", "cat cat dog", corpus, {use_idf: no, idf: yes})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.score_doc("cat", "cat cat dog", corpus, {b: 0, b_param: 1})
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 5
 end
 test "hardening2: nothing canonical values fail closed instead of falling through"
     import ai_bm25_rank to B
     set caught to 0
     try
-        B.tokenize("A B", {lowercase: nothing, lower: no})
+        B.tokenize("A B", {lowercase: nothing})
     catch problem
         set caught to caught + 1
     end
     try
-        B.tokenize("abc 123", {keep_numbers: nothing, keep_numeric: no})
+        B.tokenize("abc 123", {keep_numbers: nothing})
     catch problem
         set caught to caught + 1
     end
     set corpus to ["cat cat dog", "cat dog dog", "bird bird bird"]
     expect length(B.rank_corpus("cat", corpus, {top_k: 2})) to be 2
     try
-        B.score_doc("cat", "cat cat dog", corpus, {use_idf: nothing, idf: no})
+        B.score_doc("cat", "cat cat dog", corpus, {use_idf: nothing})
     catch problem
         set caught to caught + 1
     end
     try
-        B.score_doc("cat", "cat cat dog", corpus, {b: nothing, b_param: 0})
+        B.score_doc("cat", "cat cat dog", corpus, {b: nothing})
     catch problem
         set caught to caught + 1
     end
@@ -86,9 +110,26 @@ test "hardening2: duplicate query terms do not multiply a document score"
     set list_repeated to B.score_doc(["cat", "cat", "cat"], ["cat", "cat", "dog"], corpus)
     expect math.abs(list_single - list_repeated) < 0.000000001 to be yes
 end
-test "hardening2: canonical stopwords text wins over its aliases"
+test "hardening2: stopwords aliases work individually and reject conflicts"
     import ai_bm25_rank to B
-    expect B.tokenize("The Cat And Dog", {stopwords: "the,cat", stop_words: ["and"]}) to be ["and", "dog"]
+    expect B.tokenize("The Cat And Dog", {stopwords: "the,cat"}) to be ["and", "dog"]
     expect B.tokenize("The Cat And Dog", {stop_words: ["the", "cat"]}) to be ["and", "dog"]
-    expect B.tokenize("The Cat And Dog", {stopwords: ["the"], stop: ["cat", "and"]}) to be ["cat", "and", "dog"]
+    expect B.tokenize("The Cat And Dog", {stop: ["cat", "and"]}) to be ["the", "dog"]
+    set caught to 0
+    try
+        B.tokenize("The Cat And Dog", {stopwords: "the,cat", stop_words: ["and"]})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.tokenize("The Cat And Dog", {stopwords: ["the"], stop: ["cat", "and"]})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.tokenize("The Cat And Dog", {stop_words: ["the"], stop: ["cat"]})
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 3
 end

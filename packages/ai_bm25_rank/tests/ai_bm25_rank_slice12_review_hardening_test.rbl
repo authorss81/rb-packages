@@ -70,13 +70,17 @@ test "slice12: term_freq field names are collision-safe for special tokens"
     expect nul_key is not nul_token to be yes
     expect is_text(nul_key) to be yes
     expect collections.field(nul_counts, nul_key) to be 2
-    // Case-preserving safe names with digits stay direct; a space in any
-    // name switches the whole record to injective escaped keys.
-    set direct_raw to B.term_freq(["9", "snake_case", "Cat"], {lowercase: no})
-    expect keys(direct_raw) to be ["9", "snake_case", "Cat"]
-    expect collections.field(direct_raw, "9") to be 1
+    // Identifier-shaped, case-preserving names stay direct; digit-leading
+    // names deterministically take the injective escaped path on every host.
+    set direct_raw to B.term_freq(["snake_case", "Cat"], {lowercase: no})
+    expect keys(direct_raw) to be ["snake_case", "Cat"]
     expect collections.field(direct_raw, "snake_case") to be 1
     expect collections.field(direct_raw, "Cat") to be 1
+    set numeric_raw to B.term_freq(["9", "snake_case", "Cat"], {lowercase: no})
+    expect keys(numeric_raw) to be ["x39", "x736e616b655f63617365", "x436174"]
+    expect collections.field(numeric_raw, "x39") to be 1
+    expect collections.field(numeric_raw, "x736e616b655f63617365") to be 1
+    expect collections.field(numeric_raw, "x436174") to be 1
     set raw to B.term_freq(["A B", "9", "snake_case", "Cat"], {lowercase: no})
     expect keys(raw) to be ["x412042", "x39", "x736e616b655f63617365", "x436174"]
     expect collections.field(raw, "x412042") to be 1
@@ -182,7 +186,7 @@ test "slice12: expanded Unicode normalization folds documented equivalents"
     expect B.tokenize("\u00B5", {lowercase: no}) to be ["μ"]
     expect B.tokenize("ς") to be ["σ"]
     expect B.tokenize("Σ") to be ["σ"]
-    expect B.tokenize("Straße") to be ["straße"]
+    expect B.tokenize("Straße") to be ["strasse"]
     // Canonical ordering of marks in different combining classes and greedy
     // multi-mark composition normalize equivalent decomposed spellings.
     set acute to "\u0301"

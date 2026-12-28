@@ -74,7 +74,13 @@ test "slice7: internals are not exported while the public API remains available"
     expect B.tokenise("The CAT") to be ["the", "cat"]
     expect keys(B.term_freq("cat cat dog")) to be ["cat", "dog"]
     expect keys(B.term_frequencies("cat cat dog")) to be ["cat", "dog"]
-    expect B.idf_from_counts(0, 0) to be 0
+    set zero_count_caught to no
+    try
+        B.idf_from_counts(0, 0)
+    catch problem
+        set zero_count_caught to yes
+    end
+    expect zero_count_caught to be yes
     expect B.idf(1, 3) is B.idf_from_counts(1, 3) to be yes
     expect B.inverse_document_frequency(1, 3) is B.idf_from_counts(1, 3) to be yes
     set corpus to ["cat cat dog", "dog"]
@@ -216,18 +222,17 @@ end
 test "slice7: term_freq namedtuple field names survive prototype and numeric keys"
     import ai_bm25_rank to B
     set counts to B.term_freq(["__proto__", "__proto__", "constructor", "constructor", "123", "123", "hasOwnProperty"])
-    // Prototype-like names are escaped injectively; ordinary numeric names
-    // remain direct fields when the record runtime accepts them.
+    // Prototype-like and digit-leading names are escaped injectively.
     expect keys(counts) to be ["x5f5f70726f746f5f5f", "x636f6e7374727563746f72", "x313233", "x6861736f776e70726f7065727479"]
     expect collections.field(counts, "x5f5f70726f746f5f5f") to be 2
     expect collections.field(counts, "x636f6e7374727563746f72") to be 2
     expect collections.field(counts, "x313233") to be 2
     expect collections.field(counts, "x6861736f776e70726f7065727479") to be 1
     set numeric to B.term_freq("1 1 2 2 2 01")
-    expect keys(numeric) to be ["1", "2", "01"]
-    expect collections.field(numeric, "1") to be 2
-    expect collections.field(numeric, "2") to be 3
-    expect collections.field(numeric, "01") to be 1
+    expect keys(numeric) to be ["x31", "x32", "x3031"]
+    expect collections.field(numeric, "x31") to be 2
+    expect collections.field(numeric, "x32") to be 3
+    expect collections.field(numeric, "x3031") to be 1
     expect length(keys(B.term_freq(""))) to be 0
 end
 test "slice7: fail primitive keeps every public entry point fail-closed and reusable"

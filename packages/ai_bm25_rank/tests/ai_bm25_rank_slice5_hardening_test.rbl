@@ -80,7 +80,14 @@ test "slice5: prototype-style stopwords and terms are handled safely"
     set stops to ["__proto__", "constructor", "tostring", "prototype", "valueof", "hasownproperty", "__bm25__", "__class__"]
     expect B.tokenize(["__PROTO__", "constructor", "toString", "prototype", "valueOf", "hasOwnProperty", "__bm25__", "__class__", "cat"], {stopwords: stops}) to be ["cat"]
     expect B.tokenize(["constructor", "__proto__", "Cat"], {stopwords: ["__proto__", "constructor"]}) to be ["cat"]
-    expect B.tokenize(["__proto__", "cat"], {stopwords: stops, stop_words: ["constructor"]}) to be ["cat"]
+    expect B.tokenize(["__proto__", "cat"], {stopwords: stops}) to be ["cat"]
+    set conflict_caught to no
+    try
+        B.tokenize(["__proto__", "cat"], {stopwords: stops, stop_words: ["constructor"]})
+    catch problem
+        set conflict_caught to yes
+    end
+    expect conflict_caught to be yes
     set counts to B.term_freq(["__proto__", "constructor", "__proto__", "tostring", "__proto__"])
     // Reserved/prototype-like names take the injective ASCII escaped path so
     // they can never shadow record APIs or host prototype plumbing.

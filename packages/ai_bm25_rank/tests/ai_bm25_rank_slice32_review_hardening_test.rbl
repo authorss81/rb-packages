@@ -4,13 +4,19 @@
 // is table-driven from the full Unicode pair set with expansion-safe bounds.
 test "slice32: unsafe term_freq field names escape injectively before namedtuple"
     import ai_bm25_rank to B
-    // Tokenizer-safe names stay direct when every emitted name is safe.
-    set safe to B.term_freq(["9", "snake_case", "世界", "café"], {lowercase: no})
-    expect keys(safe) to be ["9", "snake_case", "世界", "café"]
-    expect collections.field(safe, "9") to be 1
+    // Identifier-starting tokenizer-safe names stay direct when every emitted
+    // name is safe.
+    set safe to B.term_freq(["cat", "snake_case", "世界", "café"], {lowercase: no})
+    expect keys(safe) to be ["cat", "snake_case", "世界", "café"]
+    expect collections.field(safe, "cat") to be 1
     expect collections.field(safe, "snake_case") to be 1
     expect collections.field(safe, "世界") to be 1
     expect collections.field(safe, "café") to be 1
+    // Digit-leading names never become host-dependent direct record keys.
+    set numeric to B.term_freq(["9", "snake_case"], {lowercase: no})
+    expect keys(numeric) to be ["x39", "x736e616b655f63617365"]
+    expect collections.field(numeric, "x39") to be 1
+    expect collections.field(numeric, "x736e616b655f63617365") to be 1
     // Spaces, newlines, quotes, delimiters, controls, and bidi/format marks
     // must never reach the record runtime as direct field names. One unsafe
     // name switches the whole record to the injective ASCII escaped path.
@@ -50,12 +56,16 @@ test "slice32: unsafe term_freq field names escape injectively before namedtuple
     expect collections.field(reserved, "x612062") to be 1
     expect collections.field(reserved, "x6b657973") to be 1
 end
-test "slice32: stopword aliases share cumulative budgets and still validate all aliases"
+test "slice32: stopword aliases fail closed and single-alias budgets stay cumulative"
     import ai_bm25_rank to B
-    // Existing semantics: first canonical alias wins after every present alias
-    // is fully validated.
-    expect B.tokenize(["the", "and", "cat"], {stopwords: ["the"], stop_words: ["and"], stop: ["cat"]}) to be ["and", "cat"]
-    // Malformed non-selected aliases must still fail.
+    // Multiple stopword aliases are rejected fail closed.
+    set conflict_caught to no
+    try
+        B.tokenize(["the", "and", "cat"], {stopwords: ["the"], stop_words: ["and"], stop: ["cat"]})
+    catch error of Runtime problem
+        set conflict_caught to to_text(problem.message)
+    end
+    expect contains(to_text(conflict_caught), "multiple aliases for stopwords") to be yes
     set malformed to no
     try
         B.tokenize("cat", {stopwords: [], stop_words: nothing})
@@ -66,12 +76,12 @@ test "slice32: stopword aliases share cumulative budgets and still validate all 
     set malformed_numeric to no
     try
         B.tokenize("cat", {stopwords: ["the"], stop: 123})
-    catch problem
+    catch error of Runtime problem
         set malformed_numeric to yes
     end
     expect malformed_numeric to be yes
-    // Two aliases each under 200000 raw characters must not both get a fresh
-    // allowance; 17 x 4096 = 69632 per alias, so three aliases exceed 200000.
+    // A single stopwords list exceeding the cumulative raw-character ceiling
+    // fails before normalization; 51 x 4096 = 208896 > 200000.
     set chunk to "a"
     while length(chunk) < 4096
         set chunk to chunk + chunk
@@ -83,43 +93,53 @@ test "slice32: stopword aliases share cumulative budgets and still validate all 
         append("alias_terms", chunk)
         set index to index + 1
     end
+    set combined_terms to []
+    for each part in alias_terms
+        append("combined_terms", part)
+    end
+    for each part in alias_terms
+        append("combined_terms", part)
+    end
+    for each part in alias_terms
+        append("combined_terms", part)
+    end
     set raw_caught to no
     set raw_message to ""
     try
-        B.tokenize("cat", {stopwords: alias_terms, stop_words: alias_terms, stop: alias_terms})
+        B.tokenize("cat", {stopwords: combined_terms})
     catch error of Runtime problem
         set raw_caught to yes
         set raw_message to to_text(problem.message)
     end
     expect raw_caught to be yes
     expect contains(raw_message, "stopwords must contain at most 200000 characters") to be yes
-    // Ligature expansion triples normalized characters: six 4096-character
-    // ligature terms per alias yield 73728 normalized chars (221184 total)
-    // while raw input stays far below the 200000 raw-character ceiling.
+    // Ligature expansion triples normalized characters: 18 4096-character
+    // ligature terms yield 221184 normalized chars while raw input stays far
+    // below the 200000 raw-character ceiling.
     set ligature to "ﬃ"
     while length(ligature) < 4096
         set ligature to ligature + ligature
     end
     set ligature to text.slice(ligature, 0, 4096)
-    set expanded_alias to []
+    set expanded_terms to []
     set index to 0
-    while index < 6
-        append("expanded_alias", ligature)
+    while index < 18
+        append("expanded_terms", ligature)
         set index to index + 1
     end
     set chars_caught to no
     set chars_message to ""
     try
-        B.tokenize("cat", {stopwords: expanded_alias, stop_words: expanded_alias, stop: expanded_alias})
+        B.tokenize("cat", {stopwords: expanded_terms})
     catch error of Runtime problem
         set chars_caught to yes
         set chars_message to to_text(problem.message)
     end
     expect chars_caught to be yes
     expect contains(chars_message, "stopwords must contain at most 200000 characters") to be yes
-    // Non-ASCII normalization work is cumulative too: each 4096-character
-    // precomposed token costs about 2.048M operations, so one alias passes
-    // under 8M but two aliases together must fail closed.
+    // Non-ASCII normalization work is cumulative across terms: each
+    // 4096-character precomposed token costs about 2.048M operations, so four
+    // terms exceed the shared 8M ceiling.
     set accented to "é"
     while length(accented) < 4096
         set accented to accented + accented
@@ -128,7 +148,7 @@ test "slice32: stopword aliases share cumulative budgets and still validate all 
     set work_caught to no
     set work_message to ""
     try
-        B.tokenize("cat", {stopwords: [accented, accented], stop_words: [accented, accented]})
+        B.tokenize("cat", {stopwords: [accented, accented, accented, accented]})
     catch error of Runtime problem
         set work_caught to yes
         set work_message to to_text(problem.message)

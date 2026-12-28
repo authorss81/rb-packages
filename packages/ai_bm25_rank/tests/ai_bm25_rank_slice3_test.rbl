@@ -160,7 +160,7 @@ test "slice3: unicode casefolding and punctuation boundaries remain stable"
     expect length(tokens) to be 2
     expect tokens[1] to be "iğdir"
     expect tokens to be B.tokenize("İstanbul IĞDIR")
-    expect B.tokenize("Straße") to be ["straße"]
+    expect B.tokenize("Straße") to be ["strasse"]
     expect B.tokenize("hello_world foo-bar baz/qux") to be ["hello", "world", "foo", "bar", "baz", "qux"]
     expect B.tokenize("  spaced\t\ttext\n\nlines  ") to be ["spaced", "text", "lines"]
 end

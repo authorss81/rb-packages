@@ -22,7 +22,7 @@ import ai_bm25_rank to B
 
 ### `tokenize(value, options)`
 
-Splits text into lowercase lexical terms on any run of characters that are not
+Splits text into case-folded lexical terms on any run of characters that are not
 Unicode letters, numbers, or combining marks. Combining marks stay attached to
 their base letters, so decomposed accents and Indic vowel signs are preserved;
 tokens made only of combining marks are discarded. A list of already-tokenized
@@ -43,7 +43,7 @@ expect B.tokenize(["The", " CAT ", ""]) to be ["the", "cat"]
 
 Options:
 
-- `lowercase` (default `yes`) lowercases terms.
+- `lowercase` (default `yes`) full Unicode case-folds terms (for example `ß` and `ẞ` match `ss`, and final sigma `ς` matches `σ`).
 - `min_length` (default `1`) drops shorter terms.
 - `stopwords` (default `[]`) accepts a list of terms or a comma-separated text.
 - `keep_numbers` (default `yes`) controls whether numeric-only terms survive.
@@ -183,8 +183,8 @@ resource exhaustion:
 - All character limits and `min_length` are measured in Unicode characters
   (code points), not UTF-8 bytes, so multibyte scripts and emoji count the same
   as ASCII characters. Raw token length is guarded before trimming and
-  lowercasing, and guarded again after lowercasing because case folding can
-  expand a token.
+  case folding, and guarded again after case folding because it can expand a
+  token.
 - Unicode combining marks (`\pM`) are part of tokens rather than separators, so
   decomposed accents such as `cafe` plus a combining acute stay intact and
   Devanagari syllables are not split at vowel signs. Orphan mark-only runs are
@@ -347,8 +347,9 @@ list tokens, and stopwords: surrounding whitespace is trimmed; fullwidth ASCII
 forms, U+3000 ideographic space, the Latin ligatures U+FB00-U+FB06, KELVIN SIGN
 (U+212A), ANGSTROM SIGN (U+212B), OHM SIGN (U+2126), and MICRO SIGN (U+00B5)
 are compatibility-folded; Unicode lowercase is applied when `lowercase` is
-enabled (with Greek final sigma folded to `σ`, while multi-character expansions
-such as `ß` are intentionally left as-is to match lowercase semantics); and
+enabled using full Unicode case folding (including Greek final sigma `Σ`/`ς` →
+`σ` and sharp-s `ẞ`/`ß` → `ss`, plus ligatures and other multi-character case-fold
+expansions); and
 combining-mark clusters are stably ordered by combining class and canonically
 composed using the full Unicode 16.0.0 canonical pair table (for example
 `cafe\u0301` becomes `café`, `o\u0302\u0301` becomes `ố`, and `Ḿ` stays `Ḿ`

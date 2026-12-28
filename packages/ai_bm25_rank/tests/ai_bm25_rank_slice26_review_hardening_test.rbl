@@ -111,9 +111,23 @@ test "slice26: every present option alias is validated before precedence selecti
     end
     expect b_caught to be yes
 
-    // Existing canonical precedence remains intact when all aliases are valid.
-    expect length(B.rank_corpus("cat", ["cat", "dog"], {limit: 1, top_k: 2})) to be 1
-    expect B.tokenize("The Cat And Dog", {stopwords: "the,cat", stop_words: ["and"]}) to be ["and", "dog"]
+    // Multiple aliases for one semantic option fail closed even when both are
+    // individually valid.
+    set conflict_caught to 0
+    try
+        B.rank_corpus("cat", ["cat", "dog"], {limit: 1, top_k: 2})
+    catch problem
+        set conflict_caught to conflict_caught + 1
+    end
+    try
+        B.tokenize("The Cat And Dog", {stopwords: "the,cat", stop_words: ["and"]})
+    catch problem
+        set conflict_caught to conflict_caught + 1
+    end
+    expect conflict_caught to be 2
+    // Single aliases still behave normally.
+    expect length(B.rank_corpus("cat", ["cat", "dog"], {top_k: 1})) to be 1
+    expect B.tokenize("The Cat And Dog", {stop_words: ["and"]}) to be ["the", "cat", "dog"]
 end
 test "slice26: compatibility-folded whitespace parity between text and lists"
     import ai_bm25_rank to B

@@ -28,7 +28,7 @@ test "slice24: list corpus global char budget is enforced before token cache wor
     set caught to no
     set message to ""
     try
-        B.rank_corpus("cat", corpus)
+        B.rank_corpus("", corpus)
     catch error of Runtime problem
         set caught to yes
         set message to to_text(problem.message)

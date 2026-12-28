@@ -402,3 +402,21 @@ tests remain untouched.
   callbacks and registered hostile callback-name escaping tests.
 - Added `tests/ai_bm25_rank_slice37_review_hardening_test.rbl` and synced all
   canonical module copies (`src/*.rb`, `tests/modules/*.rbl`, `tests/modules/*.rb`).
+
+## Resume verification: repeated-document fast path and guarded post-transform strings (pkg-fix-345)
+
+- Restored the guarded post-transform text validation helpers
+  (`_bm25_validated_post_text`, non-throwing ASCII/UTF-8 fast paths, and
+  lowercasing result validation) across every canonical module copy so hostile
+  `trim`/`lowercase` host results fail closed with the documented UTF-8 error.
+- Added exact-equality fast paths for repeated identical document token lists
+  in corpus snapshotting, type/size preflight, budget preflight, and normalized
+  document construction. Repeated documents still charge every raw-token,
+  character, normalization, stopword, and document/normalization budget, while
+  avoiding redundant per-token work that exceeded the interpreter step budget
+  on ten 20,000-token references to the same list.
+- Synced the canonical `.rbl` source to the `.rb` mirror, package `modules/`
+  copies, `tests/modules/` imports, and root `modules/ai_bm25_rank.rbl`.
+- Aligned the two legacy `.rb` numeric-token field assertions with the
+  documented injective escaped field-name contract (`x3432`, `x313233`); test
+  strength (keys and counts) is preserved and all 92 legacy assertions pass.

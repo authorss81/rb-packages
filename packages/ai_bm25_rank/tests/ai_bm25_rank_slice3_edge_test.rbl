@@ -112,22 +112,33 @@ test "edge: unknown option fields are ignored"
     expect math.abs(B.score_doc("cat", "cat cat", corpus, {k1: 0, b: 0, extra: "x"}) - B.score_doc("cat", "cat cat", corpus, {k1: 0, b: 0})) < 0.000000001 to be yes
     expect length(B.rank_corpus("cat", corpus, {limit: 1, note: yes})) to be 1
 end
-test "edge: canonical option names take precedence over aliases"
+test "edge: option aliases work individually and conflicting aliases fail closed"
     import ai_bm25_rank to B
-    expect B.tokenize("a bb", {min_length: 2, min_len: 1}) to be ["bb"]
-    expect B.tokenize("A B", {lowercase: no, lower: yes}) to be ["A", "B"]
+    expect B.tokenize("a bb", {min_length: 2}) to be ["bb"]
+    expect B.tokenize("a bb", {min_len: 2}) to be ["bb"]
+    expect B.tokenize("A B", {lower: no}) to be ["A", "B"]
     set caught to 0
     try
-        B.tokenize("a bb", {min_length: nothing, min_len: 2})
+        B.tokenize("a bb", {min_length: 2, min_len: 1})
     catch problem
         set caught to caught + 1
     end
     try
-        B.tokenize("A B", {lowercase: nothing, lower: no})
+        B.tokenize("A B", {lowercase: no, lower: yes})
     catch problem
         set caught to caught + 1
     end
-    expect caught to be 2
+    try
+        B.tokenize("a bb", {min_length: nothing})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B.tokenize("A B", {lowercase: nothing})
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 4
 end
 test "edge: reserved-looking stopwords are matched as plain terms"
     import ai_bm25_rank to B

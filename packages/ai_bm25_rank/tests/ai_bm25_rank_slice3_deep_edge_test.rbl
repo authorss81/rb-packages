@@ -38,8 +38,20 @@ test "deep edge: term_freq enforces the token-list cap before stopword filtering
 end
 test "deep edge: idf_from_counts handles negative-zero count and rejects fractions"
     import ai_bm25_rank to B
-    expect B.idf_from_counts(0, -0.0) to be 0
-    expect B.idf_from_counts(-0.0, -0.0) to be 0
+    set zero_count_caught to no
+    try
+        B.idf_from_counts(0, -0.0)
+    catch problem
+        set zero_count_caught to yes
+    end
+    set both_zero_caught to no
+    try
+        B.idf_from_counts(-0.0, -0.0)
+    catch problem
+        set both_zero_caught to yes
+    end
+    expect zero_count_caught to be yes
+    expect both_zero_caught to be yes
     set fraction_caught to no
     try
         B.idf_from_counts(0.5, 3)
