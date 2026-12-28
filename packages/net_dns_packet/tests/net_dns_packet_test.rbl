@@ -6,25 +6,28 @@ end
 
 test "encodes root and fully qualified names"
     import net_dns_packet
-    expect net_dns_packet.encode_qname("") to be []
+    expect net_dns_packet.encode_qname("") to be nothing
     expect net_dns_packet.encode_qname(".") to be [0]
     expect net_dns_packet.encode_qname("example.com.") to be net_dns_packet.encode_qname("example.com")
+    expect net_dns_packet.decode_qname(net_dns_packet.encode_qname(".")) to be "."
 end
 
 test "rejects malformed names before encoding"
     import net_dns_packet
-    expect net_dns_packet.encode_qname("bad..example") to be []
-    expect net_dns_packet.encode_qname("-bad.example") to be []
-    expect net_dns_packet.encode_qname("bad-.example") to be []
-    expect net_dns_packet.encode_qname("bad label.example") to be []
-    expect net_dns_packet.encode_qname("éxample.com") to be []
-    expect net_dns_packet.encode_qname("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com") to be []
+    expect net_dns_packet.encode_qname("bad..example") to be nothing
+    expect net_dns_packet.encode_qname("-bad.example") to be nothing
+    expect net_dns_packet.encode_qname("bad-.example") to be nothing
+    expect net_dns_packet.encode_qname("bad label.example") to be nothing
+    expect net_dns_packet.encode_qname("éxample.com") to be nothing
+    expect net_dns_packet.encode_qname("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com") to be nothing
+    expect net_dns_packet.encode_qname(nothing) to be nothing
 end
 
 test "decodes a normal wire name"
     import net_dns_packet
     expect net_dns_packet.decode_qname([7, 101, 120, 97, 109, 112, 108, 101, 3, 99, 111, 109, 0]) to be "example.com"
-    expect net_dns_packet.decode_qname([0]) to be ""
+    expect net_dns_packet.decode_qname([0]) to be "."
+    expect net_dns_packet.encode_qname(net_dns_packet.decode_qname([0])) to be [0]
     expect net_dns_packet.decode_qname(net_dns_packet.encode_qname("www.example.com")) to be "www.example.com"
 end
 
