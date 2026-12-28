@@ -65,7 +65,9 @@ Options:
 
 - `lowercase` / `lower` — lowercase every token before joining; value must be
   exactly `yes` or `no`, and conflicting aliases fail.
-- `separator` — text placed between tokens; defaults to a single space.
+- `separator` — literal valid UTF-8 text placed between tokens; defaults to a
+  single space. Empty separators concatenate tokens, and control/format or
+  multi-character separators are allowed as literal text.
 - `joiner` — accepted as an alias for `separator`; conflicting aliases fail.
 - A text options value is interpreted as a mode and must resolve to `"word"`
   (or `"auto"`). Record options `mode` / `by` must also resolve to `"word"` or
@@ -75,6 +77,22 @@ Options:
 N.word_ngrams("Alpha BETA", 2, {lowercase: yes})  // ["alpha beta"]
 N.word_ngrams("a b c", 2, {separator: "_"})       // ["a_b", "b_c"]
 ```
+
+#### Separator collision semantics
+
+`word_ngrams` joins tokens with the separator literally and performs no
+escaping. Consequently its textual output is intentionally lossy: tokens that
+already contain the separator can produce the same joined string, for example
+`["a b", "c"]` and `["a", "b c"]` with separator `" "` both yield `"a b c"`,
+and with an empty separator `["ab", "c"]` and `["a", "bc"]` both yield `"abc"`.
+Control/format separators such as `"\n"`, `"\u0000"`, or `"\u202e"` are also
+literal and follow the same rule.
+
+`ngram_frequencies` is the collision-free counting API: token-mode keys use the
+structural `~m...` schema and encode each token independently, so ambiguous
+separators, empty separators, control separators, and different token splits
+never merge counts. Use `ngram_frequencies` (or compare structural keys)
+whenever separator/token disambiguation matters.
 
 ### `ngram_frequencies(value, n, options)`
 

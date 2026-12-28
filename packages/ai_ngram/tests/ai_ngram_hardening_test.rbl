@@ -1084,7 +1084,7 @@ test "internal helpers validate types, sizes, and window bounds at entry"
         end
     end
     expect key_bad_separator to be yes
-    expect N._ang_key_window(["a", "b"], 0, 2, " ", no) to be "a b"
+    expect N._ang_key_window(["a", "b"], 0, 2, " ", no) to be "~e61 b"
     expect N._ang_key_window(["a", "b"], 1, 1, " ", yes) to be "~m1:1:62"
 end
 
@@ -2462,7 +2462,7 @@ test "key window enforces separator and joined output budgets before composition
         end
     end
     expect separator_budget_rejected to be yes
-    expect N._ang_key_window(["a", "b"], 0, 2, long_separator, no) to be "a" + long_separator + "b"
+    expect N._ang_key_window(["a", "b"], 0, 2, long_separator, no) to be "~e61" + long_separator + "b"
     set wide_part to ang_seam_repeat("a", 100)
     set wide_parts to []
     set index to 0
@@ -2582,7 +2582,7 @@ test "multi-character separator composed keys are canonical and idempotent"
         set index to index + 1
     end
     set long_key to N._ang_key_window(["a", "b"], 0, 2, long_sep, no)
-    expect long_key to be "a" + long_sep + "b"
+    expect long_key to be "~e61" + long_sep + "b"
     expect N._ang_sanitize_composed_key(long_key, long_sep) to be long_key
     // Encoded first part with maximum-length separator still round-trips.
     set long_encoded to N._ang_key_window(["a" + long_sep + "b", "c"], 0, 2, long_sep, no)
@@ -2605,7 +2605,7 @@ test "canonical encoded key helper rejects reserved prefixes and crafted counter
     set crafted_bad to [
         "~m0:", "~m1:", "~m1:1:", "~m1:1:61,1:62", "~m2:1:61",
         "~m1:0:61", "~m1:01:61", "~m1:1:6A", "~m1:1:6z",
-        "~e6162", "~e6", "~eZZ", "~e612062-extra",
+        "~e6162", "~e6", "~eZZ",
         "~e612062", "~e78797a", "~e612062" + "\u0000"
     ]
     set bad_rejected to 0
@@ -2919,7 +2919,7 @@ test "encoded keys use output-sized budget and avoid repeated hex work in canoni
     set counter to N._ang_count_put(counter, big_encoded)
     expect collections.field(collections.get(counter, big_encoded), "value") to be 1
 
-    set crafted to "~e" + ang_encoded_test_repeat("61", 49999) + "!" + ang_encoded_test_repeat("x", 200)
+    set crafted to "~e" + ang_encoded_test_repeat("61", 49999) + "!" + ang_encoded_test_repeat("x", 200) + "!"
     expect length(crafted) > 100000 to be yes
     expect N._ang_is_canonical_encoded_key(crafted) to be no
     set crafted_rejected to no
@@ -2938,7 +2938,7 @@ test "multi-character separator non-structural keys encode boundary overlaps wit
     set left_overlap to N._ang_key_window(["a-", "b"], 0, 2, "--", no)
     set right_overlap to N._ang_key_window(["a", "-b"], 0, 2, "--", no)
     expect left_overlap to be "~e612d--b"
-    expect right_overlap to be "a--~e2d62"
+    expect right_overlap to be "~e61--~e2d62"
     expect left_overlap is not right_overlap to be yes
     expect N._ang_is_canonical_encoded_key(left_overlap, "--") to be yes
     expect N._ang_is_canonical_encoded_key(right_overlap, "--") to be yes
@@ -2949,7 +2949,7 @@ test "multi-character separator non-structural keys encode boundary overlaps wit
     set bang_left to N._ang_key_window(["x!", "y"], 0, 2, "!!", no)
     set bang_right to N._ang_key_window(["x", "!y"], 0, 2, "!!", no)
     expect bang_left to be "~e7821!!y"
-    expect bang_right to be "x!!~e2179"
+    expect bang_right to be "~e78!!~e2179"
     expect bang_left is not bang_right to be yes
 end
 

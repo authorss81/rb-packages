@@ -1,4 +1,8 @@
 import regex
+import math
+import collections
+import bytes
+import text
 
 module ai_ngram
     constant ANG_MAX_INPUT_CHARS to 100000
@@ -16,6 +20,18 @@ module ai_ngram
     constant ANG_HEX_ALPHABET to "0123456789abcdef~"
     constant ANG_OPTION_KEYS to ["lowercase", "lower", "separator", "joiner", "mode", "by"]
     constant ANG_SAFE_KEY_FAST_PATTERN to "\\A[ -~\\u4E00-\\u9FFF]*\\z"
+    constant ANG_UTF8_PREFLIGHT_CHUNK_CHARS to 16384
+    // Single Unicode 18.0.0 unsafe-scalar table covering C0/C1 controls,
+    // surrogates, Cf format controls, default-ignorable tags/variation
+    // selectors, and combining fillers. GCB=Control ranges are a subset.
+    constant ANG_UNSAFE_CODEPOINT_RANGES to [
+        0, 31, 127, 159, 173, 173, 847, 847, 1536, 1541, 1564, 1564,
+        1757, 1757, 1807, 1807, 2192, 2193, 2274, 2274, 4447, 4448,
+        6068, 6069, 6155, 6159, 8203, 8207, 8232, 8238, 8288, 8303,
+        12644, 12644, 55296, 57343, 65024, 65039, 65279, 65279,
+        65440, 65440, 65520, 65531, 69821, 69821, 69837, 69837,
+        78896, 78975, 113824, 113827, 119155, 119162, 917504, 921599
+    ]
 
     to _ang_is_finite_number(value)
         if not is_number(value) then
@@ -60,107 +76,45 @@ module ai_ngram
         give back no
     end
 
-    to _ang_is_unsafe_codepoint(cp)
-        // CJK unified ideographs are stable text scalars outside every
-        // default-ignorable/control range below; keep their hot path tiny.
-        if cp >= 19968 and cp <= 40959 then
+    to _ang_ranges_contains(ranges, cp)
+        if not _ang_is_whole_number(cp) then
             give back no
         end
-        // Cc controls (C0, DEL, C1).
-        if cp < 32 then
-            give back yes
-        end
-        if cp >= 127 and cp <= 159 then
-            give back yes
-        end
-        // Cs surrogate range (normally rejected by UTF-8 validation).
-        if cp >= 55296 and cp <= 57343 then
-            give back yes
-        end
-        // Unicode Cf format controls.
-        if cp is 173 then
-            give back yes
-        end
-        if cp >= 1536 and cp <= 1541 then
-            give back yes
-        end
-        if cp is 1564 or cp is 1757 or cp is 1807 then
-            give back yes
-        end
-        if cp >= 2192 and cp <= 2193 then
-            give back yes
-        end
-        if cp is 2274 then
-            give back yes
-        end
-        if cp >= 8203 and cp <= 8207 then
-            give back yes
-        end
-        if cp >= 8232 and cp <= 8238 then
-            give back yes
-        end
-        if cp >= 8288 and cp <= 8303 then
-            give back yes
-        end
-        if cp is 65279 then
-            give back yes
-        end
-        if cp >= 65529 and cp <= 65531 then
-            give back yes
-        end
-        if cp is 69821 or cp is 69837 then
-            give back yes
-        end
-        if cp >= 78896 and cp <= 78975 then
-            give back yes
-        end
-        if cp >= 113824 and cp <= 113827 then
-            give back yes
-        end
-        if cp >= 119155 and cp <= 119162 then
-            give back yes
-        end
-        if cp >= 917504 and cp <= 917631 then
-            give back yes
-        end
-        // Default-ignorable tag characters (U+E0080-U+E00FF, U+E01F0-U+E0FFF).
-        if cp >= 917632 and cp <= 917759 then
-            give back yes
-        end
-        if cp >= 918000 and cp <= 921599 then
-            give back yes
-        end
-        // Default-ignorable variation selectors, fillers, and combining marks.
-        if cp is 847 or cp is 4447 or cp is 4448 then
-            give back yes
-        end
-        if cp is 6158 or cp is 6159 or cp is 12644 or cp is 65440 then
-            give back yes
-        end
-        if cp >= 6068 and cp <= 6069 then
-            give back yes
-        end
-        if cp >= 6155 and cp <= 6157 then
-            give back yes
-        end
-        if cp >= 65024 and cp <= 65039 then
-            give back yes
-        end
-        if cp >= 65520 and cp <= 65528 then
-            give back yes
-        end
-        if cp >= 917760 and cp <= 917999 then
-            give back yes
+        set ang_rc_low to 0
+        set ang_rc_high to math.floor(length(ranges) / 2) - 1
+        while ang_rc_low <= ang_rc_high
+            set ang_rc_mid to math.floor((ang_rc_low + ang_rc_high) / 2)
+            set ang_rc_start to ranges[ang_rc_mid * 2]
+            set ang_rc_end to ranges[ang_rc_mid * 2 + 1]
+            if cp < ang_rc_start then
+                set ang_rc_high to ang_rc_mid - 1
+            else if cp > ang_rc_end then
+                set ang_rc_low to ang_rc_mid + 1
+            else
+                give back yes
+            end
         end
         give back no
     end
 
+    to _ang_is_unsafe_codepoint(cp)
+        // CJK unified ideographs are stable text scalars outside every
+        // unsafe range; keep their hot path tiny.
+        if cp >= 19968 and cp <= 40959 then
+            give back no
+        end
+        give back _ang_ranges_contains(ANG_UNSAFE_CODEPOINT_RANGES, cp)
+    end
+
+    to _ang_unsafe_codepoint_ranges()
+        give back ANG_UNSAFE_CODEPOINT_RANGES
+    end
+
     to _ang_fail_codepoint_scalar()
+        // Defined before _ang_fail in module order; use the same single
+        // deterministic non-numeric conversion failure primitive directly.
         set ang_fcss_message to "ai_ngram: InvalidInputError: codepoint must be a whole scalar value"
-        set ang_fcss_record to {}
-        set ang_fcss_guard to collections.field(ang_fcss_record, ang_fcss_message)
-        set ang_fcss_empty to []
-        set ang_fcss_guard to ang_fcss_empty[length(ang_fcss_empty) + 1]
+        set ang_fcss_guard to to_number(ang_fcss_message)
         give back ang_fcss_guard
     end
 
@@ -207,6 +161,13 @@ module ai_ngram
         end
         if not _ang_is_whole_number(max_chars) or max_chars < 0 then
             give back nothing
+        end
+        set ang_set_input_len to length(value)
+        if not _ang_is_whole_number(ang_set_input_len) or ang_set_input_len > ANG_MAX_INPUT_CHARS then
+            give back nothing
+        end
+        if max_chars > ANG_MAX_INPUT_CHARS then
+            set max_chars to ANG_MAX_INPUT_CHARS
         end
         set ang_set_bytes to nothing
         try
@@ -366,15 +327,10 @@ module ai_ngram
             set ang_fail_safe to "invalid input"
         end
         set ang_fail_message to "ai_ngram: InvalidInputError: " + ang_fail_safe
-        // Trigger an unconditional Runtime failure whose message carries the
-        // package-prefixed typed error. This does not rely on assertions, so
-        // builds that strip assertions cannot fail open.
-        set ang_fail_record to {}
-        set ang_fail_guard to collections.field(ang_fail_record, ang_fail_message)
-        // Independent fatal guard if a host ever returns from field lookup.
-        set ang_fail_empty to []
-        set ang_fail_bounds to length(ang_fail_empty) + 1
-        set ang_fail_guard to ang_fail_empty[ang_fail_bounds]
+        // Single deterministic fail-closed primitive: non-numeric conversion
+        // raises an unconditional Runtime failure carrying the package-prefixed
+        // message. No fallback chain or unbounded guard loop is needed.
+        set ang_fail_guard to to_number(ang_fail_message)
         give back ang_fail_guard
     end
 
@@ -410,7 +366,7 @@ module ai_ngram
             _ang_fail("text must be valid UTF-8")
         end
         set ang_vub_count to _ang_checked_length(value, "text bytes")
-        if ang_vub_count > ANG_MAX_OUTPUT_CHARS * 4 then
+        if ang_vub_count > ANG_MAX_ENCODED_KEY_CHARS then
             _ang_fail("text must be valid UTF-8")
         end
         set ang_vub_i to 0
@@ -478,17 +434,96 @@ module ai_ngram
         give back nothing
     end
 
+    to _ang_utf8_preflight(value, max_chars, max_bytes, overflow_reason)
+        // Validate UTF-8 and count bytes in bounded character chunks so a
+        // near-limit supplementary-plane string cannot allocate an oversized
+        // byte list before the package byte cap is enforced.
+        set ang_up_len to _ang_checked_length(value, "text")
+        if not _ang_is_whole_number(max_chars) then
+            _ang_fail("text must be valid UTF-8")
+        end
+        if ang_up_len > max_chars then
+            _ang_fail("text must be valid UTF-8")
+        end
+        if not _ang_is_whole_number(max_bytes) then
+            _ang_fail("text must be valid UTF-8")
+        end
+        if max_bytes < 0 then
+            _ang_fail("text must be valid UTF-8")
+        end
+        if ang_up_len is 0 then
+            give back 0
+        end
+        if ang_up_len > max_bytes then
+            _ang_fail(overflow_reason)
+        end
+        if ang_up_len <= ANG_UTF8_PREFLIGHT_CHUNK_CHARS then
+            set ang_up_fast_bytes to nothing
+            try
+                set ang_up_fast_bytes to bytes.from_text(value)
+            catch problem
+                _ang_fail("text must be valid UTF-8")
+            end
+            if not is_list(ang_up_fast_bytes) then
+                _ang_fail("text must be valid UTF-8")
+            end
+            set ang_up_fast_total to _ang_checked_length(ang_up_fast_bytes, "text bytes")
+            if ang_up_fast_total > max_bytes then
+                _ang_fail(overflow_reason)
+            end
+            give back ang_up_fast_total
+        end
+        set ang_up_total to 0
+        set ang_up_index to 0
+        while ang_up_index < ang_up_len
+            set ang_up_remaining_chars to ang_up_len - ang_up_index
+            set ang_up_remaining_bytes to max_bytes - ang_up_total
+            set ang_up_chunk_chars to ANG_UTF8_PREFLIGHT_CHUNK_CHARS
+            if ang_up_chunk_chars > ang_up_remaining_chars then
+                set ang_up_chunk_chars to ang_up_remaining_chars
+            end
+            if ang_up_remaining_bytes >= 0 then
+                set ang_up_budget_chars to math.floor(ang_up_remaining_bytes / 4)
+                if ang_up_budget_chars < 1 then
+                    set ang_up_budget_chars to 1
+                end
+                if ang_up_chunk_chars > ang_up_budget_chars then
+                    set ang_up_chunk_chars to ang_up_budget_chars
+                end
+            end
+            set ang_up_chunk to text.slice(value, ang_up_index, ang_up_chunk_chars)
+            set ang_up_bytes to nothing
+            try
+                set ang_up_bytes to bytes.from_text(ang_up_chunk)
+            catch problem
+                _ang_fail("text must be valid UTF-8")
+            end
+            if not is_list(ang_up_bytes) then
+                _ang_fail("text must be valid UTF-8")
+            end
+            set ang_up_total to ang_up_total + _ang_checked_length(ang_up_bytes, "text bytes")
+            if ang_up_total > max_bytes then
+                _ang_fail(overflow_reason)
+            end
+            set ang_up_index to ang_up_index + ang_up_chunk_chars
+        end
+        give back ang_up_total
+    end
+
+    to _ang_validate_utf8_limited(value, max_chars)
+        if not is_text(value) then
+            _ang_fail("text must be valid UTF-8")
+        end
+        _ang_utf8_preflight(value, max_chars, ANG_MAX_ENCODED_KEY_CHARS, "text must be valid UTF-8")
+        give back nothing
+    end
+
     to _ang_validate_utf8(value)
-        set ang_vu_bytes to nothing
-        try
-            set ang_vu_bytes to bytes.from_text(value)
-        catch problem
-            _ang_fail("text must be valid UTF-8")
+        set ang_vu_max to ANG_MAX_INPUT_CHARS
+        if is_text(value) and text.starts_with(value, "~") then
+            set ang_vu_max to ANG_MAX_ENCODED_KEY_CHARS
         end
-        if not is_list(ang_vu_bytes) then
-            _ang_fail("text must be valid UTF-8")
-        end
-        _ang_validate_utf8_bytes(ang_vu_bytes)
+        _ang_validate_utf8_limited(value, ang_vu_max)
         give back nothing
     end
 
@@ -551,11 +586,30 @@ module ai_ngram
     end
 
     to _ang_text_has_unsafe_bytes(value)
-        // Printable ASCII and CJK ideographs are stable safe scalars; this
-        // native fast path keeps large frequency tables linear and cheap.
+        if not is_text(value) then
+            _ang_fail("text must be text")
+        end
+        set ang_thub_len to _ang_checked_length(value, "text")
+        set ang_thub_max_chars to ANG_MAX_INPUT_CHARS
+        if text.starts_with(value, "~") then
+            set ang_thub_max_chars to ANG_MAX_ENCODED_KEY_CHARS
+        end
+        if ang_thub_len > ang_thub_max_chars then
+            _ang_fail("text must contain at most " + to_text(ang_thub_max_chars) + " characters")
+        end
+        // At four UTF-8 bytes per scalar, lengths at or below 500000 cannot
+        // exceed the 2,000,000-byte cap. Only longer values need chunked
+        // preflight before the safe fast path or a whole-text byte list.
+        if ang_thub_len > math.floor(ANG_MAX_ENCODED_KEY_CHARS / 4) then
+            _ang_utf8_preflight(value, ang_thub_max_chars, ANG_MAX_ENCODED_KEY_CHARS, "text must be valid UTF-8")
+        end
+        // Printable ASCII and CJK ideographs are stable safe scalars. Length
+        // caps above bound this scan; matching text needs no byte copy so large
+        // frequency tables stay linear and cheap.
         if regex.is_match(value, ANG_SAFE_KEY_FAST_PATTERN) then
             give back no
         end
+        // Non-fast-path text was already preflighted and byte-capped above.
         set ang_thub_bytes to nothing
         try
             set ang_thub_bytes to bytes.from_text(value)
@@ -568,6 +622,40 @@ module ai_ngram
         give back _ang_has_unsafe_key_bytes(ang_thub_bytes)
     end
 
+    to _ang_mode_text(value)
+        if not is_text(value) then
+            _ang_fail("mode must be text")
+        end
+        if _ang_checked_length(value, "mode") > ANG_MAX_OPTION_CHARS then
+            _ang_fail("mode must contain at most " + to_text(ANG_MAX_OPTION_CHARS) + " characters")
+        end
+        _ang_validate_utf8(value)
+        set ang_mt_value to nothing
+        try
+            set ang_mt_value to text.lowercase(text.trim(value))
+        catch problem
+            _ang_fail("mode could not be normalized")
+        end
+        if not is_text(ang_mt_value) then
+            _ang_fail("mode could not be normalized")
+        end
+        if _ang_checked_length(ang_mt_value, "mode") > ANG_MAX_OPTION_CHARS then
+            _ang_fail("mode must contain at most " + to_text(ANG_MAX_OPTION_CHARS) + " characters")
+        end
+        _ang_validate_utf8(ang_mt_value)
+        if ang_mt_value is "char" or ang_mt_value is "chars" or ang_mt_value is "character" or ang_mt_value is "characters" then
+            give back "char"
+        end
+        if ang_mt_value is "word" or ang_mt_value is "words" or ang_mt_value is "token" or ang_mt_value is "tokens" then
+            give back "word"
+        end
+        if ang_mt_value is "auto" or ang_mt_value is "" then
+            give back "auto"
+        end
+        _ang_fail("unknown ngram mode: " + ang_mt_value)
+        give back "auto"
+    end
+
     to _ang_check_options(options)
         if options is nothing then
             give back nothing
@@ -577,6 +665,9 @@ module ai_ngram
                 _ang_fail("options text must contain at most " + to_text(ANG_MAX_OPTION_CHARS) + " characters")
             end
             _ang_validate_utf8(options)
+            // Text options are a mode alias; validate the mode contract here
+            // so every helper shares the same fail-closed option behavior.
+            _ang_mode_text(options)
             give back nothing
         end
         if is_record(options) then
@@ -598,6 +689,83 @@ module ai_ngram
                 end
                 if not (ang_co_key is in ANG_OPTION_KEYS) then
                     _ang_fail("unknown option key: " + ang_co_key)
+                end
+            end
+            // Validate every option value up front. Helpers such as
+            // _ang_lower/_ang_separator can then never silently ignore a
+            // malformed value in another recognized option slot.
+            set ang_co_has_lowercase to "lowercase" is in ang_co_keys
+            set ang_co_has_lower to "lower" is in ang_co_keys
+            if ang_co_has_lowercase or ang_co_has_lower then
+                set ang_co_lower_seen to nothing
+                if ang_co_has_lowercase then
+                    set ang_co_lower_value to collections.field(options, "lowercase")
+                    if ang_co_lower_value is not yes and ang_co_lower_value is not no then
+                        _ang_fail("lowercase must be yes or no")
+                    end
+                    set ang_co_lower_seen to ang_co_lower_value
+                end
+                if ang_co_has_lower then
+                    set ang_co_lower_value to collections.field(options, "lower")
+                    if ang_co_lower_value is not yes and ang_co_lower_value is not no then
+                        _ang_fail("lowercase must be yes or no")
+                    end
+                    if ang_co_lower_seen is not nothing and ang_co_lower_seen is not ang_co_lower_value then
+                        _ang_fail("lowercase options conflict")
+                    end
+                    set ang_co_lower_seen to ang_co_lower_value
+                end
+            end
+            set ang_co_has_separator to "separator" is in ang_co_keys
+            set ang_co_has_joiner to "joiner" is in ang_co_keys
+            if ang_co_has_separator or ang_co_has_joiner then
+                set ang_co_separator_item to nothing
+                set ang_co_joiner_item to nothing
+                if ang_co_has_separator then
+                    set ang_co_separator_item to collections.field(options, "separator")
+                    if not is_text(ang_co_separator_item) then
+                        _ang_fail("separator must be text")
+                    end
+                    if _ang_checked_length(ang_co_separator_item, "separator") > ANG_MAX_SEPARATOR_CHARS then
+                        _ang_fail("separator must contain at most " + to_text(ANG_MAX_SEPARATOR_CHARS) + " characters")
+                    end
+                end
+                if ang_co_has_joiner then
+                    set ang_co_joiner_item to collections.field(options, "joiner")
+                    if not is_text(ang_co_joiner_item) then
+                        _ang_fail("separator must be text")
+                    end
+                    if _ang_checked_length(ang_co_joiner_item, "separator") > ANG_MAX_SEPARATOR_CHARS then
+                        _ang_fail("separator must contain at most " + to_text(ANG_MAX_SEPARATOR_CHARS) + " characters")
+                    end
+                end
+                if ang_co_has_separator and ang_co_has_joiner then
+                    if ang_co_separator_item is not ang_co_joiner_item then
+                        _ang_fail("separator options conflict")
+                    end
+                end
+                if ang_co_has_separator then
+                    _ang_validate_utf8(ang_co_separator_item)
+                end
+                if ang_co_has_joiner then
+                    _ang_validate_utf8(ang_co_joiner_item)
+                end
+            end
+            set ang_co_has_mode to "mode" is in ang_co_keys
+            set ang_co_has_by to "by" is in ang_co_keys
+            if ang_co_has_mode or ang_co_has_by then
+                set ang_co_mode_value to nothing
+                set ang_co_by_value to nothing
+                if ang_co_has_mode then
+                    set ang_co_mode_value to _ang_mode_text(collections.field(options, "mode"))
+                end
+                if ang_co_has_by then
+                    set ang_co_by_value to _ang_mode_text(collections.field(options, "by"))
+                end
+                if ang_co_has_mode and ang_co_has_by then
+                    if ang_co_mode_value is not ang_co_by_value then
+                        _ang_fail("mode options conflict")
+                    end
                 end
             end
             give back nothing
@@ -630,7 +798,6 @@ module ai_ngram
     end
 
     to _ang_lower(options)
-        _ang_check_options(options)
         give back _ang_bool_option(options, ["lowercase", "lower"], "lowercase", no)
     end
 
@@ -728,6 +895,15 @@ module ai_ngram
     end
 
     to _ang_hex_encode_bytes(byte_values)
+        if not is_list(byte_values) then
+            _ang_fail("bytes must be a list")
+        end
+        set ang_heb_count to _ang_checked_length(byte_values, "bytes")
+        set ang_heb_max_bytes to math.floor(ANG_MAX_ENCODED_KEY_CHARS / 2)
+        if ang_heb_count > ang_heb_max_bytes then
+            _ang_fail("bytes must contain at most " + to_text(ang_heb_max_bytes) + " values")
+        end
+        _ang_validate_utf8_bytes(byte_values)
         set ang_heb_parts to []
         for each ang_heb_byte in byte_values
             set ang_heb_high to math.floor(ang_heb_byte / 16)
@@ -738,6 +914,13 @@ module ai_ngram
     end
 
     to _ang_hex_encode_text(value)
+        if not is_text(value) then
+            _ang_fail("text must be text")
+        end
+        if _ang_checked_length(value, "text") > ANG_MAX_INPUT_CHARS then
+            _ang_fail("text must contain at most " + to_text(ANG_MAX_INPUT_CHARS) + " characters")
+        end
+        _ang_utf8_preflight(value, ANG_MAX_INPUT_CHARS, ANG_MAX_ENCODED_KEY_CHARS, "text must be valid UTF-8")
         set ang_he_bytes to nothing
         try
             set ang_he_bytes to bytes.from_text(value)
@@ -768,6 +951,8 @@ module ai_ngram
         if _ang_checked_length(value, "text") > ANG_MAX_ENCODED_KEY_CHARS then
             _ang_fail("text must contain at most " + to_text(ANG_MAX_ENCODED_KEY_CHARS) + " characters")
         end
+        set ang_hte_max_bytes to math.floor(ANG_MAX_ENCODED_KEY_CHARS / 2)
+        _ang_utf8_preflight(value, ANG_MAX_ENCODED_KEY_CHARS, ang_hte_max_bytes, "text must contain at most " + to_text(ang_hte_max_bytes) + " UTF-8 bytes")
         set ang_hte_bytes to nothing
         try
             set ang_hte_bytes to bytes.from_text(value)
@@ -777,7 +962,6 @@ module ai_ngram
         if not is_list(ang_hte_bytes) then
             _ang_fail("text must be valid UTF-8")
         end
-        set ang_hte_max_bytes to math.floor(ANG_MAX_ENCODED_KEY_CHARS / 2)
         if _ang_checked_length(ang_hte_bytes, "text bytes") > ang_hte_max_bytes then
             _ang_fail("text must contain at most " + to_text(ang_hte_max_bytes) + " UTF-8 bytes")
         end
@@ -812,32 +996,6 @@ module ai_ngram
             _ang_fail("text must be valid UTF-8")
         end
         give back ang_se_safe
-    end
-
-    to _ang_mode_text(value)
-        if not is_text(value) then
-            _ang_fail("mode must be text")
-        end
-        if _ang_checked_length(value, "mode") > ANG_MAX_OPTION_CHARS then
-            _ang_fail("mode must contain at most " + to_text(ANG_MAX_OPTION_CHARS) + " characters")
-        end
-        _ang_validate_utf8(value)
-        set ang_mt_value to lowercase(text.trim(value))
-        if _ang_checked_length(ang_mt_value, "mode") > ANG_MAX_OPTION_CHARS then
-            _ang_fail("mode must contain at most " + to_text(ANG_MAX_OPTION_CHARS) + " characters")
-        end
-        _ang_validate_utf8(ang_mt_value)
-        if ang_mt_value is "char" or ang_mt_value is "chars" or ang_mt_value is "character" or ang_mt_value is "characters" then
-            give back "char"
-        end
-        if ang_mt_value is "word" or ang_mt_value is "words" or ang_mt_value is "token" or ang_mt_value is "tokens" then
-            give back "word"
-        end
-        if ang_mt_value is "auto" or ang_mt_value is "" then
-            give back "auto"
-        end
-        _ang_fail("unknown ngram mode: " + ang_mt_value)
-        give back "auto"
     end
 
     to _ang_mode(options)
@@ -916,6 +1074,40 @@ module ai_ngram
         give back nothing
     end
 
+    to _ang_sat_safe_floor(value)
+        if not _ang_is_whole_number(value) or value < 0 then
+            _ang_fail("budget arithmetic requires non-negative whole numbers")
+        end
+        give back math.floor(value)
+    end
+
+    to _ang_saturating_add(left, right)
+        set ang_sa_left to _ang_sat_safe_floor(left)
+        set ang_sa_right to _ang_sat_safe_floor(right)
+        if ang_sa_left < 0 or ang_sa_right < 0 then
+            _ang_fail("budget arithmetic requires non-negative whole numbers")
+        end
+        if ang_sa_left > ANG_MAX_SAFE_INTEGER - ang_sa_right then
+            give back ANG_MAX_SAFE_INTEGER
+        end
+        give back ang_sa_left + ang_sa_right
+    end
+
+    to _ang_saturating_mul(left, right)
+        set ang_sm_left to _ang_sat_safe_floor(left)
+        set ang_sm_right to _ang_sat_safe_floor(right)
+        if ang_sm_left < 0 or ang_sm_right < 0 then
+            _ang_fail("budget arithmetic requires non-negative whole numbers")
+        end
+        if ang_sm_left is 0 or ang_sm_right is 0 then
+            give back 0
+        end
+        if ang_sm_left > math.floor(ANG_MAX_SAFE_INTEGER / ang_sm_right) then
+            give back ANG_MAX_SAFE_INTEGER
+        end
+        give back math.floor(ang_sm_left * ang_sm_right)
+    end
+
     to _ang_token_text(value, label)
         if not is_text(value) then
             _ang_fail(label + " must be text")
@@ -979,9 +1171,13 @@ module ai_ngram
         if ang_ttc_count > ANG_MAX_TOKENS then
             _ang_fail(label + " tokens must contain at most " + to_text(ANG_MAX_TOKENS) + " tokens")
         end
+        set ang_ttc_token_label to "tokens"
+        if label is "token output" then
+            set ang_ttc_token_label to "token"
+        end
         set ang_ttc_total to 0
         for each ang_ttc_item in tokens
-            set ang_ttc_token to _ang_token_text(ang_ttc_item, "tokens")
+            set ang_ttc_token to _ang_token_text(ang_ttc_item, ang_ttc_token_label)
             set ang_ttc_total to ang_ttc_total + _ang_checked_length(ang_ttc_token, "token")
             if ang_ttc_total > ANG_MAX_INPUT_CHARS then
                 _ang_fail(label + " tokens contain too many characters")
@@ -1015,7 +1211,15 @@ module ai_ngram
             if ang_lt_input_total > ANG_MAX_INPUT_CHARS then
                 _ang_fail("tokens contain too many characters")
             end
-            set ang_lt_lowered to lowercase(ang_lt_item)
+            set ang_lt_lowered to nothing
+            try
+                set ang_lt_lowered to text.lowercase(ang_lt_item)
+            catch problem
+                _ang_fail("tokens could not be lowercased")
+            end
+            if not is_text(ang_lt_lowered) then
+                _ang_fail("tokens could not be lowercased")
+            end
             _ang_validate_utf8(ang_lt_lowered)
             set ang_lt_len to _ang_checked_length(ang_lt_lowered, "token")
             if ang_lt_len > ANG_MAX_INPUT_CHARS then
@@ -1043,11 +1247,12 @@ module ai_ngram
         if ang_toc_total > ANG_MAX_TOKENS then
             _ang_fail("tokens must contain at most " + to_text(ANG_MAX_TOKENS) + " tokens")
         end
+        _ang_token_total_chars(tokens, "token output")
         set ang_toc_windows to ang_toc_total - ang_toc_size + 1
         if ang_toc_windows < 0 then
             set ang_toc_windows to 0
         end
-        set ang_toc_chars to ang_toc_windows * (ang_toc_size - 1) * ang_toc_sep
+        set ang_toc_chars to _ang_saturating_mul(_ang_saturating_mul(ang_toc_windows, ang_toc_size - 1), ang_toc_sep)
         set ang_toc_i to 0
         while ang_toc_i < ang_toc_total
             set ang_toc_token to tokens[ang_toc_i]
@@ -1061,7 +1266,6 @@ module ai_ngram
             if ang_toc_token_len > ANG_MAX_INPUT_CHARS then
                 _ang_fail("token is too long")
             end
-            _ang_validate_utf8(ang_toc_token)
             set ang_toc_start to ang_toc_i - ang_toc_size + 1
             if ang_toc_start < 0 then
                 set ang_toc_start to 0
@@ -1073,7 +1277,7 @@ module ai_ngram
             end
             if ang_toc_end >= ang_toc_start then
                 set ang_toc_coverage to ang_toc_end - ang_toc_start + 1
-                set ang_toc_chars to ang_toc_chars + ang_toc_token_len * ang_toc_coverage
+                set ang_toc_chars to _ang_saturating_add(ang_toc_chars, _ang_saturating_mul(ang_toc_token_len, ang_toc_coverage))
             end
             set ang_toc_i to ang_toc_i + 1
         end
@@ -1144,6 +1348,10 @@ module ai_ngram
         8206, 8207, 8232, 8238, 8288, 8303, 65279, 65279, 65520, 65531, 78896, 78911,
         113824, 113827, 119155, 119162, 917504, 917535, 917632, 917759, 918000, 921599
     ]
+    to _ang_control_codepoint_ranges()
+        give back ANG_GCB_CONTROL_RANGES
+    end
+
     // Unicode 18.0.0 GCB=Prepend ranges.
     constant ANG_GCB_PREPEND_RANGES to [
         1536, 1541, 1757, 1757, 1807, 1807, 2192, 2193, 2274, 2274, 3406, 3406,
@@ -1386,27 +1594,6 @@ module ai_ngram
         125136, 125142, 125252, 125258, 127995, 127999, 917536, 917631, 917760, 917999
     ]
 
-    to _ang_ranges_contains(ranges, cp)
-        if not _ang_is_whole_number(cp) then
-            give back no
-        end
-        set ang_rc_low to 0
-        set ang_rc_high to math.floor(length(ranges) / 2) - 1
-        while ang_rc_low <= ang_rc_high
-            set ang_rc_mid to math.floor((ang_rc_low + ang_rc_high) / 2)
-            set ang_rc_start to ranges[ang_rc_mid * 2]
-            set ang_rc_end to ranges[ang_rc_mid * 2 + 1]
-            if cp < ang_rc_start then
-                set ang_rc_high to ang_rc_mid - 1
-            else if cp > ang_rc_end then
-                set ang_rc_low to ang_rc_mid + 1
-            else
-                give back yes
-            end
-        end
-        give back no
-    end
-
     to _ang_is_regional_indicator(cp)
         give back _ang_ranges_contains(ANG_GCB_REGIONAL_INDICATOR_RANGES, cp)
     end
@@ -1533,7 +1720,31 @@ module ai_ngram
         if ang_gr_length is 0 then
             give back ang_gr_out
         end
-        set ang_gr_raw to regex.split(value, "")
+        set ang_gr_raw to nothing
+        try
+            set ang_gr_raw to regex.split(value, "")
+        catch problem
+            _ang_fail("text contains an invalid scalar value")
+        end
+        if not is_list(ang_gr_raw) then
+            _ang_fail("text contains an invalid scalar value")
+        end
+        // Fast path for pure CJK unified ideographs: every scalar has
+        // Grapheme_Cluster_Break=Other and can never combine with a neighbor,
+        // so each non-empty split token is its own cluster. This avoids the
+        // per-codepoint property cache walk for large CJK tables.
+        if regex.is_match(value, "\\A[\\u4E00-\\u9FFF]+\\z") then
+            set ang_gr_cjk_index to 0
+            set ang_gr_cjk_count to length(ang_gr_raw)
+            while ang_gr_cjk_index < ang_gr_cjk_count
+                set ang_gr_cjk_char to ang_gr_raw[ang_gr_cjk_index]
+                if ang_gr_cjk_char is not "" then
+                    append("ang_gr_out", ang_gr_cjk_char)
+                end
+                set ang_gr_cjk_index to ang_gr_cjk_index + 1
+            end
+            give back ang_gr_out
+        end
         // Fast path for ASCII: no combining marks, joiners, or regional
         // indicators can merge clusters; only CRLF pairs stay together.
         if not regex.is_match(value, "[^\\x00-\\x7F]") then
@@ -1562,7 +1773,15 @@ module ai_ngram
             give back ang_gr_out
         end
         set ang_gr_cps to []
-        set ang_gr_scan_bytes to bytes.from_text(value)
+        set ang_gr_scan_bytes to nothing
+        try
+            set ang_gr_scan_bytes to bytes.from_text(value)
+        catch problem
+            _ang_fail("text must be valid UTF-8")
+        end
+        if not is_list(ang_gr_scan_bytes) then
+            _ang_fail("text must be valid UTF-8")
+        end
         set ang_gr_scan_index to 0
         set ang_gr_scan_count to length(ang_gr_scan_bytes)
         while ang_gr_scan_index < ang_gr_scan_count
@@ -1605,7 +1824,15 @@ module ai_ngram
         if ang_gr_chars_count is not length(ang_gr_cps) then
             _ang_fail("text contains an invalid scalar value")
         end
-        if join(ang_gr_chars, "") is not value then
+        set ang_gr_join_ok to yes
+        try
+            if join(ang_gr_chars, "") is not value then
+                set ang_gr_join_ok to no
+            end
+        catch problem
+            set ang_gr_join_ok to no
+        end
+        if not ang_gr_join_ok then
             _ang_fail("text contains an invalid scalar value")
         end
         set ang_gr_class_cache to collections.defaultdict(nothing)
@@ -1774,7 +2001,16 @@ module ai_ngram
         set ang_cc_text to text_value
         if _ang_lower(options) then
             set ang_cc_text to _ang_require_text(text_value, "char_ngrams text")
-            set ang_cc_text to lowercase(ang_cc_text)
+            set ang_cc_lowered to nothing
+            try
+                set ang_cc_lowered to text.lowercase(ang_cc_text)
+            catch problem
+                _ang_fail("char_ngrams text could not be lowercased")
+            end
+            if not is_text(ang_cc_lowered) then
+                _ang_fail("char_ngrams text could not be lowercased")
+            end
+            set ang_cc_text to ang_cc_lowered
         end
         set ang_cc_clusters to _ang_graphemes_validated_label(ang_cc_text, "char_ngrams text")
         set ang_cc_scalar_count to length(ang_cc_text)
@@ -1803,10 +2039,18 @@ module ai_ngram
             end
             if ang_cc_calc_end >= ang_cc_calc_start then
                 set ang_cc_calc_cov to ang_cc_calc_end - ang_cc_calc_start + 1
-                set ang_cc_output_chars to ang_cc_output_chars + length(ang_cc_clusters[ang_cc_calc_index]) * ang_cc_calc_cov
-                if ang_cc_output_chars > ANG_MAX_OUTPUT_CHARS then
+                set ang_cc_cluster_chars to length(ang_cc_clusters[ang_cc_calc_index])
+                // Saturate-free exact accounting: both factors are bounded
+                // below the threshold before multiplying, so the product stays
+                // well within safe-integer precision.
+                if ang_cc_cluster_chars > ANG_MAX_OUTPUT_CHARS or ang_cc_calc_cov > ANG_MAX_OUTPUT_CHARS then
                     _ang_fail("char_ngrams output is too large")
                 end
+                set ang_cc_term to ang_cc_cluster_chars * ang_cc_calc_cov
+                if ang_cc_term > ANG_MAX_OUTPUT_CHARS - ang_cc_output_chars then
+                    _ang_fail("char_ngrams output is too large")
+                end
+                set ang_cc_output_chars to ang_cc_output_chars + ang_cc_term
             end
             set ang_cc_calc_index to ang_cc_calc_index + 1
         end
@@ -1899,7 +2143,16 @@ module ai_ngram
         if ang_skl_len is 0 then
             give back [""]
         end
-        give back text.split(value, separator)
+        set ang_skl_parts to nothing
+        try
+            set ang_skl_parts to text.split(value, separator)
+        catch problem
+            _ang_fail("key could not be split")
+        end
+        if not is_list(ang_skl_parts) then
+            _ang_fail("key could not be split")
+        end
+        give back ang_skl_parts
     end
 
     to _ang_decode_lower_hex_bytes(raw_bytes, start_index, hex_length)
@@ -1953,7 +2206,7 @@ module ai_ngram
         if ang_htt_len > ANG_MAX_ENCODED_KEY_CHARS then
             _ang_fail("encoded key hex must contain at most " + to_text(ANG_MAX_ENCODED_KEY_CHARS) + " characters")
         end
-        _ang_validate_utf8(hex_value)
+        _ang_validate_utf8_limited(hex_value, ANG_MAX_ENCODED_KEY_CHARS)
         if ang_htt_len % 2 is not 0 then
             give back nothing
         end
@@ -2046,6 +2299,10 @@ module ai_ngram
     to _ang_part_separator_overlap_budgeted(part, separator, work, enforce)
         // Linear overlap scan charged deterministically to the canonical
         // work budget before any byte scanning occurs.
+        set work to _ang_checked_whole_count(work, "canonical work")
+        if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {overlap: no, exceeded: yes, work: work}
+        end
         if not is_text(part) or not is_text(separator) then
             give back {overlap: no, exceeded: no, work: work}
         end
@@ -2054,9 +2311,12 @@ module ai_ngram
         if ang_psob_sep_len > ANG_MAX_SEPARATOR_CHARS or ang_psob_part_len > ANG_MAX_ENCODED_KEY_CHARS then
             give back {overlap: no, exceeded: no, work: work}
         end
-        set ang_psob_cost to (ang_psob_part_len + ang_psob_sep_len) * 4
+        // Charge the exact worst-case native scan multiplicity before any
+        // substring/boundary scan: contains can cost part_len * sep_len and the
+        // two KMP passes each cost part_len + sep_len.
+        set ang_psob_cost to ang_psob_part_len * ang_psob_sep_len + (ang_psob_part_len + ang_psob_sep_len) * 2 + 1
         set ang_psob_work to work + ang_psob_cost
-        if enforce and ang_psob_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+        if ang_psob_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
             give back {overlap: no, exceeded: yes, work: ang_psob_work}
         end
         if ang_psob_sep_len is 0 or ang_psob_part_len is 0 then
@@ -2067,6 +2327,16 @@ module ai_ngram
         end
         // A one-character separator has no proper non-empty boundary overlap.
         if ang_psob_sep_len is 1 then
+            give back {overlap: no, exceeded: no, work: ang_psob_work}
+        end
+        set ang_psob_preflight_ok to yes
+        try
+            _ang_utf8_preflight(part, ANG_MAX_ENCODED_KEY_CHARS, ANG_MAX_ENCODED_KEY_CHARS, "text must be valid UTF-8")
+            _ang_utf8_preflight(separator, ANG_MAX_SEPARATOR_CHARS, ANG_MAX_ENCODED_KEY_CHARS, "text must be valid UTF-8")
+        catch problem
+            set ang_psob_preflight_ok to no
+        end
+        if not ang_psob_preflight_ok then
             give back {overlap: no, exceeded: no, work: ang_psob_work}
         end
         set ang_psob_part_bytes to nothing
@@ -2099,14 +2369,47 @@ module ai_ngram
         // A non-structural part must be encoded when it contains the separator
         // or overlaps either join boundary: ending with a non-empty prefix of
         // the separator, or starting with a non-empty suffix of it.
-        set ang_pso_res to _ang_part_separator_overlap_budgeted(part, separator, 0, no)
+        set ang_pso_res to _ang_part_separator_overlap_budgeted(part, separator, 0, yes)
+        if ang_pso_res.exceeded then
+            _ang_fail("canonical candidate exceeds work budget")
+        end
         if ang_pso_res.overlap then
             give back yes
         end
         give back no
     end
 
+    to _ang_separator_allows_marker(separator)
+        // A non-structural composed key marks its first part with "~e<hex>"
+        // when the separator is safe text that cannot be swallowed by the
+        // leading hex capture (so it must not begin with a hex digit and must
+        // not itself be a one-character hex-alphabet separator).
+        if not is_text(separator) then
+            give back no
+        end
+        set ang_sam_len to length(separator)
+        if ang_sam_len < 1 or ang_sam_len > ANG_MAX_SEPARATOR_CHARS then
+            give back no
+        end
+        _ang_validate_utf8(separator)
+        if _ang_has_unsafe_key_char(separator) then
+            give back no
+        end
+        set ang_sam_first to text.slice(separator, 0, 1)
+        if text.index_of(ANG_HEX_DIGITS, ang_sam_first) is not nothing then
+            give back no
+        end
+        if ang_sam_len is 1 and text.index_of(ANG_HEX_ALPHABET, separator) is not nothing then
+            give back no
+        end
+        give back yes
+    end
+
     to _ang_decoded_part_is_canonical_budgeted(text_value, separator, structural, work, enforce)
+        set work to _ang_checked_whole_count(work, "canonical work")
+        if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {ok: no, exceeded: yes, work: work}
+        end
         if not is_text(text_value) then
             give back {ok: no, exceeded: no, work: work}
         end
@@ -2137,7 +2440,10 @@ module ai_ngram
     end
 
     to _ang_decoded_part_is_canonical(text_value, separator, structural)
-        set ang_dpi_res to _ang_decoded_part_is_canonical_budgeted(text_value, separator, structural, 0, no)
+        set ang_dpi_res to _ang_decoded_part_is_canonical_budgeted(text_value, separator, structural, 0, yes)
+        if ang_dpi_res.exceeded then
+            _ang_fail("canonical candidate exceeds work budget")
+        end
         give back ang_dpi_res.ok
     end
 
@@ -2160,6 +2466,16 @@ module ai_ngram
     to _ang_encoded_part_is_canonical_budgeted(part, separator, structural, work, enforce)
         // "~e<hex>" is canonical only when the decoded text must be encoded:
         // empty, reserved/unsafe/prefix, or (non-structural) contains separator.
+        set work to _ang_checked_whole_count(work, "canonical work")
+        if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {ok: no, exceeded: yes, work: work}
+        end
+        if is_text(part) then
+            set work to _ang_saturating_add(work, _ang_saturating_add(_ang_checked_length(part, "encoded key part"), 1))
+            if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+                give back {ok: no, exceeded: yes, work: work}
+            end
+        end
         set ang_epcb_text to _ang_canonical_encoded_part_text(part)
         if ang_epcb_text is nothing then
             give back {ok: no, exceeded: no, work: work}
@@ -2168,82 +2484,128 @@ module ai_ngram
     end
 
     to _ang_encoded_part_is_canonical(part, separator, structural)
-        set ang_epc_res to _ang_encoded_part_is_canonical_budgeted(part, separator, structural, 0, no)
+        set ang_epc_res to _ang_encoded_part_is_canonical_budgeted(part, separator, structural, 0, yes)
+        if ang_epc_res.exceeded then
+            _ang_fail("canonical candidate exceeds work budget")
+        end
         give back ang_epc_res.ok
     end
 
-    to _ang_is_canonical_structural_key(value)
+    to _ang_is_canonical_structural_key_budgeted(value, work)
+        set work to _ang_checked_whole_count(work, "canonical work")
+        if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {ok: no, exceeded: yes, work: work}
+        end
         if not is_text(value) then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        set ang_icsb_len to _ang_checked_length(value, "key")
+        if ang_icsb_len < 4 or ang_icsb_len > ANG_MAX_ENCODED_KEY_CHARS or not text.starts_with(value, "~m") then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        // Charge UTF-8 validation before copying/scanning the candidate.
+        set work to _ang_saturating_add(work, _ang_saturating_add(ang_icsb_len, 1))
+        if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {ok: no, exceeded: yes, work: work}
+        end
+        _ang_validate_utf8(value)
+        set work to _ang_saturating_add(work, _ang_saturating_add(ang_icsb_len, 1))
+        if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {ok: no, exceeded: yes, work: work}
+        end
+        set ang_icsb_colon to text.index_of(value, ":")
+        if ang_icsb_colon is nothing then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        if ang_icsb_colon <= 2 then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        set ang_icsb_count_text to text.slice(value, 2, ang_icsb_colon - 2)
+        if not regex.is_match(ang_icsb_count_text, "\\A[0-9]+\\z") then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        set ang_icsb_rest_len to ang_icsb_len - ang_icsb_colon - 1
+        if ang_icsb_rest_len < 1 then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        set ang_icsb_rest to text.slice(value, ang_icsb_colon + 1, ang_icsb_rest_len)
+        // Charge separator counting and split allocation before both run.
+        set work to _ang_saturating_add(work, _ang_saturating_add(ang_icsb_rest_len, 1))
+        if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {ok: no, exceeded: yes, work: work}
+        end
+        if text.count(ang_icsb_rest, ",") + 1 > ANG_MAX_N then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        set work to _ang_saturating_add(work, _ang_saturating_mul(ang_icsb_rest_len, 2))
+        if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {ok: no, exceeded: yes, work: work}
+        end
+        set ang_icsb_parts to text.split(ang_icsb_rest, ",")
+        if to_text(length(ang_icsb_parts)) is not ang_icsb_count_text then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        if length(ang_icsb_parts) > ANG_MAX_N then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        for each ang_icsb_part in ang_icsb_parts
+            if not is_text(ang_icsb_part) or ang_icsb_part is "" then
+                give back {ok: no, exceeded: no, work: work}
+            end
+            set ang_icsb_part_len to _ang_checked_length(ang_icsb_part, "key part")
+            // Charge all per-part scans, regexes, hex decode and re-encode.
+            set work to _ang_saturating_add(work, _ang_saturating_add(_ang_saturating_mul(ang_icsb_part_len, 10), 16))
+            if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+                give back {ok: no, exceeded: yes, work: work}
+            end
+            set ang_icsb_pcolon to text.index_of(ang_icsb_part, ":")
+            if ang_icsb_pcolon is nothing then
+                give back {ok: no, exceeded: no, work: work}
+            end
+            if ang_icsb_pcolon <= 0 then
+                give back {ok: no, exceeded: no, work: work}
+            end
+            set ang_icsb_pdigits to text.slice(ang_icsb_part, 0, ang_icsb_pcolon)
+            if text.starts_with(ang_icsb_pdigits, "0") then
+                give back {ok: no, exceeded: no, work: work}
+            end
+            if not regex.is_match(ang_icsb_pdigits, "\\A[0-9]+\\z") then
+                give back {ok: no, exceeded: no, work: work}
+            end
+            set ang_icsb_phex to text.slice(ang_icsb_part, ang_icsb_pcolon + 1, ang_icsb_part_len - ang_icsb_pcolon - 1)
+            if ang_icsb_phex is "" or length(ang_icsb_phex) % 2 is not 0 then
+                give back {ok: no, exceeded: no, work: work}
+            end
+            if not regex.is_match(ang_icsb_phex, "\\A[0-9a-f]+\\z") then
+                give back {ok: no, exceeded: no, work: work}
+            end
+            set ang_icsb_ptext to _ang_hex_token_text(ang_icsb_phex)
+            if ang_icsb_ptext is nothing or ang_icsb_ptext is "" then
+                give back {ok: no, exceeded: no, work: work}
+            end
+            if _ang_hex_text_encoded(ang_icsb_ptext) is not ang_icsb_phex then
+                give back {ok: no, exceeded: no, work: work}
+            end
+            if to_text(length(ang_icsb_ptext)) is not ang_icsb_pdigits then
+                give back {ok: no, exceeded: no, work: work}
+            end
+        end
+        give back {ok: yes, exceeded: no, work: work}
+    end
+
+    to _ang_is_canonical_structural_key(value)
+        set ang_icsb_res to _ang_is_canonical_structural_key_budgeted(value, 0)
+        if ang_icsb_res.exceeded then
             give back no
         end
-        set ang_ics_len to _ang_checked_length(value, "key")
-        if ang_ics_len < 4 or not text.starts_with(value, "~m") then
-            give back no
-        end
-        set ang_ics_colon to text.index_of(value, ":")
-        if ang_ics_colon is nothing then
-            give back no
-        end
-        if ang_ics_colon <= 2 then
-            give back no
-        end
-        set ang_ics_count_text to text.slice(value, 2, ang_ics_colon - 2)
-        if not regex.is_match(ang_ics_count_text, "\\A[0-9]+\\z") then
-            give back no
-        end
-        set ang_ics_rest_len to ang_ics_len - ang_ics_colon - 1
-        if ang_ics_rest_len < 1 then
-            give back no
-        end
-        set ang_ics_rest to text.slice(value, ang_ics_colon + 1, ang_ics_rest_len)
-        set ang_ics_parts to _ang_split_key_literal(ang_ics_rest, ",")
-        if to_text(length(ang_ics_parts)) is not ang_ics_count_text then
-            give back no
-        end
-        if length(ang_ics_parts) > ANG_MAX_N then
-            give back no
-        end
-        for each ang_ics_part in ang_ics_parts
-            if not is_text(ang_ics_part) or ang_ics_part is "" then
-                give back no
-            end
-            set ang_ics_pcolon to text.index_of(ang_ics_part, ":")
-            if ang_ics_pcolon is nothing then
-                give back no
-            end
-            if ang_ics_pcolon <= 0 then
-                give back no
-            end
-            set ang_ics_pdigits to text.slice(ang_ics_part, 0, ang_ics_pcolon)
-            if text.starts_with(ang_ics_pdigits, "0") then
-                give back no
-            end
-            if not regex.is_match(ang_ics_pdigits, "\\A[0-9]+\\z") then
-                give back no
-            end
-            set ang_ics_part_len to length(ang_ics_part)
-            set ang_ics_phex to text.slice(ang_ics_part, ang_ics_pcolon + 1, ang_ics_part_len - ang_ics_pcolon - 1)
-            if ang_ics_phex is "" or length(ang_ics_phex) % 2 is not 0 then
-                give back no
-            end
-            if not regex.is_match(ang_ics_phex, "\\A[0-9a-f]+\\z") then
-                give back no
-            end
-            set ang_ics_ptext to _ang_hex_token_text(ang_ics_phex)
-            if ang_ics_ptext is nothing or ang_ics_ptext is "" then
-                give back no
-            end
-            if _ang_hex_text_encoded(ang_ics_ptext) is not ang_ics_phex then
-                give back no
-            end
-            if to_text(length(ang_ics_ptext)) is not ang_ics_pdigits then
-                give back no
-            end
-        end
-        give back yes
+        give back ang_icsb_res.ok
     end
 
     to _ang_canonical_rest_with_sep_budgeted(value, hex_end, separator, work, enforce)
+        set work to _ang_checked_whole_count(work, "canonical work")
+        if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {ok: no, exceeded: yes, work: work}
+        end
         set ang_ccws_len to _ang_checked_length(value, "key")
         if not is_text(separator) then
             give back {ok: no, exceeded: no, work: work}
@@ -2269,17 +2631,24 @@ module ai_ngram
             give back {ok: no, exceeded: no, work: work}
         end
         set ang_ccws_rest to text.slice(value, hex_end + ang_ccws_sep_len, ang_ccws_rest_len)
-        if text.starts_with(ang_ccws_rest, "_") then
-            give back {ok: no, exceeded: no, work: work}
-        end
-        if text.starts_with(ang_ccws_rest, separator) then
-            give back {ok: no, exceeded: no, work: work}
-        end
-        set ang_ccws_parts to text.split(ang_ccws_rest, separator)
-        set ang_ccws_work to work + ang_ccws_rest_len + ang_ccws_sep_len * length(ang_ccws_parts)
-        if enforce and ang_ccws_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+        // Charge prefix scans, separator counting, and the native split before
+        // any of them execute. Count parts first so a repeated one-character
+        // separator cannot allocate an unbounded split list.
+        set ang_ccws_work to work + ang_ccws_rest_len * ang_ccws_sep_len + ang_ccws_rest_len + ang_ccws_sep_len * 2 + 1
+        if ang_ccws_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
             give back {ok: no, exceeded: yes, work: ang_ccws_work}
         end
+        if text.starts_with(ang_ccws_rest, "_") then
+            give back {ok: no, exceeded: no, work: ang_ccws_work}
+        end
+        if text.starts_with(ang_ccws_rest, separator) then
+            give back {ok: no, exceeded: no, work: ang_ccws_work}
+        end
+        if text.count(ang_ccws_rest, separator) + 1 > ANG_MAX_N then
+            give back {ok: no, exceeded: no, work: ang_ccws_work}
+        end
+        set ang_ccws_parts to text.split(ang_ccws_rest, separator)
+        set ang_ccws_work to ang_ccws_work + ang_ccws_sep_len * length(ang_ccws_parts)
         for each ang_ccws_part in ang_ccws_parts
             if not is_text(ang_ccws_part) or ang_ccws_part is "" then
                 give back {ok: no, exceeded: no, work: ang_ccws_work}
@@ -2317,11 +2686,18 @@ module ai_ngram
     end
 
     to _ang_canonical_rest_with_sep(value, hex_end, separator)
-        set ang_ccws_res to _ang_canonical_rest_with_sep_budgeted(value, hex_end, separator, 0, no)
+        set ang_ccws_res to _ang_canonical_rest_with_sep_budgeted(value, hex_end, separator, 0, yes)
+        if ang_ccws_res.exceeded then
+            _ang_fail("canonical candidate exceeds work budget")
+        end
         give back ang_ccws_res.ok
     end
 
     to _ang_canonical_composed_with_sep_decoded_budgeted(value, first_decoded, hex_end, separator, structural, work, enforce)
+        set work to _ang_checked_whole_count(work, "canonical work")
+        if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {ok: no, exceeded: yes, work: work}
+        end
         if not is_text(value) then
             give back {ok: no, exceeded: no, work: work}
         end
@@ -2339,13 +2715,20 @@ module ai_ngram
             give back {ok: no, exceeded: yes, work: ang_ccwdb_work}
         end
         if not ang_ccwdb_first_res.ok then
-            give back {ok: no, exceeded: no, work: ang_ccwdb_work}
+            // In marker form the first plain-safe part is always encoded so
+            // plain keys containing the separator cannot be ambiguous.
+            if not is_text(first_decoded) or not _ang_separator_allows_marker(separator) then
+                give back {ok: no, exceeded: no, work: ang_ccwdb_work}
+            end
         end
         give back _ang_canonical_rest_with_sep_budgeted(value, hex_end, separator, ang_ccwdb_work, enforce)
     end
 
     to _ang_canonical_composed_with_sep_decoded(value, first_decoded, hex_end, separator, structural)
-        set ang_ccwd_res to _ang_canonical_composed_with_sep_decoded_budgeted(value, first_decoded, hex_end, separator, structural, 0, no)
+        set ang_ccwd_res to _ang_canonical_composed_with_sep_decoded_budgeted(value, first_decoded, hex_end, separator, structural, 0, yes)
+        if ang_ccwd_res.exceeded then
+            _ang_fail("canonical candidate exceeds work budget")
+        end
         give back ang_ccwd_res.ok
     end
 
@@ -2354,6 +2737,9 @@ module ai_ngram
             give back no
         end
         set ang_ccws_len to _ang_checked_length(value, "key")
+        if _ang_saturating_add(_ang_saturating_mul(ang_ccws_len, 4), 1) > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            _ang_fail("canonical candidate exceeds work budget")
+        end
         if not _ang_is_whole_number(hex_end) or hex_end < 2 or hex_end > ang_ccws_len then
             give back no
         end
@@ -2365,19 +2751,27 @@ module ai_ngram
         give back _ang_canonical_composed_with_sep_decoded(value, ang_ccws_first_decoded, hex_end, separator, structural)
     end
 
-    to _ang_is_canonical_encoded_key(value, separator)
+    to _ang_is_canonical_encoded_key_budgeted(value, separator, work)
+        set work to _ang_checked_whole_count(work, "canonical work")
+        if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {ok: no, exceeded: yes, work: work}
+        end
         if not is_text(value) then
-            give back no
+            give back {ok: no, exceeded: no, work: work}
         end
         set ang_ice_len to _ang_checked_length(value, "key")
         if ang_ice_len > ANG_MAX_ENCODED_KEY_CHARS then
-            give back no
+            give back {ok: no, exceeded: no, work: work}
+        end
+        set ang_ice_work to work + ang_ice_len * 4 + 1
+        if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {ok: no, exceeded: yes, work: ang_ice_work}
         end
         if text.starts_with(value, "_") then
-            give back no
+            give back {ok: no, exceeded: no, work: ang_ice_work}
         end
         if _ang_is_reserved_key(value) then
-            give back no
+            give back {ok: no, exceeded: no, work: ang_ice_work}
         end
         if not text.starts_with(value, "~") then
             set ang_ice_plain_ok to yes
@@ -2390,12 +2784,22 @@ module ai_ngram
                 set ang_ice_plain_ok to no
             end
             if not ang_ice_plain_ok then
-                give back no
+                give back {ok: no, exceeded: no, work: ang_ice_work}
             end
-            give back yes
+            if _ang_separator_allows_marker(separator) then
+                set ang_ice_plain_ov to _ang_part_separator_overlap_budgeted(value, separator, ang_ice_work, yes)
+                set ang_ice_work to ang_ice_plain_ov.work
+                if ang_ice_plain_ov.exceeded then
+                    give back {ok: no, exceeded: yes, work: ang_ice_work}
+                end
+                if ang_ice_plain_ov.overlap then
+                    give back {ok: no, exceeded: no, work: ang_ice_work}
+                end
+            end
+            give back {ok: yes, exceeded: no, work: ang_ice_work}
         end
         if not text.starts_with(value, "~e") and not text.starts_with(value, "~m") then
-            give back no
+            give back {ok: no, exceeded: no, work: ang_ice_work}
         end
         set ang_ice_utf8_ok to yes
         try
@@ -2404,142 +2808,346 @@ module ai_ngram
             set ang_ice_utf8_ok to no
         end
         if not ang_ice_utf8_ok then
-            give back no
+            give back {ok: no, exceeded: no, work: ang_ice_work}
         end
         if text.starts_with(value, "~m") then
-            give back _ang_is_canonical_structural_key(value)
+            set ang_ice_struct_res to _ang_is_canonical_structural_key_budgeted(value, ang_ice_work)
+            if ang_ice_struct_res.exceeded then
+                give back {ok: no, exceeded: yes, work: ang_ice_struct_res.work}
+            end
+            give back {ok: ang_ice_struct_res.ok, exceeded: no, work: ang_ice_struct_res.work}
         end
         if ang_ice_len is 2 then
-            give back yes
+            give back {ok: yes, exceeded: no, work: ang_ice_work}
         end
         // Scan the leading lowercase hex run with one native regex capture.
         set ang_ice_hex to regex.capture(value, "\\A~e([0-9a-f]*)", 1)
         if not is_text(ang_ice_hex) then
-            give back no
+            give back {ok: no, exceeded: no, work: ang_ice_work}
         end
         set ang_ice_hex_end to 2 + length(ang_ice_hex)
-        // Decode/re-encode the leading hex part exactly once per key.
-        set ang_ice_first_part to text.slice(value, 0, ang_ice_hex_end)
-        set ang_ice_text to _ang_canonical_encoded_part_text(ang_ice_first_part)
-        if ang_ice_text is nothing then
-            give back no
-        end
+        // A whole-key encoded part may be canonical even when an explicit
+        // separator is supplied (its decoded text must require encoding or
+        // contain that separator).
         if ang_ice_hex_end is ang_ice_len then
-            if ang_ice_text is "" then
-                give back yes
-            end
-            if text.starts_with(ang_ice_text, "~") or text.starts_with(ang_ice_text, "_") then
-                give back yes
-            end
-            if _ang_is_reserved_key(ang_ice_text) then
-                give back yes
-            end
-            if _ang_text_has_unsafe_bytes(ang_ice_text) then
-                give back yes
-            end
-            if is_text(separator) then
-                if separator is not "" and text.contains(ang_ice_text, separator) then
-                    give back yes
+            set ang_ice_single_part to text.slice(value, 0, ang_ice_hex_end)
+            set ang_ice_single_text to _ang_canonical_encoded_part_text(ang_ice_single_part)
+            if ang_ice_single_text is not nothing then
+                if ang_ice_single_text is "" then
+                    give back {ok: yes, exceeded: no, work: ang_ice_work}
+                end
+                if text.starts_with(ang_ice_single_text, "~") or text.starts_with(ang_ice_single_text, "_") then
+                    give back {ok: yes, exceeded: no, work: ang_ice_work}
+                end
+                if _ang_is_reserved_key(ang_ice_single_text) then
+                    give back {ok: yes, exceeded: no, work: ang_ice_work}
+                end
+                if _ang_text_has_unsafe_bytes(ang_ice_single_text) then
+                    give back {ok: yes, exceeded: no, work: ang_ice_work}
+                end
+                if is_text(separator) then
+                    if separator is not "" then
+                        set ang_ice_single_contains_cost to _ang_checked_length(ang_ice_single_text, "decoded key part") * _ang_checked_length(separator, "separator") + 1
+                        set ang_ice_work to _ang_saturating_add(ang_ice_work, ang_ice_single_contains_cost)
+                        if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+                            give back {ok: no, exceeded: yes, work: ang_ice_work}
+                        end
+                        if text.contains(ang_ice_single_text, separator) then
+                            give back {ok: yes, exceeded: no, work: ang_ice_work}
+                        end
+                    end
                 end
             end
-            // Plain safe text has a literal canonical key, so any "~e<hex>"
-            // alias for it is non-canonical and must be rejected.
-            give back no
+            // The whole key is one encoded part whose decoded text is plain
+            // safe; an encoded envelope here is non-canonical and cannot be
+            // reinterpreted as an inferred composed key.
+            give back {ok: no, exceeded: no, work: ang_ice_work}
+        end
+        if separator is not nothing and not is_text(separator) then
+            give back {ok: no, exceeded: no, work: ang_ice_work}
+        end
+        if is_text(separator) and separator is not "" then
+            set ang_ice_sep_len_x to _ang_checked_length(separator, "separator")
+            if ang_ice_sep_len_x < 1 or ang_ice_sep_len_x > ANG_MAX_SEPARATOR_CHARS then
+                give back {ok: no, exceeded: no, work: ang_ice_work}
+            end
+            set ang_ice_work to _ang_saturating_add(ang_ice_work, _ang_saturating_add(ang_ice_sep_len_x, 1))
+            if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+                give back {ok: no, exceeded: yes, work: ang_ice_work}
+            end
+            set ang_ice_sep_hex_run to regex.capture(separator, "\\A([0-9a-f]*)", 1)
+            set ang_ice_sep_hex_len to 0
+            if is_text(ang_ice_sep_hex_run) then
+                set ang_ice_sep_hex_len to length(ang_ice_sep_hex_run)
+            end
+            if ang_ice_sep_hex_len < ang_ice_sep_len_x then
+                // The separator contains a non-hex character; the greedy hex
+                // run ends at that character inside the separator, so the
+                // actual encoded-part boundary lies earlier by the separator's
+                // leading hex prefix length.
+                set ang_ice_boundary to ang_ice_hex_end - ang_ice_sep_hex_len
+                if ang_ice_boundary >= 2 and (ang_ice_boundary - 2) % 2 is 0 and ang_ice_boundary + ang_ice_sep_len_x <= ang_ice_len then
+                    if text.slice(value, ang_ice_boundary, ang_ice_sep_len_x) is separator then
+                        set ang_ice_first_part to text.slice(value, 0, ang_ice_boundary)
+                        set ang_ice_text to _ang_canonical_encoded_part_text(ang_ice_first_part)
+                        if ang_ice_text is not nothing then
+                            set ang_ice_sup_res to _ang_canonical_composed_with_sep_decoded_budgeted(value, ang_ice_text, ang_ice_boundary, separator, no, ang_ice_work, yes)
+                            if ang_ice_sup_res.exceeded then
+                                give back {ok: no, exceeded: yes, work: ang_ice_sup_res.work}
+                            end
+                            if ang_ice_sup_res.ok then
+                                give back {ok: yes, exceeded: no, work: ang_ice_sup_res.work}
+                            end
+                            set ang_ice_work to ang_ice_sup_res.work
+                        end
+                    end
+                end
+                give back {ok: no, exceeded: no, work: ang_ice_work}
+            end
+            // All-hex separator: try every even hex boundary where the
+            // separator occurs before the greedy run ends.
+            set ang_ice_boundary to 2
+            set ang_ice_boundary_max to ang_ice_len - ang_ice_sep_len_x - 1
+            if ang_ice_boundary_max > ang_ice_hex_end then
+                set ang_ice_boundary_max to ang_ice_hex_end
+            end
+            while ang_ice_boundary <= ang_ice_boundary_max
+                set ang_ice_work to _ang_saturating_add(ang_ice_work, _ang_saturating_add(ang_ice_sep_len_x, 4))
+                if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+                    give back {ok: no, exceeded: yes, work: ang_ice_work}
+                end
+                if text.slice(value, ang_ice_boundary, ang_ice_sep_len_x) is separator then
+                    set ang_ice_first_part to text.slice(value, 0, ang_ice_boundary)
+                    set ang_ice_text to _ang_canonical_encoded_part_text(ang_ice_first_part)
+                    if ang_ice_text is not nothing then
+                        set ang_ice_sup_res to _ang_canonical_composed_with_sep_decoded_budgeted(value, ang_ice_text, ang_ice_boundary, separator, no, ang_ice_work, yes)
+                        set ang_ice_work to ang_ice_sup_res.work
+                        if ang_ice_sup_res.exceeded then
+                            give back {ok: no, exceeded: yes, work: ang_ice_work}
+                        end
+                        if ang_ice_sup_res.ok then
+                            give back {ok: yes, exceeded: no, work: ang_ice_work}
+                        end
+                    end
+                end
+                set ang_ice_boundary to ang_ice_boundary + 2
+            end
+            give back {ok: no, exceeded: no, work: ang_ice_work}
         end
         if separator is not nothing then
-            set ang_ice_sup_res to _ang_canonical_composed_with_sep_decoded_budgeted(value, ang_ice_text, ang_ice_hex_end, separator, no, 0, yes)
-            if ang_ice_sup_res.exceeded then
-                give back no
-            end
-            give back ang_ice_sup_res.ok
+            // Empty explicit separator: only whole-key single parts can be
+            // canonical (already checked above).
+            give back {ok: no, exceeded: no, work: ang_ice_work}
         end
-        set ang_ice_prefix_base to no
-        if ang_ice_text is "" then
-            set ang_ice_prefix_base to yes
-        else if text.starts_with(ang_ice_text, "~") or text.starts_with(ang_ice_text, "_") then
-            set ang_ice_prefix_base to yes
-        else if _ang_is_reserved_key(ang_ice_text) then
-            set ang_ice_prefix_base to yes
-        else if _ang_text_has_unsafe_bytes(ang_ice_text) then
-            set ang_ice_prefix_base to yes
-        end
-        // Any unsafe byte in the trailing literal text makes every candidate
-        // separator/part invalid; reject once without rescanning per length.
-        set ang_ice_tail_len to ang_ice_len - ang_ice_hex_end
-        set ang_ice_tail to text.slice(value, ang_ice_hex_end, ang_ice_tail_len)
-        if _ang_text_has_unsafe_bytes(ang_ice_tail) then
-            give back no
-        end
+        // Inferred separator parsing. Try the maximal hex boundary and earlier
+        // even hex boundaries that could begin a hex-leading separator whose
+        // leading hex prefix was swallowed by the greedy capture.
+        set ang_ice_hex_len_val to ang_ice_hex_end - 2
         // An empty leading encoded part followed immediately by an ASCII
         // letter (for example "~escaped") is ambiguous with an invalid encoded
         // scalar run and is not accepted as an inferred-separator key. Keys
         // with an explicit supplied separator remain unambiguous.
-        if ang_ice_text is "" then
+        if ang_ice_hex_len_val is 0 then
             set ang_ice_next_char to text.slice(value, ang_ice_hex_end, 1)
             if regex.is_match(ang_ice_next_char, "\\A[A-Za-z]\\z") then
-                give back no
+                give back {ok: no, exceeded: no, work: ang_ice_work}
             end
         end
-        set ang_ice_sep_len to 1
-        set ang_ice_max_sep to ang_ice_len - ang_ice_hex_end - 1
-        if ang_ice_max_sep > ANG_MAX_SEPARATOR_CHARS then
-            set ang_ice_max_sep to ANG_MAX_SEPARATOR_CHARS
+        set ang_ice_max_m to ang_ice_hex_len_val
+        if ang_ice_max_m > ANG_MAX_SEPARATOR_CHARS - 1 then
+            set ang_ice_max_m to ANG_MAX_SEPARATOR_CHARS - 1
         end
-        set ang_ice_work to 0
-        while ang_ice_sep_len <= ang_ice_max_sep
-            set ang_ice_sep to text.slice(value, ang_ice_hex_end, ang_ice_sep_len)
-            if ang_ice_sep_len is 1 and text.index_of(ANG_HEX_ALPHABET, ang_ice_sep) is not nothing then
-                set ang_ice_sep_len to ang_ice_sep_len + 1
-            else
-                // Bound total candidate analysis work so adversarial long keys
-                // cannot force repeated scans across up to 1024 separator
-                // prefixes; fail closed if the deterministic budget is spent.
-                set ang_ice_work to ang_ice_work + _ang_checked_length(ang_ice_text, "decoded key part") + (ang_ice_len - ang_ice_hex_end - ang_ice_sep_len)
+        set ang_ice_m to 0
+        while ang_ice_m <= ang_ice_max_m
+            set ang_ice_boundary to ang_ice_hex_end - ang_ice_m
+            if ang_ice_boundary >= 2 and (ang_ice_boundary - 2) % 2 is 0 then
+                set ang_ice_work to _ang_saturating_add(ang_ice_work, _ang_saturating_add(_ang_saturating_mul(ang_ice_boundary, 3), 8))
                 if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
-                    give back no
+                    give back {ok: no, exceeded: yes, work: ang_ice_work}
                 end
-                set ang_ice_prefix_ok to ang_ice_prefix_base
-                if not ang_ice_prefix_ok then
-                    if text.contains(ang_ice_text, ang_ice_sep) then
-                        set ang_ice_prefix_ok to yes
-                    else
-                        // Candidate separators are nested prefixes of the tail;
-                        // once one is absent from the decoded text no longer
-                        // candidate can match it either.
-                        give back no
+                set ang_ice_first_part to text.slice(value, 0, ang_ice_boundary)
+                set ang_ice_text to _ang_canonical_encoded_part_text(ang_ice_first_part)
+                // Do not backtrack into the greedy hex run merely to create
+                // an empty first part; that would accept malformed encodings
+                // such as "~e6<html>" as empty + inferred separator.
+                if ang_ice_text is "" and ang_ice_boundary < ang_ice_hex_end then
+                    set ang_ice_text to nothing
+                end
+                if ang_ice_text is not nothing then
+                    set ang_ice_prefix_base to no
+                    if ang_ice_text is "" then
+                        set ang_ice_prefix_base to yes
+                    else if text.starts_with(ang_ice_text, "~") or text.starts_with(ang_ice_text, "_") then
+                        set ang_ice_prefix_base to yes
+                    else if _ang_is_reserved_key(ang_ice_text) then
+                        set ang_ice_prefix_base to yes
+                    else if _ang_text_has_unsafe_bytes(ang_ice_text) then
+                        set ang_ice_prefix_base to yes
+                    end
+                    set ang_ice_decoded_len to _ang_checked_length(ang_ice_text, "decoded key part")
+                    set ang_ice_tail_len to ang_ice_len - ang_ice_boundary
+                    set ang_ice_max_l to ang_ice_len - ang_ice_boundary - 1
+                    if ang_ice_max_l > ANG_MAX_SEPARATOR_CHARS then
+                        set ang_ice_max_l to ANG_MAX_SEPARATOR_CHARS
+                    end
+                    set ang_ice_l to 1
+                    if ang_ice_m > 0 then
+                        set ang_ice_l to ang_ice_m + 1
+                    end
+                    set ang_ice_prefix_dead to no
+                    while ang_ice_l <= ang_ice_max_l and not ang_ice_prefix_dead
+                        set ang_ice_work to _ang_saturating_add(ang_ice_work, _ang_saturating_add(_ang_saturating_add(ang_ice_l, ang_ice_tail_len), 1))
+                        if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+                            give back {ok: no, exceeded: yes, work: ang_ice_work}
+                        end
+                        set ang_ice_sep to text.slice(value, ang_ice_boundary, ang_ice_l)
+                        if ang_ice_l is 1 and text.index_of(ANG_HEX_ALPHABET, ang_ice_sep) is not nothing then
+                            set ang_ice_l to ang_ice_l + 1
+                        else
+                            set ang_ice_prefix_ok to ang_ice_prefix_base
+                            if not ang_ice_prefix_ok then
+                                set ang_ice_work to _ang_saturating_add(ang_ice_work, _ang_saturating_add(_ang_saturating_mul(ang_ice_decoded_len, ang_ice_l), ang_ice_l + 1))
+                                if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+                                    give back {ok: no, exceeded: yes, work: ang_ice_work}
+                                end
+                                if text.contains(ang_ice_text, ang_ice_sep) then
+                                    set ang_ice_prefix_ok to yes
+                                else if _ang_separator_allows_marker(ang_ice_sep) then
+                                    set ang_ice_prefix_ok to yes
+                                else
+                                    set ang_ice_prefix_dead to yes
+                                end
+                            end
+                            if ang_ice_prefix_ok and not ang_ice_prefix_dead then
+                                set ang_ice_rest_res to _ang_canonical_rest_with_sep_budgeted(value, ang_ice_boundary, ang_ice_sep, ang_ice_work, yes)
+                                set ang_ice_work to ang_ice_rest_res.work
+                                if ang_ice_rest_res.exceeded then
+                                    give back {ok: no, exceeded: yes, work: ang_ice_work}
+                                end
+                                if ang_ice_rest_res.ok then
+                                    give back {ok: yes, exceeded: no, work: ang_ice_work}
+                                end
+                                if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+                                    give back {ok: no, exceeded: yes, work: ang_ice_work}
+                                end
+                            end
+                            set ang_ice_l to ang_ice_l + 1
+                        end
                     end
                 end
-                if ang_ice_prefix_ok then
-                    set ang_ice_rest_res to _ang_canonical_rest_with_sep_budgeted(value, ang_ice_hex_end, ang_ice_sep, ang_ice_work, yes)
-                    set ang_ice_work to ang_ice_rest_res.work
-                    if ang_ice_rest_res.exceeded then
-                        give back no
-                    end
-                    if ang_ice_rest_res.ok then
-                        give back yes
-                    end
-                    if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
-                        give back no
-                    end
-                end
-                set ang_ice_sep_len to ang_ice_sep_len + 1
             end
+            set ang_ice_m to ang_ice_m + 1
         end
-        give back no
+        // All-hex inferred separators do not contain a non-hex anchor inside
+        // the greedy run, so probe even hex boundaries for a matching prefix.
+        set ang_ice_boundary to 2
+        while ang_ice_boundary <= ang_ice_hex_end
+            set ang_ice_all_hex_max_l to ang_ice_hex_end - ang_ice_boundary
+            if ang_ice_hex_end is ang_ice_len then
+                set ang_ice_all_hex_max_l to ang_ice_len - ang_ice_boundary - 1
+            end
+            if ang_ice_all_hex_max_l > ANG_MAX_SEPARATOR_CHARS then
+                set ang_ice_all_hex_max_l to ANG_MAX_SEPARATOR_CHARS
+            end
+            if ang_ice_all_hex_max_l >= 2 then
+                set ang_ice_work to _ang_saturating_add(ang_ice_work, _ang_saturating_add(_ang_saturating_mul(ang_ice_boundary, 3), 8))
+                if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+                    give back {ok: no, exceeded: yes, work: ang_ice_work}
+                end
+                set ang_ice_first_part to text.slice(value, 0, ang_ice_boundary)
+                set ang_ice_text to _ang_canonical_encoded_part_text(ang_ice_first_part)
+                if ang_ice_text is "" and ang_ice_boundary < ang_ice_hex_end then
+                    set ang_ice_text to nothing
+                end
+                if ang_ice_text is not nothing then
+                    set ang_ice_prefix_base to no
+                    if ang_ice_text is "" then
+                        set ang_ice_prefix_base to yes
+                    else if text.starts_with(ang_ice_text, "~") or text.starts_with(ang_ice_text, "_") then
+                        set ang_ice_prefix_base to yes
+                    else if _ang_is_reserved_key(ang_ice_text) then
+                        set ang_ice_prefix_base to yes
+                    else if _ang_text_has_unsafe_bytes(ang_ice_text) then
+                        set ang_ice_prefix_base to yes
+                    end
+                    set ang_ice_decoded_len to _ang_checked_length(ang_ice_text, "decoded key part")
+                    set ang_ice_tail_len to ang_ice_len - ang_ice_boundary
+                    set ang_ice_l to 2
+                    set ang_ice_prefix_dead to no
+                    while ang_ice_l <= ang_ice_all_hex_max_l and not ang_ice_prefix_dead
+                        set ang_ice_work to _ang_saturating_add(ang_ice_work, _ang_saturating_add(_ang_saturating_add(ang_ice_l, ang_ice_tail_len), 1))
+                        if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+                            give back {ok: no, exceeded: yes, work: ang_ice_work}
+                        end
+                        set ang_ice_sep to text.slice(value, ang_ice_boundary, ang_ice_l)
+                        set ang_ice_prefix_ok to ang_ice_prefix_base
+                        if not ang_ice_prefix_ok then
+                            set ang_ice_work to _ang_saturating_add(ang_ice_work, _ang_saturating_add(_ang_saturating_mul(ang_ice_decoded_len, ang_ice_l), ang_ice_l + 1))
+                            if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+                                give back {ok: no, exceeded: yes, work: ang_ice_work}
+                            end
+                            if text.contains(ang_ice_text, ang_ice_sep) then
+                                set ang_ice_prefix_ok to yes
+                            else if _ang_separator_allows_marker(ang_ice_sep) then
+                                set ang_ice_prefix_ok to yes
+                            else
+                                set ang_ice_prefix_dead to yes
+                            end
+                        end
+                        if ang_ice_prefix_ok and not ang_ice_prefix_dead then
+                            set ang_ice_rest_res to _ang_canonical_rest_with_sep_budgeted(value, ang_ice_boundary, ang_ice_sep, ang_ice_work, yes)
+                            set ang_ice_work to ang_ice_rest_res.work
+                            if ang_ice_rest_res.exceeded then
+                                give back {ok: no, exceeded: yes, work: ang_ice_work}
+                            end
+                            if ang_ice_rest_res.ok then
+                                give back {ok: yes, exceeded: no, work: ang_ice_work}
+                            end
+                            if ang_ice_work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+                                give back {ok: no, exceeded: yes, work: ang_ice_work}
+                            end
+                        end
+                        set ang_ice_l to ang_ice_l + 1
+                    end
+                end
+            end
+            set ang_ice_boundary to ang_ice_boundary + 2
+        end
+        give back {ok: no, exceeded: no, work: ang_ice_work}
     end
 
-    to _ang_is_sanitized_key_shape(value, separator)
-        if not is_text(value) then
+    to _ang_is_canonical_encoded_key(value, separator)
+        set ang_ice_res to _ang_is_canonical_encoded_key_budgeted(value, separator, 0)
+        if ang_ice_res.exceeded then
             give back no
+        end
+        give back ang_ice_res.ok
+    end
+
+    to _ang_is_sanitized_key_shape_budgeted(value, separator, work)
+        set work to _ang_checked_whole_count(work, "canonical work")
+        if work > ANG_MAX_CANONICAL_CANDIDATE_WORK then
+            give back {ok: no, exceeded: yes, work: work}
+        end
+        if not is_text(value) then
+            give back {ok: no, exceeded: no, work: work}
         end
         set ang_isks_len to _ang_checked_length(value, "key")
         if ang_isks_len < 2 then
-            give back no
+            give back {ok: no, exceeded: no, work: work}
         end
         if not text.starts_with(value, "~") then
+            give back {ok: no, exceeded: no, work: work}
+        end
+        give back _ang_is_canonical_encoded_key_budgeted(value, separator, work)
+    end
+
+    to _ang_is_sanitized_key_shape(value, separator)
+        set ang_isks_res to _ang_is_sanitized_key_shape_budgeted(value, separator, 0)
+        if ang_isks_res.exceeded then
             give back no
         end
-        give back _ang_is_canonical_encoded_key(value, separator)
+        give back ang_isks_res.ok
     end
 
     to _ang_sanitize_key_part(part, separator, structural)
@@ -2660,6 +3268,35 @@ module ai_ngram
         end
         if _ang_text_has_unsafe_bytes(value) then
             give back "~e" + _ang_hex_text(value)
+        end
+        if _ang_separator_allows_marker(separator) then
+            if _ang_part_separator_overlap(value, separator) then
+                set ang_sck_split to text.split(value, separator)
+                if length(ang_sck_split) > 1 then
+                    set ang_sck_parts to []
+                    set ang_sck_index to 0
+                    set ang_sck_valid to yes
+                    for each ang_sck_part in ang_sck_split
+                        if ang_sck_part is "" then
+                            set ang_sck_valid to no
+                        else
+                            set ang_sck_clean to _ang_sanitize_key_part(ang_sck_part, separator, no)
+                            if ang_sck_index is 0 and not text.starts_with(ang_sck_clean, "~") then
+                                set ang_sck_clean to "~e" + _ang_hex_text(ang_sck_clean)
+                            end
+                            append("ang_sck_parts", ang_sck_clean)
+                            set ang_sck_index to ang_sck_index + 1
+                        end
+                    end
+                    if ang_sck_valid then
+                        set ang_sck_candidate to join(ang_sck_parts, separator)
+                        if _ang_is_canonical_encoded_key(ang_sck_candidate, separator) then
+                            give back ang_sck_candidate
+                        end
+                    end
+                end
+                give back "~e" + _ang_hex_text(value)
+            end
         end
         give back value
     end
@@ -2823,10 +3460,10 @@ module ai_ngram
         if structural then
             set ang_ckb_header to "~m" + to_text(ang_ckb_size) + ":"
             set ang_ckb_header_chars to _ang_checked_length(ang_ckb_header, "key header")
-            set ang_ckb_total_chars to ang_ckb_windows * (ang_ckb_header_chars + ang_ckb_size - 1)
+            set ang_ckb_total_chars to _ang_saturating_mul(ang_ckb_windows, _ang_saturating_add(ang_ckb_header_chars, ang_ckb_size - 1))
         else if ang_ckb_size > 1 and ang_ckb_sep > 0 then
             _ang_check_sep_budget(ang_ckb_size, ang_ckb_sep, label)
-            set ang_ckb_total_chars to ang_ckb_windows * (ang_ckb_size - 1) * ang_ckb_sep
+            set ang_ckb_total_chars to _ang_saturating_mul(_ang_saturating_mul(ang_ckb_windows, ang_ckb_size - 1), ang_ckb_sep)
         end
         set ang_ckb_max_start to ang_ckb_total - ang_ckb_size
         set ang_ckb_index to 0
@@ -2845,7 +3482,7 @@ module ai_ngram
             if ang_ckb_end >= ang_ckb_start then
                 set ang_ckb_coverage to ang_ckb_end - ang_ckb_start + 1
                 set ang_ckb_part_chars to _ang_checked_length(parts[ang_ckb_index], "token key part")
-                set ang_ckb_total_chars to ang_ckb_total_chars + ang_ckb_part_chars * ang_ckb_coverage
+                set ang_ckb_total_chars to _ang_saturating_add(ang_ckb_total_chars, _ang_saturating_mul(ang_ckb_part_chars, ang_ckb_coverage))
                 if ang_ckb_total_chars > ANG_MAX_OUTPUT_CHARS then
                     _ang_fail(label + " output is too large")
                 end
@@ -2915,6 +3552,10 @@ module ai_ngram
         else
             set ang_kw_parts to []
             set ang_kw_joined_len to 0
+            set ang_kw_marker to no
+            if ang_kw_size > 1 and _ang_separator_allows_marker(separator) then
+                set ang_kw_marker to yes
+            end
             set ang_kw_offset to 0
             while ang_kw_offset < ang_kw_size
                 set ang_kw_raw_part to parts[ang_kw_start + ang_kw_offset]
@@ -2922,6 +3563,9 @@ module ai_ngram
                     _ang_fail("key parts must be text")
                 end
                 set ang_kw_part to _ang_sanitize_key_part(ang_kw_raw_part, separator, no)
+                if ang_kw_marker and ang_kw_offset is 0 and not text.starts_with(ang_kw_part, "~") then
+                    set ang_kw_part to "~e" + _ang_hex_text(ang_kw_part)
+                end
                 set ang_kw_part_len to _ang_checked_length(ang_kw_part, "key part")
                 if ang_kw_offset > 0 then
                     set ang_kw_joined_len to ang_kw_joined_len + ang_kw_sep_len
@@ -2970,7 +3614,7 @@ module ai_ngram
             _ang_fail("counter key must not start with reserved prefixes")
         end
         if text.starts_with(key, "~") then
-            if not _ang_is_sanitized_key_shape(key) then
+            if not _ang_is_sanitized_key_shape(key, nothing) then
                 _ang_fail("counter key must not start with reserved prefixes")
             end
         end
@@ -3021,12 +3665,13 @@ module ai_ngram
         end
         set ang_ck_total_chars to 0
         set ang_ck_sortable to []
+        set ang_ck_canonical_work to 0
         set ang_ck_index to 0
         for each ang_ck_key in keys
             if not is_text(ang_ck_key) then
                 _ang_fail("keys must be text")
             end
-            set ang_ck_key_len to length(ang_ck_key)
+            set ang_ck_key_len to _ang_checked_length(ang_ck_key, "key")
             if ang_ck_key_len is 0 then
                 _ang_fail("keys must not be empty")
             end
@@ -3046,7 +3691,9 @@ module ai_ngram
                 _ang_fail("keys must not start with reserved prefixes")
             end
             if text.starts_with(ang_ck_key, "~") then
-                if not _ang_is_sanitized_key_shape(ang_ck_key) then
+                set ang_ck_shape_res to _ang_is_sanitized_key_shape_budgeted(ang_ck_key, nothing, ang_ck_canonical_work)
+                set ang_ck_canonical_work to ang_ck_shape_res.work
+                if ang_ck_shape_res.exceeded or not ang_ck_shape_res.ok then
                     _ang_fail("keys must not start with reserved prefixes")
                 end
             end
@@ -3137,30 +3784,95 @@ module ai_ngram
         give back _ang_count_keys(ang_ctn_keys)
     end
 
-    to _ang_count_raw_ngrams(grams)
-        if not is_list(grams) then
-            _ang_fail("ngram_frequencies grams must be a list")
+    to _ang_count_sanitized_keys(keys)
+        // Group canonical keys in first-appearance order. This seam is
+        // directly reachable by module callers, so enforce the same key
+        // invariants and aggregate work/character budgets as the public path.
+        if not is_list(keys) then
+            _ang_fail("keys must be a list")
         end
-        set ang_cr_keys to []
-        set ang_cr_total to _ang_checked_length(grams, "ngrams")
-        if ang_cr_total > ANG_MAX_OUTPUT_GRAMS then
-            _ang_fail("ngram_frequencies would produce too many n-grams")
+        set ang_csk_total to _ang_checked_length(keys, "keys")
+        if ang_csk_total > ANG_MAX_OUTPUT_GRAMS then
+            _ang_fail("keys must contain at most " + to_text(ANG_MAX_OUTPUT_GRAMS) + " keys")
         end
-        set ang_cr_key_chars to 0
-        for each ang_cr_gram in grams
-            set ang_cr_key to _ang_key_raw(_ang_token_text(ang_cr_gram, "grams"))
-            set ang_cr_key_chars to ang_cr_key_chars + _ang_checked_length(ang_cr_key, "key")
-            if ang_cr_key_chars > ANG_MAX_OUTPUT_CHARS then
-                _ang_fail("ngram_frequencies output is too large")
+        set ang_csk_sortable to []
+        set ang_csk_index to 0
+        set ang_csk_total_chars to 0
+        set ang_csk_canonical_work to 0
+        for each ang_csk_key in keys
+            if not is_text(ang_csk_key) then
+                _ang_fail("keys must be text")
             end
-            append("ang_cr_keys", ang_cr_key)
+            set ang_csk_key_len to _ang_checked_length(ang_csk_key, "key")
+            if ang_csk_key_len is 0 then
+                _ang_fail("keys must not be empty")
+            end
+            if text.starts_with(ang_csk_key, "~") then
+                if ang_csk_key_len > ANG_MAX_ENCODED_KEY_CHARS then
+                    _ang_fail("key is too long")
+                end
+            else if ang_csk_key_len > ANG_MAX_INPUT_CHARS then
+                _ang_fail("key is too long")
+            end
+            if _ang_is_reserved_key(ang_csk_key) then
+                _ang_fail("keys must not be reserved")
+            end
+            if text.starts_with(ang_csk_key, "_") then
+                _ang_fail("keys must not start with reserved prefixes")
+            end
+            if text.starts_with(ang_csk_key, "~") then
+                set ang_csk_shape_res to _ang_is_sanitized_key_shape_budgeted(ang_csk_key, nothing, ang_csk_canonical_work)
+                set ang_csk_canonical_work to ang_csk_shape_res.work
+                if ang_csk_shape_res.exceeded or not ang_csk_shape_res.ok then
+                    _ang_fail("keys must not start with reserved prefixes")
+                end
+            end
+            if _ang_text_has_unsafe_bytes(ang_csk_key) then
+                _ang_fail("keys must not contain unsafe characters")
+            end
+            set ang_csk_total_chars to ang_csk_total_chars + ang_csk_key_len
+            if ang_csk_total_chars > ANG_MAX_OUTPUT_CHARS then
+                _ang_fail("keys are too large")
+            end
+            append("ang_csk_sortable", {key: ang_csk_key, first: ang_csk_index})
+            set ang_csk_index to ang_csk_index + 1
         end
-        give back _ang_count_keys(ang_cr_keys)
+        set ang_csk_sorted to sort(ang_csk_sortable, "key")
+        set ang_csk_groups to []
+        set ang_csk_have to no
+        set ang_csk_cur_key to ""
+        set ang_csk_cur_count to 0
+        set ang_csk_cur_first to 0
+        for each ang_csk_item in ang_csk_sorted
+            if ang_csk_have and ang_csk_item.key is ang_csk_cur_key then
+                set ang_csk_cur_count to ang_csk_cur_count + 1
+                if ang_csk_item.first < ang_csk_cur_first then
+                    set ang_csk_cur_first to ang_csk_item.first
+                end
+            else
+                if ang_csk_have then
+                    append("ang_csk_groups", {key: ang_csk_cur_key, count: ang_csk_cur_count, first: ang_csk_cur_first})
+                end
+                set ang_csk_have to yes
+                set ang_csk_cur_key to ang_csk_item.key
+                set ang_csk_cur_count to 1
+                set ang_csk_cur_first to ang_csk_item.first
+            end
+        end
+        if ang_csk_have then
+            append("ang_csk_groups", {key: ang_csk_cur_key, count: ang_csk_cur_count, first: ang_csk_cur_first})
+        end
+        set ang_csk_ordered to sort(ang_csk_groups, "first")
+        set ang_csk_entries to []
+        for each ang_csk_group in ang_csk_ordered
+            append("ang_csk_entries", [ang_csk_group.key, ang_csk_group.count])
+        end
+        give back {entries: ang_csk_entries}
     end
 
     to _ang_count_raw_ngrams_trusted(grams)
-        // Reachable trusted alias validates independently without redundant
-        // UTF-8 passes over each already-created n-gram key.
+        // Reachable trusted alias validates every raw gram and sanitizes it
+        // through the same key encoder before canonical key validation.
         if not is_list(grams) then
             _ang_fail("ngram_frequencies grams must be a list")
         end
@@ -3188,7 +3900,7 @@ module ai_ngram
             end
             append("ang_crt_keys", ang_crt_key)
         end
-        give back _ang_count_keys(ang_crt_keys)
+        give back _ang_count_sanitized_keys(ang_crt_keys)
     end
 
     to _ang_counter_result_impl(counter, trusted)
@@ -3214,6 +3926,7 @@ module ai_ngram
         set ang_cres_counts to []
         set ang_cres_pairs to []
         set ang_cres_name_chars to 0
+        set ang_cres_canonical_work to 0
         for each ang_cres_entry in ang_cres_entries
             if not is_list(ang_cres_entry) or _ang_checked_length(ang_cres_entry, "counter entry") is not 2 then
                 _ang_fail("counter entries must be pairs")
@@ -3226,7 +3939,11 @@ module ai_ngram
             if ang_cres_name_len is 0 then
                 _ang_fail("counter entry names must not be empty")
             end
-            if ang_cres_name_len > ANG_MAX_INPUT_CHARS then
+            if text.starts_with(ang_cres_name, "~") then
+                if ang_cres_name_len > ANG_MAX_ENCODED_KEY_CHARS then
+                    _ang_fail("counter entry name is too long")
+                end
+            else if ang_cres_name_len > ANG_MAX_INPUT_CHARS then
                 _ang_fail("counter entry name is too long")
             end
             set ang_cres_name_chars to ang_cres_name_chars + ang_cres_name_len
@@ -3251,10 +3968,9 @@ module ai_ngram
                 if trusted is not yes then
                     _ang_fail("counter entry names must not start with reserved prefixes")
                 end
-                if not _ang_is_sanitized_key_shape(ang_cres_name) then
-                    _ang_fail("counter entry names must not start with reserved prefixes")
-                end
-                if not _ang_is_canonical_encoded_key(ang_cres_name) then
+                set ang_cres_shape_res to _ang_is_sanitized_key_shape_budgeted(ang_cres_name, nothing, ang_cres_canonical_work)
+                set ang_cres_canonical_work to ang_cres_shape_res.work
+                if ang_cres_shape_res.exceeded or not ang_cres_shape_res.ok then
                     _ang_fail("counter entry names must not start with reserved prefixes")
                 end
             end
