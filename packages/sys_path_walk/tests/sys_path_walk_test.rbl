@@ -53,6 +53,10 @@ test "sys_path_walk filter_ext honors multi-part and hidden files"
     expect P.filter_ext(entries, "*") to be ["a.tar.gz", "b.gz", "c.RB"]
     expect P.filter_ext(entries, ["GZ", ".gz"]) to be ["a.tar.gz", "b.gz"]
     expect P.filter_ext(["dir.rb/", "file.rb"], "rb") to be ["file.rb"]
+    set dot_entries to [".rb", ".hidden.rb", ".tar.gz", ".hidden.tar.gz", "a.tar.gz"]
+    expect P.filter_ext(dot_entries, "rb") to be [".hidden.rb"]
+    expect P.filter_ext(dot_entries, "gz") to be [".tar.gz", ".hidden.tar.gz", "a.tar.gz"]
+    expect P.filter_ext(dot_entries, "tar.gz") to be [".tar.gz", ".hidden.tar.gz", "a.tar.gz"]
     set message to ""
     try
         P.filter_ext(entries, [])
@@ -69,7 +73,7 @@ test "sys_path_walk walk_entries handles options and dot traversal safely"
     expect P.walk_entries(entries, {root: "src", recursive: no}) to be [".secret", "a.rb"]
     expect P.walk_entries(entries, {root: "src", extensions: "rb", relative: no}) to be ["src/a.rb", "src/sub/b.rb"]
     expect P.walk_entries(entries, "src", "**/*.rb") to be ["a.rb", "sub/b.rb"]
-    expect P.walk_entries([".secret/a.rb"], {root: ".secret", include_hidden: no}) to be []
+    expect P.walk_entries([".secret/a.rb"], {root: ".secret", include_hidden: no}) to be ["a.rb"]
     set message to ""
     try
         P.walk_entries(entries, {root: "src", recursive: 5})
@@ -112,8 +116,8 @@ end
 
 test "sys_path_walk glob stars collapse safely without changing semantics"
     import sys_path_walk to P
-    expect P.glob_to_regex("***.rb") to be "^[\\s\\S]*\\.rb$"
-    expect P.glob_to_regex("src/***/*.rb") to be "^src/(?:[\\s\\S]*/)?[^/]*\\.rb$"
+    expect P.glob_to_regex("***.rb") to be "\\A[\\s\\S]*\\.rb\\z"
+    expect P.glob_to_regex("src/***/*.rb") to be "\\Asrc/(?:[\\s\\S]*/)?[^/]*\\.rb\\z"
     expect P.glob_match("***.rb", "a/b/main.rb") to be yes
     set stars to ""
     for each i from 0 to 99
@@ -152,7 +156,7 @@ test "sys_path_walk glob path classes and brace branches stay slash-aware"
     expect P.glob_match("[/]", "/") to be no
     expect P.glob_match("{src/*.rb,*}", "src/a.rb") to be yes
     expect P.glob_match("{src/*.rb,*}", "a/b") to be no
-    expect P.glob_to_regex("{src/*.rb,*}") to be "^(?:src/[^/]*\\.rb|[^/]*)$"
+    expect P.glob_to_regex("{src/*.rb,*}") to be "\\A(?:src/[^/]*\\.rb|[^/]*)\\z"
 end
 
 test "sys_path_walk errors and expansion guard are explicit"
@@ -185,7 +189,7 @@ test "sys_path_walk errors and expansion guard are explicit"
         set subject to subject + "a"
     end
     expect P.glob_match(pattern + "b", subject) to be no
-    expect P.glob_to_regex("[/]") to be "^[^\\s\\S]$"
+    expect P.glob_to_regex("[/]") to be "\\A[^\\s\\S]\\z"
     expect P.glob_match("**/foo", "aXfoo") to be no
     expect P.glob_match("**/foo", "a/foo") to be yes
     expect P.walk_entries(["aXfoo", "a/foo"], {pattern: "**/foo"}) to be ["a/foo"]

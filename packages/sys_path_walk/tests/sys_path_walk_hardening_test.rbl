@@ -101,6 +101,14 @@ test "malformed classes and unclosed braces parse linearly"
     expect sys_path_walk.is_glob_pattern(braces) to be no
     expect sys_path_walk.glob_match(braces, braces) to be yes
     expect sys_path_walk.walk_entries([braces], {pattern: braces}) to be [braces]
+    // Unclosed comma braces stay literal instead of becoming alternatives.
+    expect sys_path_walk.is_glob_pattern("{a,b") to be no
+    expect sys_path_walk.glob_match("{a,b", "{a,b") to be yes
+    expect sys_path_walk.glob_match("{a,b", "{a") to be no
+    expect sys_path_walk.glob_match("{a,b", "{b") to be no
+    expect sys_path_walk.glob_match("*.{rb,txt", "foo.txt") to be no
+    expect sys_path_walk.glob_match("*.{rb,txt", "foo.{rb,txt") to be yes
+    expect sys_path_walk.walk_entries(["foo.txt", "foo.{rb,txt"], {pattern: "*.{rb,txt"}) to be ["foo.{rb,txt"]
 end
 test "normalize_path handles deep canceling stacks without quadratic copying"
     import sys_path_walk
@@ -208,16 +216,16 @@ end
 test "slash-only path classes compile to a never-matching regex"
     import sys_path_walk
     import regex
-    expect sys_path_walk.glob_to_regex("[/]") to be "^[^\\s\\S]$"
-    expect sys_path_walk.glob_to_regex("[//]") to be "^[^\\s\\S]$"
-    expect sys_path_walk.glob_to_regex("[/-/]") to be "^[^\\s\\S]$"
+    expect sys_path_walk.glob_to_regex("[/]") to be "\\A[^\\s\\S]\\z"
+    expect sys_path_walk.glob_to_regex("[//]") to be "\\A[^\\s\\S]\\z"
+    expect sys_path_walk.glob_to_regex("[/-/]") to be "\\A[^\\s\\S]\\z"
     expect text.contains(sys_path_walk.glob_to_regex("[/]"), "--/") to be no
     expect regex.is_match("/", sys_path_walk.glob_to_regex("[/]")) to be no
     expect regex.is_match("a", sys_path_walk.glob_to_regex("[/]")) to be no
     expect sys_path_walk.glob_match("[/]", "/") to be no
     expect sys_path_walk.glob_match("[//]", "/") to be no
     expect sys_path_walk.glob_match("[/-/]", "/") to be no
-    expect sys_path_walk.glob_to_regex("src/[a/]b") to be "^src/[a/--/]b$"
+    expect sys_path_walk.glob_to_regex("src/[a/]b") to be "\\Asrc/[a]b\\z"
     expect regex.is_match("src/ab", sys_path_walk.glob_to_regex("src/[a/]b")) to be yes
     expect regex.is_match("src//b", sys_path_walk.glob_to_regex("src/[a/]b")) to be no
 end
@@ -241,7 +249,7 @@ test "globstar directory boundaries hold in greedy and mixed NFA paths"
     expect sys_path_walk.walk_entries(["a/x", "a/b", "a"], {pattern: "a/**/"}) to be []
     expect sys_path_walk.walk_entries(["a/x", "a/b", "a"], {pattern: "a/**/*"}) to be ["a/b", "a/x"]
 end
-test "hostile glob_to_regex output stays linear in the regex consumer"
+test "linear-only glob_to_regex preserves wide legacy caps for linear engines"
     import sys_path_walk
     import regex
     set pattern to ""
@@ -253,7 +261,16 @@ test "hostile glob_to_regex output stays linear in the regex consumer"
     for each i from 0 to 1999
         set subject to subject + "a"
     end
-    set expression to sys_path_walk.glob_to_regex(pattern)
+    // General export rejects multi-wildcard backtracking hazards.
+    set message to ""
+    try
+        sys_path_walk.glob_to_regex(pattern)
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "sys_path_walk: compiled glob regex exceeds the 8 wildcard token limit") to be yes
+    // The explicit linear-engine-only API preserves the wider contract.
+    set expression to sys_path_walk.glob_to_regex_linear(pattern)
     expect regex.is_match(subject, expression) to be no
     expect regex.is_match(subject + "b", expression) to be yes
     expect sys_path_walk.glob_match(pattern, subject) to be no
@@ -267,7 +284,7 @@ test "hostile glob_to_regex output stays linear in the regex consumer"
         set path_subject to path_subject + "/" + "a"
     end
     set path_subject to path_subject + "/z"
-    set path_expression to sys_path_walk.glob_to_regex(path_pattern)
+    set path_expression to sys_path_walk.glob_to_regex_linear(path_pattern)
     expect regex.is_match(path_subject, path_expression) to be no
     expect sys_path_walk.glob_match(path_pattern, path_subject) to be no
 end
@@ -853,7 +870,7 @@ test "glob_to_regex caps pathological output and stays linear for wildcard chain
     for each i from 0 to 999
         set chain to chain + "*a"
     end
-    set expression to sys_path_walk.glob_to_regex(chain + "b")
+    set expression to sys_path_walk.glob_to_regex_linear(chain + "b")
     expect length(expression) < 20000 to be yes
     set subject to ""
     for each i from 0 to 1499
@@ -1143,12 +1160,13 @@ test "path scoping charges work and rejects hostile repeated root scans"
     // This input deterministically exceeds the scoping budget; accepting either
     // outcome would mask undercharging.
     set message to ""
+    set out to nothing
     try
         set out to sys_path_walk.walk_entries(entries, {root: root, pattern: "*.rb"})
-        expect length(out) to be -1
     catch error of Runtime
         set message to to_text(error)
     end
+    expect out to be nothing
     expect text.contains(message, "sys_path_walk: path scoping exceeds the 1000000 work budget") to be yes
 end
 test "path scoping rejects unrelated short entries under huge root without quadratic work"
@@ -1563,20 +1581,20 @@ end
 test "path-mode non-directory globstar cannot cross slash boundaries"
     import sys_path_walk
     import regex
-    expect sys_path_walk.glob_to_regex("src/**a") to be "^src/[^/]*a$"
+    expect sys_path_walk.glob_to_regex("src/**a") to be "\\Asrc/[^/]*a\\z"
     expect sys_path_walk.glob_match("src/**a", "src/x/ya") to be no
     expect sys_path_walk.glob_match("src/**a", "src/ya") to be yes
     expect regex.is_match("src/x/ya", sys_path_walk.glob_to_regex("src/**a")) to be no
     expect regex.is_match("src/ya", sys_path_walk.glob_to_regex("src/**a")) to be yes
-    expect sys_path_walk.glob_to_regex("a/**b") to be "^a/[^/]*b$"
+    expect sys_path_walk.glob_to_regex("a/**b") to be "\\Aa/[^/]*b\\z"
     expect sys_path_walk.glob_match("a/**b", "a/x/b") to be no
     expect sys_path_walk.glob_match("a/**b", "a/xb") to be yes
     // "**" is recursive only as a complete trailing path segment, never as a
     // suffix glued to a literal ("a**").
-    expect sys_path_walk.glob_to_regex("src/a**") to be "^src/a[^/]*$"
+    expect sys_path_walk.glob_to_regex("src/a**") to be "\\Asrc/a[^/]*\\z"
     expect sys_path_walk.glob_match("src/a**", "src/a/b") to be no
     expect sys_path_walk.glob_match("src/a**", "src/ab") to be yes
-    expect sys_path_walk.glob_to_regex("src/**") to be "^src/[\\s\\S]*$"
+    expect sys_path_walk.glob_to_regex("src/**") to be "\\Asrc/[\\s\\S]*\\z"
     expect sys_path_walk.glob_match("src/**", "src/a/b") to be yes
     expect regex.is_match("src/a/b", sys_path_walk.glob_to_regex("src/a**")) to be no
     expect regex.is_match("src/ab", sys_path_walk.glob_to_regex("src/a**")) to be yes
@@ -1607,7 +1625,7 @@ test "path-mode glob_match, glob_to_regex, and walk_entries agree differentially
         set patterns to push(patterns, extra)
     end
     for each pattern in patterns
-        set expression to sys_path_walk.glob_to_regex(pattern)
+        set expression to sys_path_walk.glob_to_regex_linear(pattern)
         for each subject in subjects
             set gm to sys_path_walk.glob_match(pattern, subject)
             set rm to regex.is_match(subject, expression)
@@ -1642,7 +1660,7 @@ test "exhaustive four-token path-mode differential covers star_path fast paths a
             for each t3 in path_tokens
                 for each t4 in path_tokens
                     set pattern to t1 + t2 + t3 + t4
-                    set expression to sys_path_walk.glob_to_regex(pattern)
+                    set expression to sys_path_walk.glob_to_regex_linear(pattern)
                     for each subject in subjects
                         expect sys_path_walk.glob_match(pattern, subject) to be regex.is_match(subject, expression)
                         set checked to checked + 1
@@ -1669,7 +1687,7 @@ test "multiple path-star fast path agrees with glob_to_regex"
     set patterns to ["*a*/b", "*a*b/c", "a*b*/c", "*a*/*", "*?*a*/b", "*a*b*c/d", "a/*b*c/*d"]
     set subjects to ["xa/y/b", "xa/b", "a/b/c", "x/a/y/b", "a/xb/y/c", "a/x/by/c", "a/bb/cc/d", "a/b/c/d", "a//b", "abc/d"]
     for each pattern in patterns
-        set expression to sys_path_walk.glob_to_regex(pattern)
+        set expression to sys_path_walk.glob_to_regex_linear(pattern)
         for each subject in subjects
             expect sys_path_walk.glob_match(pattern, subject) to be regex.is_match(subject, expression)
         end
@@ -1696,7 +1714,7 @@ test "path-mode differential covers braces, classes, escapes, and trailing globs
         "src/x/a", "src/[x]", "a/b", "a/x/bccc", "a/x/b", "c/d", "src/c/d"
     ]
     for each pattern in patterns
-        set expression to sys_path_walk.glob_to_regex(pattern)
+        set expression to sys_path_walk.glob_to_regex_linear(pattern)
         set expected to []
         for each subject in subjects
             set gm to sys_path_walk.glob_match(pattern, subject)
@@ -1711,11 +1729,11 @@ end
 test "path-mode starstar is only a directory glob when it is a whole segment"
     import sys_path_walk
     import regex
-    expect sys_path_walk.glob_to_regex("src/**a") to be "^src/[^/]*a$"
-    expect sys_path_walk.glob_to_regex("**a") to be "^[\\s\\S]*a$"
-    expect sys_path_walk.glob_to_regex("a**") to be "^a[\\s\\S]*$"
-    expect sys_path_walk.glob_to_regex("src/a**b") to be "^src/a[^/]*b$"
-    expect sys_path_walk.glob_to_regex("a/**b") to be "^a/[^/]*b$"
+    expect sys_path_walk.glob_to_regex("src/**a") to be "\\Asrc/[^/]*a\\z"
+    expect sys_path_walk.glob_to_regex("**a") to be "\\A[\\s\\S]*a\\z"
+    expect sys_path_walk.glob_to_regex("a**") to be "\\Aa[\\s\\S]*\\z"
+    expect sys_path_walk.glob_to_regex("src/a**b") to be "\\Asrc/a[^/]*b\\z"
+    expect sys_path_walk.glob_to_regex("a/**b") to be "\\Aa/[^/]*b\\z"
     expect sys_path_walk.glob_match("src/**a", "src/x/ya") to be no
     expect sys_path_walk.glob_match("src/**a", "src/ya") to be yes
     expect sys_path_walk.glob_match("src/**a", "src/a") to be yes
@@ -1763,7 +1781,7 @@ test "multi-star path fast path matches NFA on bounded differential cases"
     set patterns to ["*a*b", "*a*b*c", "a*b*c*d", "src/*a*b", "src/*a*b*c", "*/*a*b", "a/*b*c/d*e"]
     set subjects to ["ab", "axb", "axxb", "aab", "abcb", "axbxc", "axxbxxc", "abc", "axbycxd", "src/axxb", "src/axxbxxc", "x/ayb", "a/xbyc/dzze", "a/xbyc/d"]
     for each pattern in patterns
-        set expression to sys_path_walk.glob_to_regex(pattern)
+        set expression to sys_path_walk.glob_to_regex_linear(pattern)
         for each subject in subjects
             set matched to sys_path_walk.glob_match(pattern, subject)
             set rx_matched to regex.is_match(subject, expression)
@@ -1781,25 +1799,25 @@ end
 test "embedded path-mode globstar and multi-star fast paths stay segment-scoped"
     import sys_path_walk
     import regex
-    expect sys_path_walk.glob_to_regex("*a*/b") to be "^[^/]*a[^/]*/b$"
+    expect sys_path_walk.glob_to_regex_linear("*a*/b") to be "\\A[^/]*a[^/]*/b\\z"
     expect sys_path_walk.glob_match("*a*/b", "xay/b") to be yes
     expect sys_path_walk.glob_match("*a*/b", "xa/y/b") to be no
     expect sys_path_walk.glob_match("*a*/b", "xb/b") to be no
     expect sys_path_walk.walk_entries(["xay/b", "xa/y/b"], {pattern: "*a*/b"}) to be ["xay/b"]
     // "**/" is recursive only when "**" is a whole path component; an
     // embedded "a**/b" keeps both the wildcard and slash within one segment.
-    expect sys_path_walk.glob_to_regex("a**/b") to be "^a[^/]*/b$"
-    expect sys_path_walk.glob_to_regex("a***/b") to be "^a[^/]*/b$"
+    expect sys_path_walk.glob_to_regex_linear("a**/b") to be "\\Aa[^/]*/b\\z"
+    expect sys_path_walk.glob_to_regex_linear("a***/b") to be "\\Aa[^/]*/b\\z"
     expect sys_path_walk.glob_match("a**/b", "a/b") to be yes
     expect sys_path_walk.glob_match("a**/b", "ax/b") to be yes
     expect sys_path_walk.glob_match("a**/b", "ax/y/b") to be no
-    expect regex.is_match("ax/y/b", sys_path_walk.glob_to_regex("a**/b")) to be no
-    expect sys_path_walk.glob_to_regex("***/b") to be "^(?:[\\s\\S]*/)?b$"
+    expect regex.is_match("ax/y/b", sys_path_walk.glob_to_regex_linear("a**/b")) to be no
+    expect sys_path_walk.glob_to_regex_linear("***/b") to be "\\A(?:[\\s\\S]*/)?b\\z"
     expect sys_path_walk.glob_match("***/b", "b") to be yes
     expect sys_path_walk.glob_match("***/b", "x/y/b") to be yes
     expect sys_path_walk.walk_entries(["a/b", "ax/b", "ax/y/b"], {pattern: "a**/b"}) to be ["a/b", "ax/b"]
     for each pattern in ["*a*/b", "a**/b", "a***/b", "***/b", "src/**a", "src/**/a", "a/**/b", "**/b", "*/**/c"]
-        set expression to sys_path_walk.glob_to_regex(pattern)
+        set expression to sys_path_walk.glob_to_regex_linear(pattern)
         for each subject in ["a/b", "ax/b", "ax/y/b", "b", "x/y/b", "src/x/ya", "src/ya", "src/x/a", "src/a", "x/y"]
             expect sys_path_walk.glob_match(pattern, subject) to be regex.is_match(subject, expression)
         end
@@ -1818,10 +1836,10 @@ test "path-mode ** is a globstar only as a whole path component"
     expect sys_path_walk.glob_match("a**/b", "ax/b") to be yes
     expect sys_path_walk.glob_match("**a", "x/ya") to be yes
     expect sys_path_walk.glob_match("**a", "ya") to be yes
-    expect sys_path_walk.glob_to_regex("src/**a") to be "^src/[^/]*a$"
-    expect sys_path_walk.glob_to_regex("a**b") to be "^a[\\s\\S]*b$"
-    expect sys_path_walk.glob_to_regex("a**/b") to be "^a[^/]*/b$"
-    expect sys_path_walk.glob_to_regex("**a") to be "^[\\s\\S]*a$"
+    expect sys_path_walk.glob_to_regex("src/**a") to be "\\Asrc/[^/]*a\\z"
+    expect sys_path_walk.glob_to_regex("a**b") to be "\\Aa[\\s\\S]*b\\z"
+    expect sys_path_walk.glob_to_regex("a**/b") to be "\\Aa[^/]*/b\\z"
+    expect sys_path_walk.glob_to_regex("**a") to be "\\A[\\s\\S]*a\\z"
     expect regex.is_match("src/x/ya", sys_path_walk.glob_to_regex("src/**a")) to be no
     expect regex.is_match("src/ya", sys_path_walk.glob_to_regex("src/**a")) to be yes
     expect regex.is_match("a/xb", sys_path_walk.glob_to_regex("a**b")) to be yes
@@ -1838,7 +1856,7 @@ test "glob_match walk_entries and glob_to_regex agree on path-mode wildcard comb
             for each right in ["", "a", "b", "*", "**"]
                 set pattern to left + mid + right
                 if text.contains(pattern, "/") then
-                    set rx to sys_path_walk.glob_to_regex(pattern)
+                    set rx to sys_path_walk.glob_to_regex_linear(pattern)
                     for each subject in subject_parts
                         set m to sys_path_walk.glob_match(pattern, subject)
                         set r to regex.is_match(subject, rx)
@@ -2033,11 +2051,11 @@ end
 test "chained and escaped character classes agree with emitted regex"
     import sys_path_walk
     import regex
-    expect sys_path_walk.glob_to_regex("[a-b-c]") to be "^[a-c]$"
-    expect sys_path_walk.glob_to_regex("[a-c-e]") to be "^[a-e]$"
-    expect sys_path_walk.glob_to_regex("[!a-b-c]") to be "^[^a-c]$"
-    expect sys_path_walk.glob_to_regex("src/[a-b-c]") to be "^src/[a-c--/]$"
-    expect sys_path_walk.glob_to_regex("src/[a-b-c/]") to be "^src/[a-c/--/]$"
+    expect sys_path_walk.glob_to_regex("[a-b-c]") to be "\\A[a-c]\\z"
+    expect sys_path_walk.glob_to_regex("[a-c-e]") to be "\\A[a-e]\\z"
+    expect sys_path_walk.glob_to_regex("[!a-b-c]") to be "\\A[^a-c]\\z"
+    expect sys_path_walk.glob_to_regex("src/[a-b-c]") to be "\\Asrc/[a-c]\\z"
+    expect sys_path_walk.glob_to_regex("src/[a-b-c/]") to be "\\Asrc/[a-c]\\z"
     set patterns to [
         "[a-b-c]", "[a-c-e]", "[a-b-cx-z]", "[!a-b-c]", "[^a-b-c]",
         "[a-b-c-]", "[-a-b-c]", "src/[a-b-c]", "src/[a-b-c/]",
@@ -2077,7 +2095,7 @@ test "deterministic differential fuzz covers classes, ranges, escapes, Unicode a
         set sample_patterns to push(sample_patterns, pattern)
     end
     for each pattern in sample_patterns
-        set expression to sys_path_walk.glob_to_regex(pattern)
+        set expression to sys_path_walk.glob_to_regex_linear(pattern)
         for each subject in subjects
             expect sys_path_walk.glob_match(pattern, subject) to be regex.is_match(subject, expression)
         end
@@ -2086,7 +2104,21 @@ end
 test "glob_to_regex constrains hostile wildcard alternatives for external consumers"
     import sys_path_walk
     import regex
-    // Wildcard-bearing alternations are capped so emitted regexes stay bounded.
+    // Wildcard-bearing alternations are capped tightly for general export so
+    // emitted regexes stay bounded even on backtracking engines.
+    set safe_alternatives to []
+    for each i from 0 to 8
+        set safe_alternatives to push(safe_alternatives, "*a")
+    end
+    set safe_hostile to "{" + join(safe_alternatives, ",") + "}"
+    set message to ""
+    try
+        sys_path_walk.glob_to_regex(safe_hostile)
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "sys_path_walk: compiled glob regex exceeds the 8 wildcard alternative limit") to be yes
+    // The linear-engine-only API retains the wider historical caps.
     set alternatives to []
     for each i from 0 to 128
         set alternatives to push(alternatives, "*a")
@@ -2094,15 +2126,15 @@ test "glob_to_regex constrains hostile wildcard alternatives for external consum
     set hostile to "{" + join(alternatives, ",") + "}"
     set message to ""
     try
-        sys_path_walk.glob_to_regex(hostile)
+        sys_path_walk.glob_to_regex_linear(hostile)
     catch error of Runtime
         set message to to_text(error)
     end
     expect text.contains(message, "sys_path_walk: compiled glob regex exceeds the 128 wildcard alternative limit") to be yes
-    // Under the cap, repeated wildcard alternatives remain matched by the
-    // bundled linear-time regex module with bounded work on failing subjects.
+    // Under the linear cap, repeated wildcard alternatives remain matched by
+    // the bundled linear-time regex module with bounded work on failing subjects.
     set pattern to "{*a*b,*c*d,*e*f,*g*h,*i*j,*k*l,*m*n,*o*p,*q*r,*s*t}"
-    set expression to sys_path_walk.glob_to_regex(pattern)
+    set expression to sys_path_walk.glob_to_regex_linear(pattern)
     set subject to "a"
     for each i from 0 to 10
         set subject to subject + subject
@@ -2111,7 +2143,7 @@ test "glob_to_regex constrains hostile wildcard alternatives for external consum
     expect sys_path_walk.glob_match(pattern, subject) to be no
     expect regex.is_match(subject, expression) to be no
     set path_pattern to "src/{*a*b,*/x*y}/**"
-    set path_expression to sys_path_walk.glob_to_regex(path_pattern)
+    set path_expression to sys_path_walk.glob_to_regex_linear(path_pattern)
     set path_subject to "src/a/xaaaz"
     expect sys_path_walk.glob_match(path_pattern, path_subject) to be regex.is_match(path_subject, path_expression)
 end
@@ -2143,4 +2175,368 @@ test "extension case folding is ASCII-only and runtime independent"
     expect sys_path_walk.filter_ext(entries, "z") to be ["u.Z", "l.z"]
     expect sys_path_walk.filter_ext(entries, "[") to be ["u.["]
     expect sys_path_walk.filter_ext(entries, "`") to be ["l.`"]
+end
+
+test "directory semantics derive from normalized dot components consistently"
+    import sys_path_walk
+    expect sys_path_walk.filter_ext(["src/dir.rb/.", "src/dir.rb/./", "src/dir.rb/ /..", "src/dir.rb", "src/file.rb"], "rb") to be ["src/dir.rb", "src/file.rb"]
+    expect sys_path_walk.filter_ext(["dir.rb/.", "dir.rb/..", "dir.rb/ /..", "dir.rb/."], "rb") to be []
+    expect sys_path_walk.filter_ext(["dir.rb/.", "dir.rb/."], "*") to be []
+    set entries to ["src/dir.rb/.", "src/dir.rb/./", "src/dir.rb/ /..", "src/dir.rb", "src/file.rb", "src/sub/./nested.txt"]
+    expect sys_path_walk.walk_entries(entries, {root: "src"}) to be ["dir.rb", "file.rb", "sub/nested.txt"]
+    expect sys_path_walk.walk_entries(entries, {root: "src", extensions: "rb"}) to be ["dir.rb", "file.rb"]
+    expect sys_path_walk.walk_entries(entries, {root: "src", extensions: "txt"}) to be ["sub/nested.txt"]
+    expect sys_path_walk.walk_entries(["src/dir.rb/."], {root: "src", extensions: "rb"}) to be []
+    expect sys_path_walk.walk_entries(["src/dir.rb/ /.."], {root: "src", extensions: "rb"}) to be []
+    expect sys_path_walk.walk_entries(["src/sub/./"], {root: "src", recursive: no}) to be ["sub"]
+end
+
+test "dotfile extension matching is consistent across exact and multi-part suffix kinds"
+    import sys_path_walk
+    set entries to [".rb", ".tar.gz", ".hidden.rb", ".hidden.tar.gz", "a.tar.gz", "b.gz", "c.tar", "d.tar.gz.bak"]
+    expect sys_path_walk.filter_ext(entries, "rb") to be [".hidden.rb"]
+    expect sys_path_walk.filter_ext(entries, "gz") to be [".tar.gz", ".hidden.tar.gz", "a.tar.gz", "b.gz"]
+    expect sys_path_walk.filter_ext(entries, "tar.gz") to be [".tar.gz", ".hidden.tar.gz", "a.tar.gz"]
+    expect sys_path_walk.filter_ext(entries, "*") to be [".tar.gz", ".hidden.rb", ".hidden.tar.gz", "a.tar.gz", "b.gz", "c.tar", "d.tar.gz.bak"]
+    expect sys_path_walk.filter_ext([".rb"], "rb") to be []
+    expect sys_path_walk.filter_ext([".tar.gz"], "gz") to be [".tar.gz"]
+    expect sys_path_walk.filter_ext([".tar.gz"], "tar.gz") to be [".tar.gz"]
+    expect sys_path_walk.walk_entries(["src/.rb", "src/.tar.gz", "src/.hidden.rb", "src/a.tar.gz"], {root: "src", extensions: "tar.gz"}) to be [".tar.gz", "a.tar.gz"]
+    expect sys_path_walk.walk_entries(["src/.rb", "src/.tar.gz", "src/.hidden.rb", "src/a.tar.gz"], {root: "src", extensions: "gz"}) to be [".tar.gz", "a.tar.gz"]
+    expect sys_path_walk.walk_entries(["src/.rb", "src/.hidden.rb"], {root: "src", extensions: "rb"}) to be [".hidden.rb"]
+end
+
+test "root-relative hidden filtering does not taint visible descendants of a hidden root"
+    import sys_path_walk
+    set entries to [".secret/a.rb", ".secret/.hidden/b.rb", ".secret/sub/c.rb", "src/.dot/d.rb", "src/e.rb", "./.secret/f.rb"]
+    expect sys_path_walk.walk_entries(entries, {root: ".secret", include_hidden: no}) to be ["a.rb", "f.rb", "sub/c.rb"]
+    expect sys_path_walk.walk_entries(entries, {root: ".secret", include_hidden: yes}) to be [".hidden/b.rb", "a.rb", "f.rb", "sub/c.rb"]
+    expect sys_path_walk.walk_entries(entries, {root: ".secret", include_hidden: no, relative: no}) to be [".secret/a.rb", ".secret/f.rb", ".secret/sub/c.rb"]
+    expect sys_path_walk.walk_entries(entries, {root: "src", include_hidden: no}) to be ["e.rb"]
+    expect sys_path_walk.walk_entries(entries, {root: ".", include_hidden: no}) to be ["src/e.rb"]
+    expect sys_path_walk.walk_entries([".secret/.hidden/b.rb", ".secret/a.rb"], {root: ".secret/.hidden", include_hidden: no}) to be ["b.rb"]
+end
+
+test "unclosed comma braces agree across glob matcher, regex, detector, walk and roots"
+    import sys_path_walk
+    import regex
+    set literal_patterns to ["{a,b", "{a,b,c", "a{b,c", "*.{rb,txt"]
+    for each pattern in literal_patterns
+        set expression to sys_path_walk.glob_to_regex(pattern)
+        for each subject in ["{a,b", "{a,b,c", "a{b,c", "foo.rb", "foo.txt", "foo.{rb,txt", "a", "ab"]
+            expect sys_path_walk.glob_match(pattern, subject) to be regex.is_match(subject, expression)
+        end
+    end
+    expect sys_path_walk.is_glob_pattern("{a,b") to be no
+    expect sys_path_walk.is_glob_pattern("{a,b,c") to be no
+    expect sys_path_walk.is_glob_pattern("a{b,c") to be no
+    expect sys_path_walk.is_glob_pattern("*.{rb,txt") to be yes
+    set entries to ["src/foo.rb", "src/foo.txt", "src/foo.{rb,txt", "src/bar.{rb,txt"]
+    expect sys_path_walk.walk_entries(entries, {root: "src", pattern: "*.{rb,txt"}) to be ["bar.{rb,txt", "foo.{rb,txt"]
+    expect sys_path_walk.walk_entries(["{a,b/x.rb", "other/y.rb"], "{a,b") to be ["x.rb"]
+    set message to ""
+    try
+        sys_path_walk.walk_entries(["src/a.rb"], "{a,b}")
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "positional walk root must not contain glob metacharacters") to be yes
+    // A nested closed brace still expands while the unclosed outer brace stays literal.
+    expect sys_path_walk.is_glob_pattern("{a,{b,c}") to be yes
+    expect sys_path_walk.glob_to_regex("{a,{b,c}") to be "\\A(?:\\{a,b|\\{a,c)\\z"
+    expect sys_path_walk.glob_match("{a,{b,c}", "{a,b") to be yes
+    expect sys_path_walk.glob_match("{a,{b,c}", "{a,c") to be yes
+    expect sys_path_walk.glob_match("{a,{b,c}", "{a,d") to be no
+end
+
+test "glob_to_regex emits portable slash-free path classes without class subtraction"
+    import sys_path_walk
+    import regex
+    expect sys_path_walk.glob_to_regex("src/[a/]b") to be "\\Asrc/[a]b\\z"
+    expect sys_path_walk.glob_to_regex("src/[.-0]b") to be "\\Asrc/[.0]b\\z"
+    expect sys_path_walk.glob_to_regex("src/[0-/]b") to be "\\Asrc/[0\\-]b\\z"
+    expect sys_path_walk.glob_to_regex("src/[a-b-c/]b") to be "\\Asrc/[a-c]b\\z"
+    for each pattern in ["src/[a/]b", "src/[.-0]b", "src/[0-/]b", "src/[a-b-c/]b", "src/[!a/]b", "[/]", "[//]", "[/-/]"]
+        set expression to sys_path_walk.glob_to_regex(pattern)
+        expect text.contains(expression, "--") to be no
+        expect text.contains(expression, "(?=") to be no
+        expect text.contains(expression, "(?!") to be no
+        expect text.contains(expression, "(?<") to be no
+        for each subject in ["src/ab", "src/.b", "src/-b", "src/0b", "src//b", "src/b", "src/bb", "/", "a"]
+            expect sys_path_walk.glob_match(pattern, subject) to be regex.is_match(subject, expression)
+        end
+    end
+    expect regex.is_match("src/.b", sys_path_walk.glob_to_regex("src/[.-0]b")) to be yes
+    expect regex.is_match("src/0b", sys_path_walk.glob_to_regex("src/[.-0]b")) to be yes
+    expect regex.is_match("src/-b", sys_path_walk.glob_to_regex("src/[.-0]b")) to be no
+    expect regex.is_match("src//b", sys_path_walk.glob_to_regex("src/[.-0]b")) to be no
+    expect regex.is_match("src/-b", sys_path_walk.glob_to_regex("src/[0-/]b")) to be yes
+    expect regex.is_match("src/0b", sys_path_walk.glob_to_regex("src/[0-/]b")) to be yes
+    expect regex.is_match("src//b", sys_path_walk.glob_to_regex("src/[0-/]b")) to be no
+    // Negated path classes exclude slash as well as their listed members.
+    set negated to sys_path_walk.glob_to_regex("src/[!a/]b")
+    expect regex.is_match("src/.b", negated) to be yes
+    expect regex.is_match("src/ab", negated) to be no
+    expect regex.is_match("src//b", negated) to be no
+end
+
+
+test "fast-path class shapes are escaped and agree with glob_match"
+    import sys_path_walk
+    import regex
+    // Unescaped bracket and range-endpoint shapes must go through canonical
+    // escaping rather than being spliced raw into the emitted class.
+    expect sys_path_walk.glob_to_regex("[]a]") to be "\\A[\\]a]\\z"
+    expect sys_path_walk.glob_to_regex("[]-a]") to be "\\A[\\]-a]\\z"
+    expect sys_path_walk.glob_to_regex("[^]]") to be "\\A[^\\]]\\z"
+    expect sys_path_walk.glob_to_regex("[!]-a]") to be "\\A[^\\]-a]\\z"
+    expect sys_path_walk.glob_to_regex("[[a]") to be "\\A[\\[a]\\z"
+    expect sys_path_walk.glob_to_regex("[[-a]") to be "\\A[\\[-a]\\z"
+    set patterns to ["[]a]", "[]-a]", "[^]]", "[!]-a]", "[[a]", "[[-a]", "[a[]", "[]a-]", "[^a[]"]
+    set subjects to ["", "]", "a", "-", "[", "b", "z", "]", "^", "\t", "src/]", "src/a"]
+    for each pattern in patterns
+        set expression to sys_path_walk.glob_to_regex(pattern)
+        expect text.contains(expression, "\\A[]") to be no
+        expect text.contains(expression, "\\A[[") to be no
+        for each subject in subjects
+            expect sys_path_walk.glob_match(pattern, subject) to be regex.is_match(subject, expression)
+        end
+    end
+end
+
+test "glob_match rejects NUL in the subject argument"
+    import sys_path_walk
+    set message to ""
+    try
+        sys_path_walk.glob_match("a*", "a" + bytes.text([0]))
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "sys_path_walk: glob_match second argument must not contain a NUL character") to be yes
+end
+
+test "glob_to_regex safe export enforces backtracking-safe wildcard layout"
+    import sys_path_walk
+    import regex
+    // Ordinary globs with one unbounded wildcard per slash-delimited segment
+    // and at most one cross-segment globstar remain accepted.
+    expect sys_path_walk.glob_to_regex("*.rb") to be "\\A[\\s\\S]*\\.rb\\z"
+    expect sys_path_walk.glob_to_regex("src/**/*.rb") to be "\\Asrc/(?:[\\s\\S]*/)?[^/]*\\.rb\\z"
+    expect sys_path_walk.glob_to_regex("src/*/*.rb") to be "\\Asrc/[^/]*/[^/]*\\.rb\\z"
+    expect sys_path_walk.glob_to_regex("a*b/c*d") to be "\\Aa[^/]*b/c[^/]*d\\z"
+    expect sys_path_walk.glob_to_regex("{*a,*b}") to be "\\A(?:[\\s\\S]*a|[\\s\\S]*b)\\z"
+    // Multiple overlapping wildcard quantifiers are rejected for general
+    // purpose consumers even below the historical total wildcard cap.
+    set allowed to ""
+    for each i from 0 to 7
+        set allowed to allowed + "*a"
+    end
+    set message to ""
+    try
+        sys_path_walk.glob_to_regex(allowed + "b")
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "sys_path_walk: compiled glob regex exceeds the backtracking-safe") to be yes
+    set message to ""
+    try
+        sys_path_walk.glob_to_regex("src/*a*b")
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "sys_path_walk: compiled glob regex exceeds the backtracking-safe wildcard segment limit") to be yes
+    set message to ""
+    try
+        sys_path_walk.glob_to_regex("**/a/**/b")
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "sys_path_walk: compiled glob regex exceeds the backtracking-safe cross-segment wildcard limit") to be yes
+    // The historical total wildcard cap remains for very long star chains.
+    set chain to ""
+    for each i from 0 to 7
+        set chain to chain + "src/*/"
+    end
+    set message to ""
+    try
+        sys_path_walk.glob_to_regex(chain + "a*b")
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "wildcard") to be yes
+    // Linear-only API can compile the same patterns for a linear-time engine.
+    set linear_expression to sys_path_walk.glob_to_regex_linear(allowed + "b")
+    expect regex.is_match("aaaaaaaaaab", linear_expression) to be yes
+    expect regex.is_match("aaaaaaaaaa", linear_expression) to be no
+    // Long adversarial subjects stay bounded and agree with glob_match.
+    set subject to "src/"
+    for each i from 0 to 14
+        set subject to subject + subject
+    end
+    set subject to text.slice(subject, 0, 4000) + "/z"
+    set safe_pattern to "src/**/*.rb"
+    set safe_expression to sys_path_walk.glob_to_regex(safe_pattern)
+    expect regex.is_match(subject, safe_expression) to be no
+    expect sys_path_walk.glob_match(safe_pattern, subject) to be no
+end
+test "input length caps are enforced before NUL scans across public entry points"
+    import sys_path_walk
+    set source to "a"
+    for each i from 0 to 16
+        set source to source + source
+    end
+    set huge_path to text.slice(source, 0, 65537) + bytes.text([0])
+    set huge_pattern to text.slice(source, 0, 8193) + bytes.text([0])
+    set cases to []
+    set cases to push(cases, ["normalize_path", "path"])
+    set cases to push(cases, ["basename", "path"])
+    set cases to push(cases, ["dirname", "path"])
+    set cases to push(cases, ["filter_ext", "entry path"])
+    set cases to push(cases, ["walk_root", "walk root"])
+    set cases to push(cases, ["walk_entry", "entry path"])
+    set cases to push(cases, ["relative_to_path", "path"])
+    set cases to push(cases, ["relative_to_base", "base path"])
+    for each item in cases
+        set message to ""
+        try
+            if item[0] is "normalize_path" then
+                sys_path_walk.normalize_path(huge_path)
+            else if item[0] is "basename" then
+                sys_path_walk.basename(huge_path)
+            else if item[0] is "dirname" then
+                sys_path_walk.dirname(huge_path)
+            else if item[0] is "filter_ext" then
+                sys_path_walk.filter_ext([huge_path], "rb")
+            else if item[0] is "walk_root" then
+                sys_path_walk.walk_entries(["a.rb"], {root: huge_path})
+            else if item[0] is "walk_entry" then
+                sys_path_walk.walk_entries([huge_path], {root: "."})
+            else if item[0] is "relative_to_path" then
+                sys_path_walk.relative_to(huge_path, "a")
+            else if item[0] is "relative_to_base" then
+                sys_path_walk.relative_to("a", huge_path)
+            end
+        catch error of Runtime
+            set message to to_text(error)
+        end
+        expect text.contains(message, item[1] + " exceeds the 65536 byte limit") to be yes
+        expect text.contains(message, "NUL") to be no
+    end
+    set pattern_cases to ["glob_match_first", "glob_match_second", "glob_to_regex", "glob_to_regex_linear", "is_glob_pattern"]
+    for each name in pattern_cases
+        set message to ""
+        try
+            if name is "glob_match_first" then
+                sys_path_walk.glob_match(huge_pattern, "a")
+            else if name is "glob_match_second" then
+                sys_path_walk.glob_match("*", text.slice(source, 0, 65537) + bytes.text([0]))
+            else if name is "glob_to_regex" then
+                sys_path_walk.glob_to_regex(huge_pattern)
+            else if name is "glob_to_regex_linear" then
+                sys_path_walk.glob_to_regex_linear(huge_pattern)
+            else if name is "is_glob_pattern" then
+                sys_path_walk.is_glob_pattern(huge_pattern)
+            end
+        catch error of Runtime
+            set message to to_text(error)
+        end
+        expect text.contains(message, "exceeds the") to be yes
+        expect text.contains(message, "byte limit") to be yes
+        expect text.contains(message, "NUL") to be no
+    end
+    set oversize_extension to text.slice(source, 0, 1025) + bytes.text([0])
+    set message to ""
+    try
+        sys_path_walk.filter_ext(["a.rb"], oversize_extension)
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "extension exceeds the 1024 byte limit") to be yes
+    expect text.contains(message, "NUL") to be no
+end
+test "glob_to_regex emits strict portable anchors and rejects trailing newline"
+    import sys_path_walk
+    import regex
+    set patterns to ["allowed.rb", "*.rb", "src/*/*.rb", "src/**/*.rb", "{a,b}", "a$b", "[/]"]
+    for each pattern in patterns
+        set expression to sys_path_walk.glob_to_regex(pattern)
+        expect starts_with(expression, "\\A") to be yes
+        expect ends_with(expression, "\\z") to be yes
+        expect ends_with(expression, "$") to be no
+        expect starts_with(expression, "^") to be no
+        if pattern is "a$b" then
+            expect text.contains(expression, "\\$") to be yes
+        end
+    end
+    for each pattern in ["allowed.rb", "*.rb", "{allowed.rb,denied.rb}"]
+        set expression to sys_path_walk.glob_to_regex(pattern)
+        for each subject in ["allowed.rb", "denied.rb", "allowed.rb" + "\n", "\n" + "allowed.rb", "xallowed.rb"]
+            expect regex.is_match(subject, expression) to be sys_path_walk.glob_match(pattern, subject)
+        end
+        expect regex.is_match("allowed.rb" + "\n", expression) to be no
+        expect regex.is_match("\n" + "allowed.rb", expression) to be sys_path_walk.glob_match(pattern, "\n" + "allowed.rb")
+    end
+    expect regex.is_match("allowed.rb" + "\n", sys_path_walk.glob_to_regex("allowed.rb")) to be no
+    expect regex.is_match("\n" + "allowed.rb", sys_path_walk.glob_to_regex("allowed.rb")) to be no
+end
+test "module entrypoint enforces hardened contracts"
+    import sys_path_walk to P
+    // One-way role-safe matching must not swap pattern and subject.
+    expect P.glob_match("*.rb", "main.rb") to be yes
+    expect P.glob_match("main.rb", "*.rb") to be no
+    expect P.glob_match("a?", "ab") to be yes
+    expect P.glob_match("ab", "a?") to be no
+    // Strict option semantics: string booleans and unknown keys are rejected.
+    set message to ""
+    try
+        P.walk_entries(["src/a.rb"], {root: "src", recursive: "yes"})
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "sys_path_walk: option 'recursive' must be yes or no") to be yes
+    set message to ""
+    try
+        P.walk_entries(["src/a.rb"], {root: "src", include_hidden: 1})
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "sys_path_walk: option 'include_hidden' must be yes or no") to be yes
+    set message to ""
+    try
+        P.walk_entries(["src/a.rb"], {root: "src", bogus: yes})
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "sys_path_walk: unknown walk option 'bogus'") to be yes
+    // No positional-root glob heuristic: globby roots are rejected, literal
+    // roots with metacharacters remain available through the root option.
+    set message to ""
+    try
+        P.walk_entries(["src/a.rb", "src/b.txt"], "*.rb")
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "positional walk root must not contain glob metacharacters") to be yes
+    expect P.walk_entries(["a*b/c.rb", "zzz/c.rb"], {root: "a*b"}) to be ["c.rb"]
+    // Oversized brace expansion must raise deterministically, never return
+    // partially resolved pending alternatives.
+    set pattern to "{0,1,2,3,4}"
+    for each i from 0 to 5
+        set pattern to pattern + "{0,1,2,3,4}"
+    end
+    set message to ""
+    try
+        P.glob_to_regex(pattern + "x")
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "sys_path_walk: brace expansion exceeds") to be yes
+    expect text.contains(message, "alternatives") to be yes
+    set message to ""
+    try
+        P.glob_match(pattern + "x", "x")
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "sys_path_walk: brace expansion exceeds") to be yes
 end

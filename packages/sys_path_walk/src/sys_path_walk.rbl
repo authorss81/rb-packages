@@ -20,6 +20,11 @@ module sys_path_walk
     constant SPW_MAX_REGEX_BYTES to 524288
     constant SPW_MAX_REGEX_WILDCARDS to 1024
     constant SPW_MAX_REGEX_WILDCARD_ALTERNATIVES to 128
+    // Conservative bounds for glob_to_regex so its output is safe to hand to
+    // backtracking engines as well as linear-time engines. The legacy wider
+    // bounds remain available through glob_to_regex_linear.
+    constant SPW_MAX_SAFE_REGEX_WILDCARDS to 8
+    constant SPW_MAX_SAFE_REGEX_WILDCARD_ALTERNATIVES to 8
     constant SPW_MAX_WALK_PATTERNS to 1024
     constant SPW_MAX_WALK_PATTERN_BYTES to 65536
     constant SPW_MAX_WALK_ALTERNATIVES to 20000
@@ -53,10 +58,18 @@ module sys_path_walk
         end
         give back value
     end
+    // Length caps are charged before any content scan. A hostile caller can
+    // supply a huge string with a NUL byte at the end; the character cap must
+    // reject it in O(1) instead of scanning the entire payload first.
     to spw_require_subject_text(value, label)
-        spw_require_text(value, label)
+        if not is_text(value) then
+            spw_fail(label + " must be text")
+        end
         if length(value) > SPW_MAX_SUBJECT_BYTES then
             spw_fail(label + " exceeds the " + to_text(SPW_MAX_SUBJECT_BYTES) + " byte limit")
+        end
+        if text.contains(value, SPW_NUL) then
+            spw_fail(label + " must not contain a NUL character")
         end
         if length(bytes.from_text(value)) > SPW_MAX_SUBJECT_BYTES then
             spw_fail(label + " exceeds the " + to_text(SPW_MAX_SUBJECT_BYTES) + " byte limit")
@@ -64,9 +77,14 @@ module sys_path_walk
         give back value
     end
     to spw_require_pattern_text(value, label)
-        spw_require_text(value, label)
+        if not is_text(value) then
+            spw_fail(label + " must be text")
+        end
         if length(value) > SPW_MAX_PATTERN_BYTES then
             spw_fail(label + " exceeds the " + to_text(SPW_MAX_PATTERN_BYTES) + " byte limit")
+        end
+        if text.contains(value, SPW_NUL) then
+            spw_fail(label + " must not contain a NUL character")
         end
         if length(bytes.from_text(value)) > SPW_MAX_PATTERN_BYTES then
             spw_fail(label + " exceeds the " + to_text(SPW_MAX_PATTERN_BYTES) + " byte limit")
@@ -74,9 +92,14 @@ module sys_path_walk
         give back value
     end
     to spw_require_path_text(value, label)
-        spw_require_text(value, label)
+        if not is_text(value) then
+            spw_fail(label + " must be text")
+        end
         if length(value) > SPW_MAX_PATH_BYTES then
             spw_fail(label + " exceeds the " + to_text(SPW_MAX_PATH_BYTES) + " byte limit")
+        end
+        if text.contains(value, SPW_NUL) then
+            spw_fail(label + " must not contain a NUL character")
         end
         if length(bytes.from_text(value)) > SPW_MAX_PATH_BYTES then
             spw_fail(label + " exceeds the " + to_text(SPW_MAX_PATH_BYTES) + " byte limit")
@@ -335,6 +358,44 @@ module sys_path_walk
         end
         give back {body: join(spw_gcc_pieces, ""), spans: spw_gcc_ordered, has_non_slash: spw_gcc_has_non_slash}
     end
+    to spw_glob_class_range_piece(first, second)
+        if first is second then
+            give back spw_glob_class_escape(first)
+        end
+        give back spw_glob_class_escape(first) + "-" + spw_glob_class_escape(second)
+    end
+    to spw_glob_class_span_piece(first, second, exclude_slash)
+        if exclude_slash is no then
+            give back spw_glob_class_range_piece(first, second)
+        end
+        if first is second then
+            if first is "/" then
+                give back ""
+            end
+            give back spw_glob_class_escape(first)
+        end
+        if spw_glob_compare_text(first, "/") <= 0 and spw_glob_compare_text(second, "/") >= 0 then
+            set spw_gcsp_piece to ""
+            if spw_glob_compare_text(first, "/") < 0 then
+                set spw_gcsp_piece to spw_gcsp_piece + spw_glob_class_range_piece(first, ".")
+            end
+            if spw_glob_compare_text(second, "/") > 0 then
+                set spw_gcsp_piece to spw_gcsp_piece + spw_glob_class_range_piece("0", second)
+            end
+            give back spw_gcsp_piece
+        end
+        give back spw_glob_class_range_piece(first, second)
+    end
+    to spw_glob_class_spans_body(spans, exclude_slash)
+        set spw_gcsb_pieces to []
+        for each spw_gcsb_span in spans
+            set spw_gcsb_piece to spw_glob_class_span_piece(spw_gcsb_span.first, spw_gcsb_span.second, exclude_slash)
+            if spw_gcsb_piece is not "" then
+                append("spw_gcsb_pieces", spw_gcsb_piece)
+            end
+        end
+        give back join(spw_gcsb_pieces, "")
+    end
     to spw_glob_parse_class(pattern, start, path_mode)
         set spw_pc_total to length(pattern)
         set spw_pc_position to start + 1
@@ -416,21 +477,26 @@ module sys_path_walk
                     end
                     set spw_pc_ranges to []
                     set spw_pc_has_non_slash to text.replace(spw_pc_body_text, "/", "") is not ""
-                    set spw_pc_regex to "[" + spw_pc_body + "]"
-                    if spw_pc_negated then
-                        if path_mode then
-                            set spw_pc_regex to "[^/" + spw_pc_body + "]"
-                        else
-                            set spw_pc_regex to "[^" + spw_pc_body + "]"
+                    if path_mode is yes and spw_pc_negated is no and spw_pc_has_non_slash is yes and text.contains(spw_pc_body, "/") then
+                        // Slash-bearing path classes use the general canonical
+                        // emitter to avoid non-portable class subtraction.
+                    else
+                        set spw_pc_regex to "[" + spw_pc_body + "]"
+                        if spw_pc_negated then
+                            if path_mode then
+                                set spw_pc_regex to "[^/" + text.replace(spw_pc_body, "/", "") + "]"
+                            else
+                                set spw_pc_regex to "[^" + spw_pc_body + "]"
+                            end
+                        else if path_mode then
+                            if spw_pc_has_non_slash is no then
+                                set spw_pc_regex to "[^\\s\\S]"
+                            else
+                                set spw_pc_regex to "[" + spw_pc_body + "]"
+                            end
                         end
-                    else if path_mode then
-                        if spw_pc_has_non_slash is no then
-                            set spw_pc_regex to "[^\\s\\S]"
-                        else
-                            set spw_pc_regex to "[" + spw_pc_body + "--/]"
-                        end
+                        give back {regex: spw_pc_regex, next_index: spw_pc_fast_close + 1, negated: spw_pc_negated, path_mode: path_mode, literals: spw_pc_literals, ranges: spw_pc_ranges, cost: spw_pc_fast_close + 1 - start}
                     end
-                    give back {regex: spw_pc_regex, next_index: spw_pc_fast_close + 1, negated: spw_pc_negated, path_mode: path_mode, literals: spw_pc_literals, ranges: spw_pc_ranges, cost: spw_pc_fast_close + 1 - start}
                 else if length(spw_pc_body_text) <= 64 then
                     // Parse a simple, non-overlapping sequence of literals and
                     // ascending ranges. Ambiguous chains/overlaps fall back to
@@ -442,6 +508,7 @@ module sys_path_walk
                     set spw_pc_plain_end to []
                     set spw_pc_index to 0
                     set spw_pc_ambiguous to no
+                    set spw_pc_path_needs_general to no
                     set spw_pc_has_non_slash to no
                     while spw_pc_index < length(spw_pc_body_text)
                         set spw_pc_character to text.slice(spw_pc_body_text, spw_pc_index, 1)
@@ -463,6 +530,9 @@ module sys_path_walk
                                         break
                                     end
                                     append("spw_pc_ranges", {first: spw_pc_range_first, second: spw_pc_range_second})
+                                    if path_mode is yes and spw_pc_negated is no and spw_glob_compare_text(spw_pc_range_first, "/") <= 0 and spw_glob_compare_text(spw_pc_range_second, "/") >= 0 then
+                                        set spw_pc_path_needs_general to yes
+                                    end
                                     append("spw_pc_pieces", spw_pc_range_first + "-" + spw_pc_range_second)
                                     append("spw_pc_plain", spw_pc_range_first)
                                     append("spw_pc_plain_end", spw_pc_range_second)
@@ -500,6 +570,9 @@ module sys_path_walk
                                 break
                             end
                             append("spw_pc_literals", spw_pc_character)
+                            if path_mode is yes and spw_pc_negated is no and spw_pc_character is "/" then
+                                set spw_pc_path_needs_general to yes
+                            end
                             if spw_pc_character is "-" then
                                 append("spw_pc_pieces", "\\-")
                             else
@@ -513,7 +586,7 @@ module sys_path_walk
                             set spw_pc_index to spw_pc_index + 1
                         end
                     end
-                    if spw_pc_ambiguous is no then
+                    if spw_pc_ambiguous is no and spw_pc_path_needs_general is no then
                         set spw_pc_body to join(spw_pc_pieces, "")
                         set spw_pc_regex to "[" + spw_pc_body + "]"
                         if spw_pc_negated then
@@ -526,7 +599,7 @@ module sys_path_walk
                             if spw_pc_has_non_slash is no then
                                 set spw_pc_regex to "[^\\s\\S]"
                             else
-                                set spw_pc_regex to "[" + spw_pc_body + "--/]"
+                                set spw_pc_regex to "[" + spw_pc_body + "]"
                             end
                         end
                         give back {regex: spw_pc_regex, next_index: spw_pc_fast_close + 1, negated: spw_pc_negated, path_mode: path_mode, literals: spw_pc_literals, ranges: spw_pc_ranges, cost: spw_pc_fast_close + 1 - start}
@@ -617,7 +690,12 @@ module sys_path_walk
             if spw_pc_canonical.has_non_slash is no then
                 set spw_pc_regex to "[^\\s\\S]"
             else
-                set spw_pc_regex to "[" + spw_pc_body + "--/]"
+                set spw_pc_portable_body to spw_glob_class_spans_body(spw_pc_canonical.spans, yes)
+                if spw_pc_portable_body is "" then
+                    set spw_pc_regex to "[^\\s\\S]"
+                else
+                    set spw_pc_regex to "[" + spw_pc_portable_body + "]"
+                end
             end
         end
         give back {regex: spw_pc_regex, next_index: spw_pc_position, negated: spw_pc_negated, path_mode: path_mode, literals: spw_pc_match_literals, ranges: spw_pc_match_ranges, cost: spw_pc_position - start}
@@ -684,6 +762,8 @@ module sys_path_walk
         set spw_bw_finished to spw_brace_finish_nodes([spw_brace_text_node("{"), part, spw_brace_text_node("}")], budget)
         give back {node: spw_bw_finished.node, budget: spw_bw_finished.budget}
     end
+    // An unclosed brace is not an alternation: preserve the opening brace and
+    // its commas as literal text instead of expanding the parts as options.
     to spw_brace_unclosed_from_parts(parts, budget)
         set spw_bu_nodes to [spw_brace_text_node("{")]
         set spw_bu_index to 0
@@ -808,6 +888,11 @@ module sys_path_walk
         set spw_gbm_no_class to no
         set spw_gbm_work to 0
         set spw_gbm_wildcards to 0
+        // Backtracking-safety metrics: count unbounded star tokens within the
+        // current slash-delimited segment and across segment boundaries.
+        set spw_gbm_segment_wildcards to 0
+        set spw_gbm_max_segment_wildcards to 0
+        set spw_gbm_cross_slash_wildcards to 0
         while spw_gbm_index < spw_gbm_total
             set spw_gbm_work to spw_gbm_work + 1
             if spw_gbm_work > SPW_MAX_EXPANSION_WORK then
@@ -820,6 +905,9 @@ module sys_path_walk
                     append("spw_gbm_pieces", spw_gbm_piece)
                     set spw_gbm_work to spw_gbm_work + length(bytes.from_text(spw_gbm_piece)) + 1
                     set spw_gbm_index to spw_gbm_index + 2
+                    if text.slice(pattern, spw_gbm_index - 1, 1) is "/" then
+                        set spw_gbm_segment_wildcards to 0
+                    end
                 else
                     append("spw_gbm_pieces", "\\\\")
                     set spw_gbm_work to spw_gbm_work + 2
@@ -842,6 +930,7 @@ module sys_path_walk
                         spw_fail("glob compilation exceeds the work budget")
                     end
                     set spw_gbm_wildcards to spw_gbm_wildcards + 1
+                    set spw_gbm_globstar_dir to no
                     if spw_gbm_stars >= 2 then
                         set spw_gbm_whole_component to no
                         if spw_gbm_star_start is 0 then
@@ -850,6 +939,7 @@ module sys_path_walk
                             set spw_gbm_whole_component to yes
                         end
                         if spw_gbm_whole_component is yes and spw_glob_char_at(pattern, spw_gbm_index, spw_gbm_total) is "/" then
+                            set spw_gbm_globstar_dir to yes
                             set spw_gbm_piece to "(?:[\\s\\S]*/)?"
                             append("spw_gbm_pieces", spw_gbm_piece)
                             set spw_gbm_work to spw_gbm_work + length(bytes.from_text(spw_gbm_piece))
@@ -884,6 +974,24 @@ module sys_path_walk
                         append("spw_gbm_pieces", spw_gbm_piece)
                         set spw_gbm_work to spw_gbm_work + length(bytes.from_text(spw_gbm_piece))
                     end
+                    if spw_gbm_globstar_dir is yes then
+                        set spw_gbm_cross_slash_wildcards to spw_gbm_cross_slash_wildcards + 1
+                        set spw_gbm_segment_wildcards to spw_gbm_segment_wildcards + 1
+                        if spw_gbm_segment_wildcards > spw_gbm_max_segment_wildcards then
+                            set spw_gbm_max_segment_wildcards to spw_gbm_segment_wildcards
+                        end
+                        set spw_gbm_segment_wildcards to 0
+                    else
+                        set spw_gbm_segment_wildcards to spw_gbm_segment_wildcards + 1
+                        if spw_gbm_segment_wildcards > spw_gbm_max_segment_wildcards then
+                            set spw_gbm_max_segment_wildcards to spw_gbm_segment_wildcards
+                        end
+                        if path_mode is no then
+                            set spw_gbm_cross_slash_wildcards to spw_gbm_cross_slash_wildcards + 1
+                        else if spw_gbm_piece is "[\\s\\S]*" then
+                            set spw_gbm_cross_slash_wildcards to spw_gbm_cross_slash_wildcards + 1
+                        end
+                    end
                 else
                     if spw_gbm_character is "?" then
                         if path_mode then
@@ -915,22 +1023,34 @@ module sys_path_walk
                             set spw_gbm_piece to spw_glob_regex_escape(spw_gbm_character)
                             append("spw_gbm_pieces", spw_gbm_piece)
                             set spw_gbm_work to spw_gbm_work + length(bytes.from_text(spw_gbm_piece)) + 1
+                            if spw_gbm_character is "/" then
+                                set spw_gbm_segment_wildcards to 0
+                            end
                             set spw_gbm_index to spw_gbm_index + 1
                         end
                     end
                 end
             end
         end
-        give back {body: join(spw_gbm_pieces, ""), work: spw_gbm_work, wildcards: spw_gbm_wildcards}
+        give back {body: join(spw_gbm_pieces, ""), work: spw_gbm_work, wildcards: spw_gbm_wildcards, max_segment_wildcards: spw_gbm_max_segment_wildcards, cross_slash_wildcards: spw_gbm_cross_slash_wildcards}
     end
     to spw_glob_body(pattern, path_mode)
         give back spw_glob_body_measured(pattern, path_mode).body
     end
-    // Emitted regexes may contain multiple unbounded wildcards and brace
-    // alternations. They are constrained by wildcard-token, wildcard-alternative
-    // and output-byte caps, and are only supported for linear-time regex
-    // engines such as the bundled regex module (never backtracking engines).
-    to glob_to_regex(pattern)
+    // Emitted regexes contain unbounded wildcards and possibly brace
+    // alternations. A backtracking engine can take exponential time on several
+    // overlapping wildcard quantifiers, so the general exporter both caps
+    // total wildcard tokens/alternatives and enforces an unambiguous layout:
+    // at most one unbounded star per slash-delimited segment and at most one
+    // cross-segment globstar per alternative. Callers that use a guaranteed
+    // linear-time engine such as the bundled regex module may opt into the
+    // wider historical caps with glob_to_regex_linear.
+    //
+    // Anchors are emitted as \A and \z, never ^ and $, because backtracking
+    // and script engines differ on whether $ may match before a trailing
+    // newline. The strict full-input boundary is portable across the bundled
+    // regex module, RE2/Go regexp, Rust regex, PCRE2 and Python 3.14+ re.
+    to spw_glob_to_regex_bounded(pattern, max_wildcards, max_wildcard_alternatives, limit_note, require_backtracking_safe)
         spw_require_pattern_text(pattern, "glob pattern")
         set spw_gtr_expanded_result to spw_glob_expand_braces_measured(pattern)
         set spw_gtr_expanded to spw_gtr_expanded_result.options
@@ -945,27 +1065,41 @@ module sys_path_walk
             if spw_gtr_work > SPW_MAX_EXPANSION_WORK then
                 spw_fail("compiled glob regex exceeds global compilation work budget")
             end
-            set spw_gtr_wildcards to spw_gtr_wildcards + spw_gtr_body_result.wildcards
-            if spw_gtr_wildcards > SPW_MAX_REGEX_WILDCARDS then
-                spw_fail("compiled glob regex exceeds the " + to_text(SPW_MAX_REGEX_WILDCARDS) + " wildcard token limit")
-            end
             if spw_gtr_body_result.wildcards > 0 then
                 set spw_gtr_wildcard_alternatives to spw_gtr_wildcard_alternatives + 1
-                if spw_gtr_wildcard_alternatives > SPW_MAX_REGEX_WILDCARD_ALTERNATIVES then
-                    spw_fail("compiled glob regex exceeds the " + to_text(SPW_MAX_REGEX_WILDCARD_ALTERNATIVES) + " wildcard alternative limit")
+                if spw_gtr_wildcard_alternatives > max_wildcard_alternatives then
+                    spw_fail("compiled glob regex exceeds the " + to_text(max_wildcard_alternatives) + " wildcard alternative limit" + limit_note)
+                end
+            end
+            set spw_gtr_wildcards to spw_gtr_wildcards + spw_gtr_body_result.wildcards
+            if spw_gtr_wildcards > max_wildcards then
+                spw_fail("compiled glob regex exceeds the " + to_text(max_wildcards) + " wildcard token limit" + limit_note)
+            end
+            if require_backtracking_safe is yes then
+                if spw_gtr_body_result.cross_slash_wildcards > 1 then
+                    spw_fail("compiled glob regex exceeds the backtracking-safe cross-segment wildcard limit of 1" + limit_note)
+                end
+                if spw_gtr_body_result.max_segment_wildcards > 1 then
+                    spw_fail("compiled glob regex exceeds the backtracking-safe wildcard segment limit of 1" + limit_note)
                 end
             end
             append("spw_gtr_parts", spw_gtr_body_result.body)
         end
         if length(spw_gtr_parts) is 1 then
-            set spw_gtr_result to "^" + spw_gtr_parts[0] + "$"
+            set spw_gtr_result to "\\A" + spw_gtr_parts[0] + "\\z"
         else
-            set spw_gtr_result to "^(?:" + join(spw_gtr_parts, "|") + ")$"
+            set spw_gtr_result to "\\A(?:" + join(spw_gtr_parts, "|") + ")\\z"
         end
         if length(bytes.from_text(spw_gtr_result)) > SPW_MAX_REGEX_BYTES then
             spw_fail("compiled glob regex exceeds the " + to_text(SPW_MAX_REGEX_BYTES) + " byte limit")
         end
         give back spw_gtr_result
+    end
+    to glob_to_regex(pattern)
+        give back spw_glob_to_regex_bounded(pattern, SPW_MAX_SAFE_REGEX_WILDCARDS, SPW_MAX_SAFE_REGEX_WILDCARD_ALTERNATIVES, "; use glob_to_regex_linear only with a linear-time regex engine", yes)
+    end
+    to glob_to_regex_linear(pattern)
+        give back spw_glob_to_regex_bounded(pattern, SPW_MAX_REGEX_WILDCARDS, SPW_MAX_REGEX_WILDCARD_ALTERNATIVES, "", no)
     end
     to is_glob_pattern(pattern)
         spw_require_pattern_text(pattern, "glob pattern")
@@ -2010,8 +2144,16 @@ module sys_path_walk
         end
         set spw_el_result to []
         for each spw_el_part in spw_el_parts
-            spw_require_text(spw_el_part, "extension")
+            if not is_text(spw_el_part) then
+                spw_fail("extension must be text")
+            end
             if length(spw_el_part) > SPW_MAX_EXTENSION_BYTES then
+                spw_fail("extension exceeds the " + to_text(SPW_MAX_EXTENSION_BYTES) + " byte limit")
+            end
+            if text.contains(spw_el_part, SPW_NUL) then
+                spw_fail("extension must not contain a NUL character")
+            end
+            if length(bytes.from_text(spw_el_part)) > SPW_MAX_EXTENSION_BYTES then
                 spw_fail("extension exceeds the " + to_text(SPW_MAX_EXTENSION_BYTES) + " byte limit")
             end
             set spw_el_normalized to text.trim(spw_el_part)
@@ -2041,6 +2183,9 @@ module sys_path_walk
         if name is "" then
             give back ""
         end
+        // Shared dotfile rule: a leading dot is part of the stem and only a
+        // further dot introduces an extension (".rb" has none, ".a.rb" has
+        // "rb"). Exact, suffix and wildcard matching all follow this rule.
         set spw_eol_dot to text.last_index_of(name, ".")
         if spw_eol_dot is nothing then
             give back ""
@@ -2059,6 +2204,25 @@ module sys_path_walk
     to spw_extension_of(path)
         give back spw_extension_of_name(basename(path))
     end
+    to spw_path_is_directory(path)
+        if path is "" then
+            give back no
+        end
+        if ends_with(path, "/") then
+            give back yes
+        end
+        set spw_pid_slash to text.last_index_of(path, "/")
+        set spw_pid_last to path
+        if spw_pid_slash is not nothing then
+            set spw_pid_last to text.slice(path, spw_pid_slash + 1, length(path) - spw_pid_slash - 1)
+        end
+        // A final dot or dot-dot component resolves to a directory even though
+        // normalization removes it from the textual name.
+        if spw_pid_last is "." or spw_pid_last is ".." then
+            give back yes
+        end
+        give back no
+    end
     to spw_extension_match_measured(path, extensions, work, path_bytes)
         // Charge the UTF-8 byte length once per entry so multibyte basename,
         // ASCII-only lowercase and extension extraction cannot undercharge scan work.
@@ -2066,7 +2230,7 @@ module sys_path_walk
         if spw_emm_work > SPW_MAX_EXTENSION_WORK then
             spw_fail("extension matching exceeds the " + to_text(SPW_MAX_EXTENSION_WORK) + " work budget")
         end
-        if ends_with(path, "/") then
+        if spw_path_is_directory(path) then
             give back {matched: no, work: spw_emm_work}
         end
         set spw_emm_name to basename(path)
@@ -2086,7 +2250,7 @@ module sys_path_walk
                     give back {matched: yes, work: spw_emm_work}
                 end
             else if spw_em_extension.kind is "suffix" then
-                if ends_with(spw_emm_lower, spw_em_extension.suffix) and length(spw_emm_lower) > length(spw_em_extension.suffix) then
+                if ends_with(spw_emm_lower, spw_em_extension.suffix) then
                     give back {matched: yes, work: spw_emm_work}
                 end
             else
@@ -2370,10 +2534,7 @@ module sys_path_walk
                 spw_fail("walk entries exceed the " + to_text(SPW_MAX_WALK_TOTAL_BYTES) + " cumulative byte limit")
             end
             if spw_we_entry is not "" then
-                set spw_we_entry_is_dir to no
-                if ends_with(spw_we_entry, "/") then
-                    set spw_we_entry_is_dir to yes
-                end
+                set spw_we_entry_is_dir to spw_path_is_directory(spw_we_entry)
                 set spw_we_entry_detail to spw_normalize_path_detail(spw_we_entry)
                 set spw_we_entry_normalized to spw_we_entry_detail.normalized
                 set spw_we_entry_parts to spw_we_entry_detail.parts
@@ -2399,7 +2560,10 @@ module sys_path_walk
                         end
                     end
                     if spw_we_include is yes and spw_we_include_hidden is no then
-                        if spw_has_hidden_segment_parts(spw_we_entry_parts) then
+                        // Hidden detection is relative to the resolved subject so
+                        // an explicitly selected hidden root does not hide all of
+                        // its visible descendants.
+                        if spw_has_hidden_segment_parts(spw_path_segments(spw_we_subject)) then
                             set spw_we_include to no
                         end
                     end
@@ -2440,7 +2604,7 @@ module sys_path_walk
         end
         give back spw_list_dedupe_sorted(sort(spw_we_result))
     end
-    export glob_match, glob_to_regex, is_glob_pattern
+    export glob_match, glob_to_regex, glob_to_regex_linear, is_glob_pattern
     export normalize_path, basename, dirname, relative_to
     export filter_ext, walk_entries
 end

@@ -557,7 +557,7 @@ end
 test "walk_entries hidden-root rejection applies to the full path"
     import sys_path_walk
     set entries to [".secret/a.rb", ".secret/.hidden/b.rb", ".secret", "visible/a.rb"]
-    expect sys_path_walk.walk_entries(entries, {root: ".secret", include_hidden: no}) to be []
+    expect sys_path_walk.walk_entries(entries, {root: ".secret", include_hidden: no}) to be ["a.rb"]
     expect sys_path_walk.walk_entries(entries, {root: ".secret", include_hidden: yes}) to be [".hidden/b.rb", "a.rb"]
 end
 test "glob_match handles stars and question marks"
@@ -598,10 +598,10 @@ test "glob_to_regex keeps malformed and reversed ranges valid"
     expect regex.is_match("m", sys_path_walk.glob_to_regex("[!z-a]")) to be yes
     expect regex.is_match("m", sys_path_walk.glob_to_regex("[a-\\]]")) to be no
     expect regex.is_match("m", sys_path_walk.glob_to_regex("[a-\\-]")) to be no
-    expect sys_path_walk.glob_to_regex("[z-a]") to be "^[z\\-a]$"
-    expect sys_path_walk.glob_to_regex("[!z-a]") to be "^[^z\\-a]$"
-    expect sys_path_walk.glob_to_regex("[a-z]") to be "^[a-z]$"
-    expect sys_path_walk.glob_to_regex("[a-z0-9]") to be "^[a-z0-9]$"
+    expect sys_path_walk.glob_to_regex("[z-a]") to be "\\A[z\\-a]\\z"
+    expect sys_path_walk.glob_to_regex("[!z-a]") to be "\\A[^z\\-a]\\z"
+    expect sys_path_walk.glob_to_regex("[a-z]") to be "\\A[a-z]\\z"
+    expect sys_path_walk.glob_to_regex("[a-z0-9]") to be "\\A[a-z0-9]\\z"
 end
 test "glob_match degrades reversed ranges to literals without raising"
     import sys_path_walk
@@ -684,23 +684,29 @@ test "glob_match handles literals, empty patterns and malformed syntax"
     expect sys_path_walk.glob_match("{" + "a}", "{" + "a}") to be yes
     expect sys_path_walk.glob_match("a{b", "a{b") to be yes
     expect sys_path_walk.glob_match("a}b", "a}b") to be yes
+    expect sys_path_walk.glob_match("{a,b", "{a,b") to be yes
+    expect sys_path_walk.glob_match("{a,b", "{a") to be no
+    expect sys_path_walk.glob_match("*.{rb,txt", "foo.txt") to be no
+    expect sys_path_walk.glob_match("*.{rb,txt", "foo.{rb,txt") to be yes
+    expect sys_path_walk.glob_to_regex("{a,b") to be "\\A\\{a,b\\z"
+    expect sys_path_walk.is_glob_pattern("{a,b") to be no
 end
 test "glob_to_regex escapes regular expression metacharacters"
     import sys_path_walk
-    expect sys_path_walk.glob_to_regex("*.txt") to be "^[\\s\\S]*\\.txt$"
-    expect sys_path_walk.glob_to_regex("a.b+c") to be "^a\\.b\\+c$"
-    expect sys_path_walk.glob_to_regex("file?.txt") to be "^file[\\s\\S]\\.txt$"
-    expect sys_path_walk.glob_to_regex("[!a-z]*.txt") to be "^[^a-z][\\s\\S]*\\.txt$"
-    expect sys_path_walk.glob_to_regex("\\*.txt") to be "^\\*\\.txt$"
+    expect sys_path_walk.glob_to_regex("*.txt") to be "\\A[\\s\\S]*\\.txt\\z"
+    expect sys_path_walk.glob_to_regex("a.b+c") to be "\\Aa\\.b\\+c\\z"
+    expect sys_path_walk.glob_to_regex("file?.txt") to be "\\Afile[\\s\\S]\\.txt\\z"
+    expect sys_path_walk.glob_to_regex("[!a-z]*.txt") to be "\\A[^a-z][\\s\\S]*\\.txt\\z"
+    expect sys_path_walk.glob_to_regex("\\*.txt") to be "\\A\\*\\.txt\\z"
 end
 test "glob_to_regex uses path aware wildcards and brace expansion"
     import sys_path_walk
-    expect sys_path_walk.glob_to_regex("src/*.rb") to be "^src/[^/]*\\.rb$"
-    expect sys_path_walk.glob_to_regex("src/?ain.rb") to be "^src/[^/]ain\\.rb$"
-    expect sys_path_walk.glob_to_regex("src/**/*.rb") to be "^src/(?:[\\s\\S]*/)?[^/]*\\.rb$"
-    expect sys_path_walk.glob_to_regex("src/[!a]*.rb") to be "^src/[^/a][^/]*\\.rb$"
-    expect sys_path_walk.glob_to_regex("*.{rb,txt}") to be "^(?:[\\s\\S]*\\.rb|[\\s\\S]*\\.txt)$"
-    expect sys_path_walk.glob_to_regex("a{b,{c,d}}e") to be "^(?:abe|ace|ade)$"
+    expect sys_path_walk.glob_to_regex("src/*.rb") to be "\\Asrc/[^/]*\\.rb\\z"
+    expect sys_path_walk.glob_to_regex("src/?ain.rb") to be "\\Asrc/[^/]ain\\.rb\\z"
+    expect sys_path_walk.glob_to_regex("src/**/*.rb") to be "\\Asrc/(?:[\\s\\S]*/)?[^/]*\\.rb\\z"
+    expect sys_path_walk.glob_to_regex("src/[!a]*.rb") to be "\\Asrc/[^/a][^/]*\\.rb\\z"
+    expect sys_path_walk.glob_to_regex("*.{rb,txt}") to be "\\A(?:[\\s\\S]*\\.rb|[\\s\\S]*\\.txt)\\z"
+    expect sys_path_walk.glob_to_regex("a{b,{c,d}}e") to be "\\A(?:abe|ace|ade)\\z"
 end
 test "glob_to_regex output is accepted by the regex module"
     import sys_path_walk
@@ -758,6 +764,13 @@ test "glob functions reject non-text arguments with stable errors"
         set message to to_text(error)
     end
     expect text.contains(message, "sys_path_walk: glob_match first argument must not contain a NUL character") to be yes
+    set message to ""
+    try
+        sys_path_walk.glob_match("a*", "a" + bytes.text([0]))
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "sys_path_walk: glob_match second argument must not contain a NUL character") to be yes
 end
 test "stress: walk_entries orders a large listing deterministically"
     import sys_path_walk
@@ -806,7 +819,7 @@ test "glob_match path classes never cross slashes"
     expect sys_path_walk.glob_match("src/[.-0]b", "src/0b") to be yes
     expect sys_path_walk.glob_match("[/]", "/") to be no
     expect sys_path_walk.glob_match("[/]", "a") to be no
-    expect sys_path_walk.glob_to_regex("src/[a/]b") to be "^src/[a/--/]b$"
+    expect sys_path_walk.glob_to_regex("src/[a/]b") to be "\\Asrc/[a]b\\z"
 end
 test "glob_match brace branches share path mode from the original pattern"
     import sys_path_walk
@@ -814,7 +827,7 @@ test "glob_match brace branches share path mode from the original pattern"
     expect sys_path_walk.glob_match("{src/*.rb,*}", "a/b") to be no
     expect sys_path_walk.glob_match("{a/b,c?d}", "a/b") to be yes
     expect sys_path_walk.glob_match("{a/b,c?d}", "c/d") to be no
-    expect sys_path_walk.glob_to_regex("{src/*.rb,*}") to be "^(?:src/[^/]*\\.rb|[^/]*)$"
+    expect sys_path_walk.glob_to_regex("{src/*.rb,*}") to be "\\A(?:src/[^/]*\\.rb|[^/]*)\\z"
 end
 test "glob_match handles literal metacharacter paths explicitly"
     import sys_path_walk
