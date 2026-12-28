@@ -214,3 +214,63 @@ test "compute_frame_crc16 requires a valid FLAC frame structure and rejects inva
     expect short_header.reason to be "FLAC frame_size 6 is too small for the 6-byte header plus its CRC-16"
     expect short_header.message to be short_header.reason
 end
+test "zero-length text CRC paths stay bounded and preserve provable range errors"
+    import media_flac_frame to F
+    to repeat_ascii(target)
+        set piece to "x"
+        while length(piece) < target
+            set piece to piece + piece
+        end
+        give back text.slice(piece, 0, target)
+    end
+    set large_text to repeat_ascii(200000)
+    // Whole-text validation for 200000 ASCII bytes exceeds the 131072-byte
+    // work budget, so even zero-length scans fail closed with work_limit.
+    expect F.try_crc8(large_text, 0, 0).error_code to be "work_limit"
+    expect F.try_crc8(large_text, 131072, 0).error_code to be "work_limit"
+    expect F.try_crc16(large_text, length(large_text), 0).error_code to be "work_limit"
+    expect F.try_crc8(large_text, 200001, 0).error_code to be "work_limit"
+    // Range errors provable from the 4x character upper bound still precede
+    // the work-budget rejection without scanning.
+    expect F.try_crc8(large_text, 800001, 0).error_code to be "bad_offset"
+    expect F.try_crc16(large_text, 0, 800001).error_code to be "bad_count"
+    set multibyte to "éé"
+    expect F.try_crc8(multibyte, 1, 0).ok to be yes
+    expect F.try_crc16(multibyte, 2, 0).ok to be yes
+    expect F.try_crc8(multibyte, 5, 0).error_code to be "bad_offset"
+    expect F.try_crc8("", nothing, 0).ok to be yes
+end
+test "malformed and list-like CRC inputs stay inside structured error contracts"
+    import media_flac_frame to F
+    set hostile_record to collections.namedtuple(["0"], [1])
+    for each candidate in [hostile_record, {}, nothing, yes, 1.5, -1]
+        set caught8 to no
+        try
+            set result8 to F.try_crc8(candidate)
+            expect result8.ok to be no
+            expect result8.error_code to be "bad_type"
+            expect result8.code to be "bad_type"
+            expect result8.reason to be "CRC-8 data must be text or a list of byte values"
+        catch error
+            set caught8 to yes
+        end
+        expect caught8 to be no
+        set result16 to F.try_crc16(candidate)
+        expect result16.ok to be no
+        expect result16.error_code to be "bad_type"
+        expect result16.code to be "bad_type"
+        expect result16.reason to be "CRC-16 data must be text or a list of byte values"
+    end
+    for each bad_list in [[1, 256], [1, -1], [1, 1.5], [1, "2"], [1, nothing], [1, {}]]
+        set list_result8 to F.try_crc8(bad_list)
+        expect list_result8.ok to be no
+        expect list_result8.error_code to be "bad_type"
+        expect list_result8.code to be "bad_type"
+        expect list_result8.reason to be "CRC-8 data byte at index 1 must be a whole number from 0 to 255"
+        set list_result16 to F.try_crc16(bad_list)
+        expect list_result16.ok to be no
+        expect list_result16.error_code to be "bad_type"
+        expect list_result16.code to be "bad_type"
+        expect list_result16.reason to be "CRC-16 data byte at index 1 must be a whole number from 0 to 255"
+    end
+end

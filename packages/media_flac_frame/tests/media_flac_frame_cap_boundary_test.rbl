@@ -10,11 +10,14 @@ test "enforces the input cap at the exact 1 MiB boundary for text and lists"
         give back text.slice(piece, 0, target)
     end
 
+    // Inputs whose character count itself exceeds the 1 MiB cap fail cheaply
+    // with too_large. A 1 MiB input exceeds the 131072-byte work budget and
+    // fails closed with work_limit before full conversion.
     set at_cap_text to make_text(1048576)
     expect length(at_cap_text) to be 1048576
     set at_cap_result to F.try_parse_frame_header(at_cap_text)
     expect at_cap_result.ok to be no
-    expect at_cap_result.error_code to be "bad_sync"
+    expect at_cap_result.error_code to be "work_limit"
 
     set over_cap_text to make_text(1048577)
     expect length(over_cap_text) to be 1048577
@@ -32,7 +35,7 @@ test "enforces the input cap at the exact 1 MiB boundary for text and lists"
     set at_cap_list to bytes.from_text(at_cap_text)
     set at_cap_list_result to F.try_parse_frame_header(at_cap_list)
     expect at_cap_list_result.ok to be no
-    expect at_cap_list_result.error_code to be "bad_sync"
+    expect at_cap_list_result.error_code to be "work_limit"
 end
 test "enforces the byte cap for multibyte UTF-8 text before encoding beyond the cap"
     import media_flac_frame to F
@@ -51,29 +54,30 @@ test "enforces the byte cap for multibyte UTF-8 text before encoding beyond the 
     expect length(bytes.from_text(at_cap_two)) to be 1048576
     set at_cap_two_result to F.try_parse_frame_header(at_cap_two)
     expect at_cap_two_result.ok to be no
-    expect at_cap_two_result.error_code to be "bad_sync"
+    expect at_cap_two_result.error_code to be "work_limit"
 
     // 524289 characters are 1048578 bytes, still under the character cap.
+    // Proving the byte-cap violation requires scanning past the work budget,
+    // so bounded streaming fails closed with work_limit.
     set over_cap_two to repeat_to(524289, "é")
     expect length(over_cap_two) to be 524289
     set over_two_result to F.try_parse_frame_header(over_cap_two)
     expect over_two_result.ok to be no
-    expect over_two_result.error_code to be "too_large"
-    expect F.verify_frame_crc16(over_cap_two).error_code to be "too_large"
+    expect over_two_result.error_code to be "work_limit"
+    expect F.verify_frame_crc16(over_cap_two).error_code to be "work_limit"
 
     // Four-byte UTF-8: 262144 characters are exactly 1048576 bytes.
     set at_cap_four to repeat_to(262144, "😀")
     expect length(bytes.from_text(at_cap_four)) to be 1048576
     set at_cap_four_result to F.decode_utf8_number_at(at_cap_four)
-    expect at_cap_four_result.ok to be yes
-    expect at_cap_four_result.value to be 128512
-    expect at_cap_four_result.next to be 4
+    expect at_cap_four_result.ok to be no
+    expect at_cap_four_result.error_code to be "work_limit"
 
     set over_cap_four to repeat_to(262145, "😀")
     expect length(bytes.from_text(over_cap_four)) to be 1048580
     set over_four_result to F.try_parse_frame_header(over_cap_four)
     expect over_four_result.ok to be no
-    expect over_four_result.error_code to be "too_large"
+    expect over_four_result.error_code to be "work_limit"
 end
 
 test "a valid max-size header with a declared frame beyond 1 MiB is rejected by the frame_size cap"
@@ -127,14 +131,26 @@ test "text and list offset windows at the work budget are equivalent"
         end
         give back text.slice(piece, 0, target)
     end
-    set offset to 131070
-    set text_value to repeat_ascii(offset) + "abcdef"
-    set list_value to bytes.from_text(text_value)
-    set text_parsed to F.try_parse_frame_header(text_value, {offset: offset})
-    set list_parsed to F.try_parse_frame_header(list_value, {offset: offset})
+    set within_offset to 131066
+    set within_value to repeat_ascii(within_offset) + "abcdef"
+    expect length(within_value) to be 131072
+    set within_list to bytes.from_text(within_value)
+    set text_parsed to F.try_parse_frame_header(within_value, {offset: within_offset})
+    set list_parsed to F.try_parse_frame_header(within_list, {offset: within_offset})
     expect text_parsed.ok to be no
     expect text_parsed.error_code to be "bad_sync"
     expect text_parsed.error_code to be list_parsed.error_code
-    expect F.try_parse_frame_header(text_value, {offset: 131076}).error_code to be "truncated_header"
-    expect F.try_parse_frame_header(text_value, {offset: 131077}).error_code to be "bad_offset"
+    expect text_parsed.reason to be list_parsed.reason
+
+    // Past the work budget both representations fail closed identically.
+    set offset to 131070
+    set text_value to repeat_ascii(offset) + "abcdef"
+    set list_value to bytes.from_text(text_value)
+    set text_over to F.try_parse_frame_header(text_value, {offset: offset})
+    set list_over to F.try_parse_frame_header(list_value, {offset: offset})
+    expect text_over.ok to be no
+    expect text_over.error_code to be "work_limit"
+    expect text_over.error_code to be list_over.error_code
+    expect F.try_parse_frame_header(text_value, {offset: 131076}).error_code to be "work_limit"
+    expect F.try_parse_frame_header(text_value, {offset: 131077}).error_code to be "work_limit"
 end

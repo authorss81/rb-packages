@@ -51,6 +51,16 @@ test "parse_frame_header maps every valid channel assignment and rejects reserve
         expect header.channel_assignment to be code
         expect header.channels to be expected_count
         expect header.channel_mode to be expected_modes[code]
+        // Channel assignment 1 is two independent channels (stereo), just as
+        // assignments 8-10 are the side-channel stereo decorrelation modes.
+        set expected_stereo to no
+        if code is 1 or code >= 8 then
+            set expected_stereo to yes
+        end
+        expect header.stereo to be expected_stereo
+        expect header.left_side to be (code is 8)
+        expect header.right_side to be (code is 9)
+        expect header.mid_side to be (code is 10)
         expect header.crc8_ok to be yes
         set code to code + 1
     end

@@ -63,33 +63,43 @@ test "option normalization lets verify_crc16: no keep frame_size as a boundary"
     import media_flac_frame to F
     set frame to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 29]
     set size_then_no to F.try_parse_frame_header(frame, {frame_size: 12}, {verify_crc16: no})
-    expect size_then_no.ok to be yes
+    expect size_then_no.ok to be no
+    expect size_then_no.error_code to be "unverified_crc16"
     expect size_then_no.frame_size to be 12
     expect size_then_no.crc16_verified to be no
     expect size_then_no.crc16_ok to be nothing
+    expect size_then_no.structural_valid to be yes
+    expect size_then_no.integrity_valid to be no
     set no_then_size to F.try_parse_frame_header(frame, {verify_crc16: no}, {frame_size: 12})
-    expect no_then_size.ok to be yes
+    expect no_then_size.ok to be no
+    expect no_then_size.error_code to be "unverified_crc16"
     expect no_then_size.frame_end to be 12
     expect no_then_size.crc16_verified to be no
     set alias_then_no to F.try_parse_frame_header(frame, {frame_size: 12}, {verify_frame: no})
-    expect alias_then_no.ok to be yes
+    expect alias_then_no.ok to be no
+    expect alias_then_no.error_code to be "unverified_crc16"
     expect alias_then_no.crc16_verified to be no
     set size_then_yes to F.try_parse_frame_header(frame, {frame_size: 12}, {verify_crc16: yes})
     expect size_then_yes.ok to be yes
     expect size_then_yes.crc16_ok to be yes
-    // Disabling verification keeps the declared boundary but never reports a
-    // mismatch as a parse failure.
+    // Disabling CRC-16 verification keeps the declared boundary enforced but
+    // reports an explicit unverified-integrity error rather than success.
     set same_record_override to F.try_parse_frame_header(frame, {frame_size: 12, verify_crc16: no})
-    expect same_record_override.ok to be yes
+    expect same_record_override.ok to be no
+    expect same_record_override.error_code to be "unverified_crc16"
     expect same_record_override.crc16_verified to be no
     set same_record_alias_override to F.try_parse_frame_header(frame, {frame_size: 12, verify_frame: no})
-    expect same_record_alias_override.ok to be yes
+    expect same_record_alias_override.ok to be no
+    expect same_record_alias_override.error_code to be "unverified_crc16"
     expect same_record_alias_override.crc16_verified to be no
     set corrupt to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 28]
     set unchecked_corrupt to F.try_parse_frame_header(corrupt, {frame_size: 12, verify_crc16: no})
-    expect unchecked_corrupt.ok to be yes
+    expect unchecked_corrupt.ok to be no
+    expect unchecked_corrupt.error_code to be "unverified_crc16"
     expect unchecked_corrupt.crc16_ok to be nothing
     expect unchecked_corrupt.crc16_verified to be no
+    expect unchecked_corrupt.structural_valid to be yes
+    expect unchecked_corrupt.integrity_valid to be no
     expect F.try_parse_frame_header(corrupt, {frame_size: 12}).error_code to be "bad_crc16"
 end
 test "non-finite and extreme finite numeric boundaries fail without corruption"
@@ -103,124 +113,134 @@ test "non-finite and extreme finite numeric boundaries fail without corruption"
     set finite_fraction to F.try_frame_sample_count({code: 6, extra: 1.5})
     expect finite_fraction.ok to be no
     expect finite_fraction.error_code to be "bad_block_size"
-    // Derive non-finite values defensively: some runtimes reject these
-    // expressions before the package is called. When values are available,
-    // verify the structured-error contract directly instead of count-only
-    // exception checks.
+    // Deterministic runtime-independent non-finite fixtures: canonical spellings
+    // that every runtime can construct. When the runtime can also materialize
+    // genuine float NaN/Infinity values, those are added to the same fixture
+    // sets so the same unconditional assertions exercise both forms.
+    set nan_fixtures to ["NaN", "+NaN", "-NaN", "nan"]
+    set inf_fixtures to ["Infinity", "+Infinity", "-Infinity", "inf", "-inf"]
     set nan_value to nothing
-    set inf_value to nothing
     try
-        set nan_value to 0.0 / 0.0
+        set nan_probe to 0.0 / 0.0
+        if is_number(nan_probe) then
+            if nan_probe is not nan_probe then
+                set nan_value to nan_probe
+            end
+        end
     catch error
         set nan_value to nothing
     end
+    if nan_value is nothing then
+        set nan_parse to might fail to_number("NaN")
+        if is_number(nan_parse) then
+            if nan_parse is not nan_parse then
+                set nan_value to nan_parse
+            end
+        end
+    end
+    if nan_value is not nothing then
+        set nan_fixtures to push(nan_fixtures, nan_value)
+    end
+    set inf_value to nothing
     try
-        set inf_value to 1.0 / 0.0
+        set inf_probe to 1.0 / 0.0
+        if is_number(inf_probe) then
+            if inf_probe - inf_probe is not 0 then
+                set inf_value to inf_probe
+            end
+        end
     catch error
         set inf_value to nothing
     end
-
-    set nonfinite_failures to 0
-    set nonfinite_checks to 0
-    set nonfinite_runtime_guards to 0
-    if nan_value is nothing then
-        // This runtime forbids constructing NaN at all. Assert that guard
-        // explicitly so the test can never pass by silently skipping checks.
-        set nan_guard to no
-        try
-            set nan_probe to 0.0 / 0.0
-        catch error
-            set nan_guard to yes
-        end
-        expect nan_guard to be yes
-        set nonfinite_runtime_guards to nonfinite_runtime_guards + 1
-    end
     if inf_value is nothing then
-        set inf_guard to no
-        try
-            set inf_probe to 1.0 / 0.0
-        catch error
-            set inf_guard to yes
+        set inf_parse to might fail json.parse("1e999")
+        if is_number(inf_parse) then
+            if inf_parse - inf_parse is not 0 then
+                set inf_value to inf_parse
+            end
         end
-        expect inf_guard to be yes
-        set nonfinite_runtime_guards to nonfinite_runtime_guards + 1
     end
-    if nan_value is not nothing then
-        set nonfinite_checks to nonfinite_checks + 4
+    if inf_value is not nothing then
+        set inf_fixtures to push(inf_fixtures, inf_value)
+    end
+
+    for each nan_fixture in nan_fixtures
+        set nan_failures to 0
+        set nan_checks to 4
         try
-            F.crc8([nan_value])
+            F.crc8([nan_fixture])
         catch error
-            set nonfinite_failures to nonfinite_failures + 1
+            set nan_failures to nan_failures + 1
         end
         try
-            F.crc8([1, 2], nan_value, 1)
+            F.crc8([1, 2], nan_fixture, 1)
         catch error
-            set nonfinite_failures to nonfinite_failures + 1
+            set nan_failures to nan_failures + 1
         end
         try
-            F.frame_sample_count({block_size: nan_value})
+            F.frame_sample_count({block_size: nan_fixture})
         catch error
-            set nonfinite_failures to nonfinite_failures + 1
+            set nan_failures to nan_failures + 1
         end
         try
-            F.frame_sample_count(nan_value)
+            F.frame_sample_count(nan_fixture)
         catch error
-            set nonfinite_failures to nonfinite_failures + 1
+            set nan_failures to nan_failures + 1
         end
-        set nan_size to F.try_parse_frame_header(frame, {frame_size: nan_value})
+        set nan_size to F.try_parse_frame_header(frame, {frame_size: nan_fixture})
         expect nan_size.ok to be no
         expect nan_size.valid to be no
         expect nan_size.error_code to be "bad_frame_size"
         expect nan_size.code to be "bad_frame_size"
         expect nan_size.reason to be "frame_size must be a whole number"
         expect nan_size.message to be "frame_size must be a whole number"
-        set nan_offset to F.try_parse_frame_header(frame, {offset: nan_value})
+        set nan_offset to F.try_parse_frame_header(frame, {offset: nan_fixture})
         expect nan_offset.ok to be no
         expect nan_offset.error_code to be "bad_offset"
         expect nan_offset.code to be "bad_offset"
         expect nan_offset.reason to be "[offset] must be a whole number"
         expect nan_offset.message to be "[offset] must be a whole number"
-        set nan_verify_size to F.verify_frame_crc16(frame, nan_value)
+        set nan_verify_size to F.verify_frame_crc16(frame, nan_fixture)
         expect nan_verify_size.ok to be no
         expect nan_verify_size.error_code to be "bad_frame_size"
+        expect nan_failures to be nan_checks
     end
-    if inf_value is not nothing then
-        set nonfinite_checks to nonfinite_checks + 4
+
+    for each inf_fixture in inf_fixtures
+        set inf_failures to 0
+        set inf_checks to 4
         try
-            F.crc8([inf_value])
+            F.crc8([inf_fixture])
         catch error
-            set nonfinite_failures to nonfinite_failures + 1
+            set inf_failures to inf_failures + 1
         end
         try
-            F.crc16([1, 2], 0, inf_value)
+            F.crc16([1, 2], 0, inf_fixture)
         catch error
-            set nonfinite_failures to nonfinite_failures + 1
+            set inf_failures to inf_failures + 1
         end
         try
-            F.frame_sample_count(inf_value)
+            F.frame_sample_count(inf_fixture)
         catch error
-            set nonfinite_failures to nonfinite_failures + 1
+            set inf_failures to inf_failures + 1
         end
         try
-            F.frame_sample_count(6, inf_value)
+            F.frame_sample_count(6, inf_fixture)
         catch error
-            set nonfinite_failures to nonfinite_failures + 1
+            set inf_failures to inf_failures + 1
         end
-        set inf_size to F.try_parse_frame_header(frame, {frame_size: inf_value})
+        set inf_size to F.try_parse_frame_header(frame, {frame_size: inf_fixture})
         expect inf_size.ok to be no
         expect inf_size.error_code to be "bad_frame_size"
         expect inf_size.code to be "bad_frame_size"
-        set inf_offset to F.try_parse_frame_header(frame, {offset: inf_value})
+        set inf_offset to F.try_parse_frame_header(frame, {offset: inf_fixture})
         expect inf_offset.ok to be no
         expect inf_offset.error_code to be "bad_offset"
         expect inf_offset.code to be "bad_offset"
-        set inf_verify_size to F.verify_frame_crc16(frame, inf_value)
+        set inf_verify_size to F.verify_frame_crc16(frame, inf_fixture)
         expect inf_verify_size.ok to be no
         expect inf_verify_size.error_code to be "bad_frame_size"
-    end
-    expect nonfinite_failures to be nonfinite_checks
-    if nan_value is nothing and inf_value is nothing then
-        expect nonfinite_runtime_guards to be 2
+        expect inf_failures to be inf_checks
     end
 
     // Deterministic non-NaN offset checks verify the exact same contract on

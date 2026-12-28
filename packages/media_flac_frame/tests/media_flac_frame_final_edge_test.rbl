@@ -100,8 +100,10 @@ test "try_frame_sample_count reports minimum and maximum boundaries and invalid 
 end
 test "crc8 treats text as UTF-8 bytes and handles end-of-input slices and bad offsets"
     import media_flac_frame to F
-    expect F.crc8("é") to be F.crc8([195, 169])
-    expect F.crc8("é", 1, 1) to be F.crc8([169])
+    expect F.crc8("123456789") to be 244
+    expect F.crc8("é") to be 132
+    expect F.crc8([195, 169]) to be 132
+    expect F.crc8("é", 1, 1) to be 86
     expect F.crc8([1, 2, 3], 3, 0) to be 0
     expect F.try_crc8([1, 2, 3], 4, 0).error_code to be "bad_offset"
     set negative_offset_rejected to F.try_crc8("abc", -1)
@@ -113,8 +115,10 @@ test "crc8 treats text as UTF-8 bytes and handles end-of-input slices and bad of
 end
 test "crc16 treats text as UTF-8 bytes and rejects negative offsets and oversized slices"
     import media_flac_frame to F
-    expect F.crc16("é") to be F.crc16([195, 169])
-    expect F.crc16("é", 1, 1) to be F.crc16([169])
+    expect F.crc16("123456789") to be 65256
+    expect F.crc16("é") to be 2553
+    expect F.crc16([195, 169]) to be 2553
+    expect F.crc16("é", 1, 1) to be 1014
     expect F.crc16([1, 2, 3], 3, 0) to be 0
     set negative_offset_rejected to F.try_crc16("abc", -1)
     expect negative_offset_rejected.ok to be no

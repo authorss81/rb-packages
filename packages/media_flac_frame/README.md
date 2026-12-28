@@ -34,18 +34,23 @@ byte values rather than an alias of caller-supplied fields.
 Parses one FLAC frame header and returns a record. `offset` defaults to `0`
 and may also be supplied as an `offset` field in an options record. By default
 the header CRC-8 is verified. Pass `no` as the second or third argument, or
-`{verify_crc8: no}`, to inspect a header with a damaged checksum. When a
-`frame_size` option is supplied, the CRC-16 of the complete frame is also
-verified unless `verify_crc16: no` is given. With `verify_crc16: no`, the
-declared `frame_size` still enforces header parsing, truncation, and
-header-plus-CRC-16 size boundaries, but no CRC-16 payload scan is performed,
-CRC-16 result fields are `nothing`, and `crc16_verified` is `no`; an
-unverified parse is therefore not subject to the CRC-16 `work_limit`.
-Because the full-frame integrity check was declined, the returned status is
-`structural_valid: yes` but `valid: no` and `integrity_valid: no` whenever a
-declared `frame_size` boundary is present without CRC-16 verification.
+`{verify_crc8: no}`, to retain the parsed structural fields of a header with a
+damaged checksum; public parsing still classifies it as an integrity failure
+with `ok: no`, `error_code: "bad_crc8"`, `structural_valid: yes`,
+`integrity_valid: no`, and `valid: no`. When a `frame_size` option is supplied,
+the CRC-16 of the complete frame is also verified unless `verify_crc16: no` is
+given. With `verify_crc16: no`, the declared `frame_size` still enforces header
+parsing, truncation, and header-plus-CRC-16 size boundaries, but no CRC-16
+payload scan is performed, CRC-16 result fields are `nothing`, and
+`crc16_verified` is `no`; an unverified parse is therefore not subject to the
+CRC-16 `work_limit`. Because the full-frame integrity check was declined, the
+returned status is `ok: no`, `error_code: "unverified_crc16"`,
+`structural_valid: yes`, `integrity_valid: no`, and `valid: no` whenever a
+declared `frame_size` boundary is present without CRC-16 verification. A
+verified CRC-16 mismatch reports `ok: no` and `error_code: "bad_crc16"`.
 
-Invalid input raises a catchable `media_flac_frame:` runtime error. Use
+Invalid input, including these integrity failures, raises a catchable
+`media_flac_frame:` runtime error from `parse_frame_header`. Use
 `try_parse_frame_header` for the same parse with structured errors instead.
 
 ```redblue
@@ -80,7 +85,8 @@ Structured failures contain `ok: no`, `valid: no`, `error_code`, `code`,
 `reserved_sample_rate`, `bad_sample_rate`, `reserved_channel`,
 `reserved_sample_size`, `bad_sample_size`, `truncated_header`, `truncated_number`,
 `truncated_block_size`, `truncated_sample_rate`, `truncated_frame`,
-`invalid_utf8`, `overlong_utf8`, `bad_crc8`, `bad_crc16`, and `work_limit`. Boolean options
+`invalid_utf8`, `overlong_utf8`, `bad_crc8`, `unverified_crc16`, `bad_crc16`,
+and `work_limit`. Boolean options
 must be explicitly `yes` or `no`; passing `nothing` as an option value is
 rejected with `bad_options`. Verifying CRC-16 through `parse_frame_header`
 options (`verify_crc16`, `verify_frame_crc16`, or `verify_frame`) requires an
@@ -224,3 +230,18 @@ The frame layout and reserved-code rules follow RFC 9639 and libFLAC
 (Apache-2.0 OR MIT), Symphonia (MPL-2.0), and dr_flac (public domain or MIT-0).
 This package is an original pure Redblue implementation with no upstream source
 code and no FFI shims.
+
+### `sanitize_key_label(key)`
+
+Return the error-message-safe form of a field label. Unsafe control, format,
+separator, quote, backslash, bracket, and zero-width characters are replaced
+with `?`, non-text values return `<non-text-key>`, oversized labels return `?`,
+and long labels are truncated to at most 64 UTF-8 bytes with a trailing
+`...(truncated)` marker.
+
+### `record_field_read_count()` and `reset_record_field_read_count()`
+
+Diagnostic seams for verifying single-read record snapshots. The counter reports
+how many raw caller-record field reads were attempted since the last reset and
+never exposes record contents; it lets tests prove option and block-size
+consumers resolve every field from one validated snapshot.

@@ -116,65 +116,91 @@ test "zero-length scans and end offsets obey exact range and work-budget boundar
     expect F.try_crc8("é", 2, 1).error_code to be "bad_count"
     expect F.try_crc8("é", 3, 0).error_code to be "bad_offset"
 
-    // A zero-length or end-aligned slice is accepted from an over-budget list
-    // without converting the whole input.
+    // At the exact work budget, zero-length and end-aligned slices are valid.
     set at_budget to bytes.from_text(repeat_bytes(131072, "q"))
+    set at_budget_end_zero to F.try_crc8(at_budget, 131072, 0)
+    expect at_budget_end_zero.ok to be yes
+    expect at_budget_end_zero.value to be 0
+    set at_budget_tail_zero to F.try_crc8(at_budget, 131072)
+    expect at_budget_tail_zero.ok to be yes
+    expect at_budget_tail_zero.value to be 0
+    expect F.try_crc8(at_budget, 131072, 2).error_code to be "bad_count"
+    expect F.try_crc8(at_budget, 131073, 0).error_code to be "bad_offset"
+
+    // Over-budget lists fail closed before any whole-list conversion, even for
+    // zero-length/end-aligned slices. Provable range errors still win.
     set over_budget to chain(at_budget, [0])
     expect length(over_budget) to be 131073
-    set over_end_zero to F.try_crc8(over_budget, 131073, 0)
-    expect over_end_zero.ok to be yes
-    expect over_end_zero.value to be 0
-    set over_tail_zero to F.try_crc8(over_budget, 131073)
-    expect over_tail_zero.ok to be yes
-    expect over_tail_zero.value to be 0
-    expect F.try_crc8(over_budget, 131072, 1).ok to be yes
+    expect F.try_crc8(over_budget, 131073, 0).error_code to be "work_limit"
+    expect F.try_crc8(over_budget, 131073).error_code to be "work_limit"
+    expect F.try_crc8(over_budget, 131072, 1).error_code to be "work_limit"
     expect F.try_crc8(over_budget, 131072, 2).error_code to be "bad_count"
     expect F.try_crc8(over_budget, 131074, 0).error_code to be "bad_offset"
-    expect F.try_crc8(over_budget, 1, 131072).ok to be yes
+    expect F.try_crc8(over_budget, 1, 131072).error_code to be "work_limit"
     expect F.try_crc8(over_budget, 0, 131073).error_code to be "work_limit"
 
-    // Text uses the same byte-based end-offset and zero-length boundaries.
-    set over_text to repeat_bytes(131073, "q")
-    expect length(over_text) to be 131073
-    set text_end_zero to F.try_crc8(over_text, 131073, 0)
+    // Text at the work budget shares exact byte-based range boundaries; one
+    // byte more fails closed with work_limit because whole-text validation
+    // would exceed the budget.
+    set at_budget_text to repeat_bytes(131072, "q")
+    set text_end_zero to F.try_crc8(at_budget_text, 131072, 0)
     expect text_end_zero.ok to be yes
     expect text_end_zero.value to be 0
-    set text_tail_zero to F.try_crc8(over_text, 131073)
+    set text_tail_zero to F.try_crc8(at_budget_text, 131072)
     expect text_tail_zero.ok to be yes
     expect text_tail_zero.value to be 0
-    expect F.try_crc8(over_text, 131072, 2).error_code to be "bad_count"
-    expect F.try_crc8(over_text, 131074, 0).error_code to be "bad_offset"
+    expect F.try_crc8(at_budget_text, 131072, 2).error_code to be "bad_count"
+    expect F.try_crc8(at_budget_text, 131073, 0).error_code to be "bad_offset"
+    set over_text to repeat_bytes(131073, "q")
+    expect length(over_text) to be 131073
+    expect F.try_crc8(over_text, 131073, 0).error_code to be "work_limit"
+    expect F.try_crc8(over_text, 131073).error_code to be "work_limit"
+    expect F.try_crc8(over_text, 131072, 2).error_code to be "work_limit"
+    expect F.try_crc8(over_text, 131074, 0).error_code to be "work_limit"
     expect F.try_crc8(over_text, 0, 131073).error_code to be "work_limit"
 
-    // Parser, frame-CRC, and UTF-8 helpers classify end offsets exactly.
+    // Parser, frame-CRC, and UTF-8 helpers classify end offsets exactly inside
+    // the work budget, and fail closed past it.
     set frame to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 29]
     expect F.try_parse_frame_header(frame, 12).error_code to be "truncated_header"
     expect F.try_parse_frame_header(frame, 13).error_code to be "bad_offset"
     expect F.try_parse_frame_header(frame, 13).reason to be "frame offset is outside the input"
-    expect F.try_parse_frame_header(over_text, 131073).error_code to be "truncated_header"
-    expect F.try_parse_frame_header(over_text, 131074).error_code to be "bad_offset"
+    expect F.try_parse_frame_header(at_budget_text, 131072).error_code to be "truncated_header"
+    expect F.try_parse_frame_header(at_budget_text, 131073).error_code to be "bad_offset"
+    expect F.try_parse_frame_header(over_text, 131073).error_code to be "work_limit"
+    expect F.try_parse_frame_header(over_text, 131074).error_code to be "work_limit"
     expect F.verify_frame_crc16(frame, 2, 12).error_code to be "truncated_frame"
     expect F.verify_frame_crc16(frame, 2, 13).error_code to be "bad_offset"
     expect F.verify_frame_crc16(frame, nothing, 12).error_code to be "bad_frame_size"
-    expect F.verify_frame_crc16(over_text, 2, 131072).error_code to be "truncated_frame"
-    expect F.verify_frame_crc16(over_text, 2, 131074).error_code to be "bad_offset"
+    expect F.verify_frame_crc16(at_budget_text, 2, 131072).error_code to be "truncated_frame"
+    expect F.verify_frame_crc16(at_budget_text, 2, 131074).error_code to be "bad_offset"
+    expect F.verify_frame_crc16(over_text, 2, 131072).error_code to be "work_limit"
+    expect F.verify_frame_crc16(over_text, 2, 131074).error_code to be "work_limit"
     expect F.decode_utf8_number_at(frame, 12).error_code to be "truncated_number"
     expect F.decode_utf8_number_at(frame, 13).error_code to be "bad_offset"
     expect F.decode_utf8_number_at([194, 128], 2).error_code to be "truncated_number"
     expect F.decode_utf8_number_at([194, 128], 3).error_code to be "bad_offset"
 
-    // An over-budget byte list with a valid header and an explicitly
-    // unverified declared boundary parses structurally without scanning.
+    // An at-budget byte list with a valid header and an explicitly unverified
+    // declared boundary parses structurally without CRC-16 scanning.
     set header to [255, 248, 201, 24, 0, 194]
-    set large_frame to chain(header, bytes.from_text(repeat_bytes(131073 - 6, "z")))
-    expect length(large_frame) to be 131073
-    set unchecked_large to F.try_parse_frame_header(large_frame, {frame_size: 131073, verify_crc16: no})
-    expect unchecked_large.ok to be yes
+    set large_frame to chain(header, bytes.from_text(repeat_bytes(131072 - 6, "z")))
+    expect length(large_frame) to be 131072
+    set unchecked_large to F.try_parse_frame_header(large_frame, {frame_size: 131072, verify_crc16: no})
+    expect unchecked_large.ok to be no
+    expect unchecked_large.error_code to be "unverified_crc16"
     expect unchecked_large.structural_valid to be yes
     expect unchecked_large.integrity_valid to be no
     expect unchecked_large.valid to be no
     expect unchecked_large.crc16_verified to be no
     expect unchecked_large.crc16_ok to be nothing
+    expect unchecked_large.frame_size to be 131072
+    // One byte over the work budget fails closed even with CRC-16 disabled.
+    set over_large_frame to chain(header, bytes.from_text(repeat_bytes(131073 - 6, "z")))
+    expect length(over_large_frame) to be 131073
+    set unchecked_over to F.try_parse_frame_header(over_large_frame, {frame_size: 131073, verify_crc16: no})
+    expect unchecked_over.ok to be no
+    expect unchecked_over.error_code to be "work_limit"
 end
 
 test "deterministic malformed UTF-8 fixtures cover every rejection branch"

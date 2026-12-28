@@ -195,11 +195,15 @@ test "CRC-16 frame_size is explicit and exact header-plus-trailer boundary is en
     // check while keeping the declared frame boundary active.
     expect F.try_parse_frame_header(frame, {verify_crc16: yes, frame_size: 12}).ok to be yes
     set unattended to F.try_parse_frame_header(frame, {frame_size: 12, verify_crc16: no})
-    expect unattended.ok to be yes
+    expect unattended.ok to be no
+    expect unattended.error_code to be "unverified_crc16"
     expect unattended.frame_size to be 12
     expect unattended.crc16_verified to be no
+    expect unattended.structural_valid to be yes
+    expect unattended.integrity_valid to be no
     set unattended_alias to F.try_parse_frame_header(frame, {frame_size: 12, verify_frame_crc16: no})
-    expect unattended_alias.ok to be yes
+    expect unattended_alias.ok to be no
+    expect unattended_alias.error_code to be "unverified_crc16"
     expect unattended_alias.frame_end to be 12
     expect unattended_alias.crc16_verified to be no
     // CRC-16 can also be disabled without declaring a frame boundary.
@@ -906,17 +910,20 @@ test "text CRC ranges reject invalid offsets and counts before full byte convers
     expect bad_count.ok to be no
     expect bad_count.error_code to be "bad_count"
     expect bad_count.reason to be "count extends beyond the end of the input"
-    // Large text with an impossible range fails on the range error before any
-    // full byte-list materialization or scan-budget error.
+    // Range errors provable from the 4x character upper bound precede the
+    // work-budget rejection; exact lengths beyond the budget are not provable
+    // without an over-budget scan and fail closed with work_limit.
     set big_piece to "q"
     while length(big_piece) < 131073
         set big_piece to big_piece + big_piece
     end
     set big_text to text.slice(big_piece, 0, 131073)
     set big_offset to F.try_crc8(big_text, 200000, 0)
-    expect big_offset.error_code to be "bad_offset"
+    expect big_offset.error_code to be "work_limit"
     set big_count to F.try_crc16(big_text, 0, 200000)
-    expect big_count.error_code to be "bad_count"
+    expect big_count.error_code to be "work_limit"
+    expect F.try_crc8(big_text, 600000, 0).error_code to be "bad_offset"
+    expect F.try_crc16(big_text, 0, 600000).error_code to be "bad_count"
     set big_budget to F.try_crc8(big_text, 0, 131073)
     expect big_budget.error_code to be "work_limit"
 end
@@ -974,6 +981,9 @@ test "declared-frame CRC-16 helpers stay in exact behavioral parity with the par
     set corrupt_parsed to F.try_parse_frame_header(corrupt, {frame_size: 12})
     expect corrupt_parsed.ok to be no
     expect corrupt_parsed.error_code to be "bad_crc16"
+    expect corrupt_parsed.structural_valid to be yes
+    expect corrupt_parsed.integrity_valid to be no
+    expect corrupt_parsed.valid to be no
     set corrupt_verify to F.verify_frame_crc16(corrupt, 12, 0)
     expect corrupt_verify.ok to be no
     expect corrupt_verify.error_code to be "bad_crc16"
@@ -1030,40 +1040,48 @@ test "declared frame boundaries are enforced independently of optional CRC-16 sc
         give back text.slice(piece, 0, count)
     end
     set header to [255, 248, 201, 24, 0, 194]
-    // A declared oversized frame with verification disabled still enforces
+    // An at-budget declared frame with verification disabled still enforces
     // its boundary (truncation and header+CRC-16 room) without scanning the
-    // payload, so it must not fail the CRC-16 work budget.
-    set over_size to 131075
-    set over_body to bytes.from_text(repeat_bytes(over_size - 6, "z"))
-    set over_frame to chain(header, over_body)
-    expect length(over_frame) to be over_size
-    set unchecked to F.try_parse_frame_header(over_frame, {frame_size: over_size, verify_crc16: no})
-    expect unchecked.ok to be yes
+    // payload, so it does not fail the CRC-16 work budget.
+    set at_budget_size to 131072
+    set at_budget_body to bytes.from_text(repeat_bytes(at_budget_size - 6, "z"))
+    set at_budget_frame to chain(header, at_budget_body)
+    expect length(at_budget_frame) to be at_budget_size
+    set unchecked to F.try_parse_frame_header(at_budget_frame, {frame_size: at_budget_size, verify_crc16: no})
+    expect unchecked.ok to be no
+    expect unchecked.error_code to be "unverified_crc16"
     expect unchecked.structural_valid to be yes
     expect unchecked.integrity_valid to be no
     expect unchecked.valid to be no
-    expect unchecked.frame_size to be over_size
-    expect unchecked.frame_end to be over_size
+    expect unchecked.frame_size to be at_budget_size
+    expect unchecked.frame_end to be at_budget_size
     expect unchecked.crc16_verified to be no
     expect unchecked.crc16_ok to be nothing
     expect unchecked.stored_crc16 to be nothing
     expect unchecked.computed_crc16 to be nothing
-    // The default still verifies and fails closed on the work budget.
+    // Over-budget inputs fail closed with or without CRC-16 verification.
+    set over_size to 131073
+    set over_body to bytes.from_text(repeat_bytes(over_size - 6, "z"))
+    set over_frame to chain(header, over_body)
+    expect length(over_frame) to be over_size
+    expect F.try_parse_frame_header(over_frame, {frame_size: over_size, verify_crc16: no}).error_code to be "work_limit"
     expect F.try_parse_frame_header(over_frame, {frame_size: over_size}).error_code to be "work_limit"
     // Boundary failures remain active when verification is disabled.
-    expect F.try_parse_frame_header(over_frame, {frame_size: over_size + 1, verify_crc16: no}).error_code to be "truncated_frame"
+    expect F.try_parse_frame_header(at_budget_frame, {frame_size: at_budget_size + 1, verify_crc16: no}).error_code to be "truncated_frame"
     expect F.try_parse_frame_header(chain(header, [0]), {frame_size: 7, verify_crc16: no}).error_code to be "bad_frame_size"
     // When CRC-16 verification was declined, the declared boundary alone
     // determines structural success; integrity validity must not be reported
     // as verified, even for a checksum-corrupt frame.
     set corrupt to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 28]
     set skipped to F.try_parse_frame_header(corrupt, {frame_size: 12, verify_crc16: no})
-    expect skipped.ok to be yes
+    expect skipped.ok to be no
+    expect skipped.error_code to be "unverified_crc16"
     expect skipped.structural_valid to be yes
     expect skipped.valid to be no
     expect skipped.integrity_valid to be no
     expect skipped.crc16_verified to be no
     expect skipped.crc16_ok to be nothing
+    expect skipped.frame_size to be 12
 end
 
 test "oversized raw record keys are rejected before membership or sanitization"
@@ -1132,21 +1150,28 @@ test "high-offset small-window scans match byte-list windows under the span budg
     set high_text_utf8 to F.decode_utf8_number_at(big_text, high_offset)
     expect high_text_utf8.ok to be no
     expect high_text_utf8.error_code to be "work_limit"
-    // Within the budget, the same span-charged text window still works.
-    set in_budget_offset to 131060
-    set in_budget_text to F.try_crc8(big_text, in_budget_offset, 8)
+    // At the exact work budget, a high-offset small window still succeeds
+    // after the entire input is validated within budget.
+    set at_budget_text to mff_repeat_text(131072, "q")
+    set at_budget_offset to 131064
+    set in_budget_text to F.try_crc8(at_budget_text, at_budget_offset, 8)
     expect in_budget_text.ok to be yes
     expect in_budget_text.value to be F.crc8("qqqqqqqq")
-    // Lists slice directly from the requested offset and still allow a tiny
-    // high-offset window without converting the whole input.
+    // Over-budget lists fail closed rather than slicing a high-offset window
+    // without validating the whole input.
     set big_list to bytes.from_text(big_text)
     expect length(big_list) to be 1048576
     set high_list_crc8 to F.try_crc8(big_list, high_offset, 1)
-    expect high_list_crc8.ok to be yes
-    expect high_list_crc8.value to be F.crc8([113])
+    expect high_list_crc8.ok to be no
+    expect high_list_crc8.error_code to be "work_limit"
     set high_list_crc16 to F.try_crc16(big_list, high_offset, 4)
-    expect high_list_crc16.ok to be yes
-    expect high_list_crc16.value to be F.crc16("qqqq")
+    expect high_list_crc16.ok to be no
+    expect high_list_crc16.error_code to be "work_limit"
+    set at_budget_list to bytes.from_text(at_budget_text)
+    set in_budget_list to F.try_crc8(at_budget_list, at_budget_offset, 8)
+    expect in_budget_list.ok to be yes
+    expect in_budget_list.value to be F.crc8("qqqqqqqq")
+    expect F.try_crc16(at_budget_list, at_budget_offset, 8).value to be F.crc16("qqqqqqqq")
 end
 
 test "deeply nested values under every known option and block-size field fail closed"

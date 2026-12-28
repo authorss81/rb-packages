@@ -4,13 +4,22 @@ test "unchecked corrupt CRC-8 never reports valid while structural_valid stays y
     import media_flac_frame to F
     set bad_header to [255, 248, 201, 24, 1, 194]
     set unchecked to F.try_parse_frame_header(bad_header, {verify_crc8: no})
-    expect unchecked.ok to be yes
-    expect unchecked.error_code to be ""
+    expect unchecked.ok to be no
+    expect unchecked.error_code to be "bad_crc8"
     expect unchecked.crc8_ok to be no
     expect unchecked.crc8_verified to be no
     expect unchecked.structural_valid to be yes
     expect unchecked.integrity_valid to be no
     expect unchecked.valid to be no
+    expect unchecked.sample_rate to be 44100
+    expect unchecked.channels to be 2
+    set bad_header_raised to no
+    try
+        F.parse_frame_header(bad_header, {verify_crc8: no})
+    catch error
+        set bad_header_raised to yes
+    end
+    expect bad_header_raised to be yes
     // The same header with verification enabled is a structured parse failure.
     set checked to F.try_parse_frame_header(bad_header)
     expect checked.ok to be no
@@ -28,7 +37,8 @@ test "unchecked corrupt CRC-16 distinguishes structural validity from integrity"
     import media_flac_frame to F
     set frame to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 28]
     set unchecked to F.try_parse_frame_header(frame, {frame_size: 12, verify_crc16: no})
-    expect unchecked.ok to be yes
+    expect unchecked.ok to be no
+    expect unchecked.error_code to be "unverified_crc16"
     expect unchecked.crc8_ok to be yes
     // CRC-16 is not computed when verification is disabled; the declared
     // boundary is enforced without scanning the payload.
@@ -39,10 +49,23 @@ test "unchecked corrupt CRC-16 distinguishes structural validity from integrity"
     // validity; only structural validity is established.
     expect unchecked.integrity_valid to be no
     expect unchecked.valid to be no
+    expect unchecked.frame_size to be 12
+    expect unchecked.sample_rate to be 44100
+    set unchecked_raised to no
+    try
+        F.parse_frame_header(frame, {frame_size: 12, verify_crc16: no})
+    catch error
+        set unchecked_raised to yes
+    end
+    expect unchecked_raised to be yes
     set verified to F.try_parse_frame_header(frame, {frame_size: 12})
     expect verified.ok to be no
     expect verified.error_code to be "bad_crc16"
     expect verified.valid to be no
+    // CRC-16-only mismatch leaves structure valid on both parse and verify.
+    expect verified.structural_valid to be yes
+    expect verified.integrity_valid to be no
+    expect verified.crc16_ok to be no
     set bad_verify to F.verify_frame_crc16(frame)
     expect bad_verify.ok to be no
     expect bad_verify.error_code to be "bad_crc16"
@@ -72,7 +95,8 @@ test "options, frame_size, and block-size records are read through one guarded a
     expect parsed.valid to be yes
     set relaxed_opts to collections.namedtuple(["verify_crc8"], [no])
     set bad_crc8 to F.try_parse_frame_header([255, 248, 201, 24, 1, 194], relaxed_opts)
-    expect bad_crc8.ok to be yes
+    expect bad_crc8.ok to be no
+    expect bad_crc8.error_code to be "bad_crc8"
     expect bad_crc8.crc8_ok to be no
     expect bad_crc8.crc8_verified to be no
     expect bad_crc8.structural_valid to be yes
@@ -80,8 +104,11 @@ test "options, frame_size, and block-size records are read through one guarded a
     expect bad_crc8.valid to be no
     set crc16_only to collections.namedtuple(["verify_crc16"], [no])
     set with_size to F.try_parse_frame_header(frame, {frame_size: 12}, crc16_only)
-    expect with_size.ok to be yes
+    expect with_size.ok to be no
+    expect with_size.error_code to be "unverified_crc16"
     expect with_size.crc16_verified to be no
+    expect with_size.structural_valid to be yes
+    expect with_size.integrity_valid to be no
     set block_records to [
         collections.namedtuple(["block_size"], [4096]),
         collections.namedtuple(["block_size_code", "block_size_minus_one"], [6, 255]),
@@ -201,17 +228,16 @@ test "non-native byte lists are charged against the conversion work budget at th
     // reports its content error rather than work_limit.
     set invalid_at_budget to map(base_at_budget, to_fractional_number)
     expect F.try_crc8(invalid_at_budget).error_code to be "bad_type"
-    // One byte beyond the work budget budgets each interpreted fallback by the
-    // requested window span: tiny windows still report their content error,
-    // while windows larger than the work budget fail closed with work_limit.
+    // One byte beyond the work budget fails closed before any whole-list
+    // conversion or fallback validation, even for a span-1 window.
     set base_over_budget to bytes.from_text(repeat_to(131073, "q"))
     set invalid_over_budget to map(base_over_budget, to_fractional_number)
     expect length(invalid_over_budget) to be 131073
-    expect F.try_crc8(invalid_over_budget, 0, 1).error_code to be "bad_type"
+    expect F.try_crc8(invalid_over_budget, 0, 1).error_code to be "work_limit"
     expect F.try_crc16(invalid_over_budget).error_code to be "work_limit"
-    expect F.decode_utf8_number_at(invalid_over_budget, 0).error_code to be "bad_type"
-    expect F.try_parse_frame_header(invalid_over_budget, {verify_crc16: no}).error_code to be "bad_type"
-    expect F.verify_frame_crc16(invalid_over_budget).error_code to be "bad_type"
+    expect F.decode_utf8_number_at(invalid_over_budget, 0).error_code to be "work_limit"
+    expect F.try_parse_frame_header(invalid_over_budget, {verify_crc16: no}).error_code to be "work_limit"
+    expect F.verify_frame_crc16(invalid_over_budget).error_code to be "work_limit"
 end
 test "numeric APIs preserve too_large for oversized text without full conversion"
     import media_flac_frame to F
@@ -229,15 +255,64 @@ test "numeric APIs preserve too_large for oversized text without full conversion
     expect F.try_frame_sample_count({code: over_ascii}).error_code to be "too_large"
     expect F.try_frame_sample_count({block_size: over_ascii}).error_code to be "too_large"
     // Multibyte text can exceed the byte cap while staying below the
-    // character cap, and numeric APIs must still classify it as too_large.
+    // character cap. Proving the byte classification requires scanning more
+    // than the work budget, so bounded validation fails closed with work_limit.
     set over_multibyte to repeat_to(524289, "é")
     expect length(over_multibyte) to be 524289
-    expect F.try_frame_sample_count(over_multibyte).error_code to be "too_large"
-    expect F.try_frame_sample_count(12, over_multibyte).error_code to be "too_large"
-    // A max-size valid text value is within the byte cap and remains a
-    // structured non-numeric value rather than a cap or encoding error.
+    expect F.try_frame_sample_count(over_multibyte).error_code to be "work_limit"
+    expect F.try_frame_sample_count(12, over_multibyte).error_code to be "work_limit"
+    // A max-size multibyte value is within the byte cap but still exceeds the
+    // bounded validation budget and must fail closed rather than scan it all.
     set at_cap_multibyte to repeat_to(524288, "é")
-    expect F.try_frame_sample_count(at_cap_multibyte).error_code to be "bad_block_size_code"
-    expect F.try_frame_sample_count(12, at_cap_multibyte).error_code to be "bad_block_size"
+    expect F.try_frame_sample_count(at_cap_multibyte).error_code to be "work_limit"
+    expect F.try_frame_sample_count(12, at_cap_multibyte).error_code to be "work_limit"
     expect F.try_frame_sample_count("1").error_code to be "bad_block_size_code"
+end
+test "over-budget whole-valued float lists fail closed while in-budget parity holds"
+    import media_flac_frame to F
+    to repeat_to(target, unit)
+        set piece to unit
+        while length(piece) < target
+            set piece to piece + piece
+        end
+        give back text.slice(piece, 0, target)
+    end
+    to to_whole_number(value)
+        give back value + 0.0
+    end
+    // In-budget whole-valued float lists canonicalize exactly like native
+    // byte lists, including a full work-budget input.
+    set at_budget_base to bytes.from_text(repeat_to(131072, "q"))
+    set at_budget_floats to map(at_budget_base, to_whole_number)
+    expect length(at_budget_floats) to be 131072
+    set at_budget_crc8 to F.try_crc8(at_budget_floats)
+    expect at_budget_crc8.ok to be yes
+    expect at_budget_crc8.value to be 183
+    set at_budget_crc16 to F.try_crc16(at_budget_floats)
+    expect at_budget_crc16.ok to be yes
+    expect at_budget_crc16.value to be 30179
+    set header to [255, 248, 201, 24, 0, 194]
+    set padded_at_budget to chain(header, bytes.from_text(repeat_to(131072 - 6, "q")))
+    expect length(padded_at_budget) to be 131072
+    set float_padded_at_budget to map(padded_at_budget, to_whole_number)
+    set parsed_at_budget to F.try_parse_frame_header(float_padded_at_budget)
+    expect parsed_at_budget.ok to be yes
+    expect parsed_at_budget.header to be header
+    expect parsed_at_budget.header_size to be 6
+
+    // Overflowing the work budget fails closed for every public API, even for
+    // span-1 windows and whole-valued float content.
+    set base to bytes.from_text(repeat_to(131073, "q"))
+    set floats to map(base, to_whole_number)
+    expect length(floats) to be 131073
+    expect F.try_crc8(floats, 0, 1).error_code to be "work_limit"
+    expect F.try_crc16(floats, 131072, 1).error_code to be "work_limit"
+    expect F.try_crc8(floats, 1, 131072).error_code to be "work_limit"
+    expect F.decode_utf8_number_at(floats, 131072).error_code to be "work_limit"
+    set padded to chain(header, bytes.from_text(repeat_to(131073 - 6, "q")))
+    expect length(padded) to be 131073
+    set float_padded to map(padded, to_whole_number)
+    set parsed_over to F.try_parse_frame_header(float_padded)
+    expect parsed_over.ok to be no
+    expect parsed_over.error_code to be "work_limit"
 end

@@ -216,12 +216,25 @@ test "parse_frame_header can disable CRC-8 and CRC-16 verification independently
     end
     set bad_header to push(bad_header, math.floor(trailer / 256) % 256)
     set bad_header to push(bad_header, trailer % 256)
-    // CRC-8 can be disabled while CRC-16 still guards a declared frame.
+    // CRC-8 can be disabled while CRC-16 still guards a declared frame, but
+    // the CRC-8 mismatch still yields an explicit integrity failure.
     set bad_trailer to F.crc16(bad_header)
-    set unchecked to F.parse_frame_header(push(push(bad_header, math.floor(bad_trailer / 256) % 256), bad_trailer % 256), {frame_size: length(bad_header) + 2, verify_crc8: no})
-    expect unchecked.ok to be yes
+    set unchecked_frame to push(push(bad_header, math.floor(bad_trailer / 256) % 256), bad_trailer % 256)
+    set unchecked to F.try_parse_frame_header(unchecked_frame, {frame_size: length(bad_header) + 2, verify_crc8: no})
+    expect unchecked.ok to be no
+    expect unchecked.error_code to be "bad_crc8"
     expect unchecked.crc8_ok to be no
     expect unchecked.crc16_ok to be yes
+    expect unchecked.structural_valid to be yes
+    expect unchecked.integrity_valid to be no
+    expect unchecked.valid to be no
+    set unchecked_raised to no
+    try
+        F.parse_frame_header(unchecked_frame, {frame_size: length(bad_header) + 2, verify_crc8: no})
+    catch error
+        set unchecked_raised to yes
+    end
+    expect unchecked_raised to be yes
     set header_only to F.parse_frame_header(frame, {verify_crc16: no})
     expect header_only.ok to be yes
     expect header_only.crc8_ok to be yes
@@ -233,12 +246,17 @@ test "parse_frame_header can disable CRC-8 and CRC-16 verification independently
     set bad_body to push(bad_body, math.floor(trailer / 256) % 256)
     set bad_body to push(bad_body, trailer % 256)
     // frame_size implies CRC-16 verification by default, but an explicit
-    // verify_crc16: no keeps the boundary while skipping the check.
+    // verify_crc16: no keeps the boundary while skipping the check and reports
+    // the declared frame as structurally valid but integrity-unverified.
     set skipped to F.try_parse_frame_header(bad_body, {frame_size: length(bad_body), verify_crc16: no})
-    expect skipped.ok to be yes
+    expect skipped.ok to be no
+    expect skipped.error_code to be "unverified_crc16"
     expect skipped.frame_size to be length(bad_body)
     expect skipped.crc16_verified to be no
     expect skipped.crc16_ok to be nothing
+    expect skipped.structural_valid to be yes
+    expect skipped.integrity_valid to be no
+    expect skipped.valid to be no
     expect F.try_parse_frame_header(bad_body, {verify_crc16: yes, frame_size: length(bad_body)}).error_code to be "bad_crc16"
 end
 test "parse_frame_header rejects conflicting verify aliases within one options record"

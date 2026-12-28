@@ -13,6 +13,9 @@ test "internal underscore helpers and CRC caches are not exposed through the mod
         "_mff_crc8_range",
         "_mff_crc16_range",
         "_mff_try_bytes",
+        "_mff_try_list_window",
+        "_mff_slice",
+        "_mff_canon_or_zero",
         "_mff_safe_key",
         "_mff_safe_key_text",
         "_mff_is_finite",
@@ -31,7 +34,7 @@ test "internal underscore helpers and CRC caches are not exposed through the mod
         expect reached to be no
         set blocked to blocked + 1
     end
-    expect blocked to be 16
+    expect blocked to be 19
     // Public CRC behavior remains stable and deterministic across calls.
     expect F.crc8("123456789") to be 244
     expect F.crc16("123456789") to be 65256
@@ -89,39 +92,71 @@ test "malformed text is rejected by strict encoding and replacement characters r
     // must still be rejected by every public entry point.
     set surrogate_json to might fail json.parse("\"\\ud800\"")
     expect surrogate_json is nothing to be yes
-    set bad_tail to might fail bytes.text([237, 160, 128])
-    set overlong_text to might fail bytes.text([192, 128])
-    set lone_continuation_text to might fail bytes.text([128])
-    set invalid_lead_text to might fail bytes.text([255])
-    if bad_tail is nothing then
-        expect overlong_text is nothing to be yes
-        expect lone_continuation_text is nothing to be yes
-        expect invalid_lead_text is nothing to be yes
-        set refused_again to might fail bytes.text([237, 160, 128])
-        expect refused_again is nothing to be yes
-    else
-        expect overlong_text is nothing to be no
-        for each malformed in [bad_tail, overlong_text, lone_continuation_text, invalid_lead_text]
-            set bad_long to repeat_ascii(16385) + malformed
-            expect length(bad_long) > 16384 to be yes
-            set parse_result to F.try_parse_frame_header(bad_long)
-            expect parse_result.ok to be no
-            expect parse_result.error_code to be "invalid_encoding"
-            set crc8_result to F.try_crc8(bad_long)
-            expect crc8_result.ok to be no
-            expect crc8_result.error_code to be "invalid_encoding"
-            set crc16_result to F.try_crc16(bad_long)
-            expect crc16_result.ok to be no
-            expect crc16_result.error_code to be "invalid_encoding"
-            set verify_result to F.verify_frame_crc16(bad_long)
-            expect verify_result.ok to be no
-            expect verify_result.error_code to be "invalid_encoding"
-            expect F.validate_frame_crc16(bad_long) to be no
-            set decode_result to F.decode_utf8_number_at(bad_long, 16385)
-            expect decode_result.ok to be no
-            expect decode_result.error_code to be "invalid_encoding"
+    set malformed_bytes to [[237, 160, 128], [192, 128], [128], [255]]
+    set malformed_texts to []
+    for each malformed_fixture in malformed_bytes
+        set malformed_candidate to might fail bytes.text(malformed_fixture)
+        if malformed_candidate is nothing then
+            set refused_again to might fail bytes.text(malformed_fixture)
+            expect refused_again is nothing to be yes
+        else
+            set malformed_texts to push(malformed_texts, malformed_candidate)
         end
     end
+    // Unconditional cross-runtime malformed-input coverage: on runtimes that
+    // can materialize malformed text every public entry point must reject it
+    // as invalid_encoding; strict runtimes that cannot represent it still
+    // exercise the public APIs with equivalent malformed byte sequences below.
+    set malformed_api_checks to 0
+    for each malformed in malformed_texts
+        set bad_long to repeat_ascii(16385) + malformed
+        expect length(bad_long) > 16384 to be yes
+        set parse_result to F.try_parse_frame_header(bad_long)
+        expect parse_result.ok to be no
+        expect parse_result.error_code to be "invalid_encoding"
+        set crc8_result to F.try_crc8(bad_long)
+        expect crc8_result.ok to be no
+        expect crc8_result.error_code to be "invalid_encoding"
+        set crc16_result to F.try_crc16(bad_long)
+        expect crc16_result.ok to be no
+        expect crc16_result.error_code to be "invalid_encoding"
+        set verify_result to F.verify_frame_crc16(bad_long)
+        expect verify_result.ok to be no
+        expect verify_result.error_code to be "invalid_encoding"
+        expect F.validate_frame_crc16(bad_long) to be no
+        set decode_result to F.decode_utf8_number_at(bad_long, 16385)
+        expect decode_result.ok to be no
+        expect decode_result.error_code to be "invalid_encoding"
+        // Zero-length and end-aligned CRC scans must still reject
+        // malformed text instead of short-circuiting as valid.
+        set zero_crc8 to F.try_crc8(bad_long, 0, 0)
+        expect zero_crc8.ok to be no
+        expect zero_crc8.error_code to be "invalid_encoding"
+        set end_crc16 to F.try_crc16(bad_long, length(bad_long), 0)
+        expect end_crc16.ok to be no
+        expect end_crc16.error_code to be "invalid_encoding"
+        set malformed_api_checks to malformed_api_checks + 1
+    end
+    set malformed_byte_cases to [
+        {bytes: [192, 128], code: "overlong_utf8"},
+        {bytes: [224, 128, 128], code: "overlong_utf8"},
+        {bytes: [128], code: "invalid_utf8"},
+        {bytes: [255], code: "invalid_utf8"}
+    ]
+    for each malformed_case in malformed_byte_cases
+        set byte_decode to F.decode_utf8_number_at(malformed_case.bytes, 0)
+        expect byte_decode.ok to be no
+        expect byte_decode.error_code to be malformed_case.code
+        set malformed_header to chain([255, 248, 201, 24], malformed_case.bytes)
+        set header_parse to F.try_parse_frame_header(malformed_header)
+        expect header_parse.ok to be no
+        expect header_parse.error_code to be malformed_case.code
+        set header_verify to F.verify_frame_crc16(malformed_header)
+        expect header_verify.ok to be no
+        expect header_verify.error_code to be malformed_case.code
+        set malformed_api_checks to malformed_api_checks + 1
+    end
+    expect malformed_api_checks >= 4 to be yes
 
     // U+FFFD is valid replacement text, distinct from malformed input, and
     // must round-trip by content across the 16384-character chunk seam.
@@ -156,18 +191,22 @@ test "exact input byte cap boundary with four-byte UTF-8 text across the chunk s
     set exact_text to ascii_prefix + emoji_fill
     expect length(exact_text) to be 16384 + 258048
     expect length(bytes.from_text(exact_text)) to be 1048576
+    // Full-text validation is charged against the 131072-byte work budget,
+    // so a 1 MiB text fails closed with work_limit before the byte cap can be
+    // established by conversion. Character counts above the cap still fail
+    // cheaply with too_large.
     set exact_result to F.try_parse_frame_header(exact_text)
     expect exact_result.ok to be no
-    expect exact_result.error_code to be "bad_sync"
+    expect exact_result.error_code to be "work_limit"
 
     set over_text to exact_text + "x"
     expect length(bytes.from_text(over_text)) to be 1048577
     set over_result to F.try_parse_frame_header(over_text)
     expect over_result.ok to be no
-    expect over_result.error_code to be "too_large"
+    expect over_result.error_code to be "work_limit"
     set over_crc8 to F.try_crc8(over_text)
     expect over_crc8.ok to be no
-    expect over_crc8.error_code to be "too_large"
+    expect over_crc8.error_code to be "work_limit"
 end
 
 test "CRC work budget rejects scans above 131072 bytes at the exact boundary"
@@ -182,7 +221,8 @@ test "CRC work budget rejects scans above 131072 bytes at the exact boundary"
     set at_budget to bytes.from_text(repeat_bytes(131072, "q"))
     expect length(at_budget) to be 131072
     expect F.try_crc8(at_budget).ok to be yes
-    expect F.crc8(at_budget) to be F.try_crc8(at_budget).value
+    expect F.try_crc8(at_budget).value to be 183
+    expect F.try_crc16(at_budget).value to be 30179
 
     set over_budget to chain(at_budget, [0])
     expect length(over_budget) to be 131073
@@ -193,27 +233,29 @@ test "CRC work budget rejects scans above 131072 bytes at the exact boundary"
     set rejected16 to F.try_crc16(over_budget)
     expect rejected16.ok to be no
     expect rejected16.error_code to be "work_limit"
-    // A slice within the budget is accepted even from an over-budget input.
-    expect F.try_crc8(over_budget, 1, 131072).ok to be yes
+    // Over-budget lists fail closed before any full-list conversion, even for
+    // small requested windows or slices exactly at the scan budget.
+    expect F.try_crc8(over_budget, 1, 131072).error_code to be "work_limit"
     // Text inputs use the same byte work budget.
     set over_text to repeat_bytes(131073, "q")
     expect F.try_crc8(over_text).error_code to be "work_limit"
 
-    // Declared frame CRC-16 uses the same bounded scan. A frame whose scan is
-    // exactly 131072 bytes is structurally accepted and reports a CRC
-    // mismatch; one byte larger fails closed with work_limit before scanning.
+    // Declared frame CRC-16 shares the whole-input work budget. A frame whose
+    // whole input length is exactly 131072 bytes is accepted and reports the
+    // CRC mismatch; one byte larger fails closed with work_limit.
     set header to [255, 248, 201, 24, 0, 194]
-    set exact_size to 131074
+    set exact_size to 131072
     set exact_frame to chain(header, bytes.from_text(repeat_bytes(exact_size - 6, "z")))
     expect length(exact_frame) to be exact_size
     set exact_parsed to F.try_parse_frame_header(exact_frame, {frame_size: exact_size})
     expect exact_parsed.ok to be no
     expect exact_parsed.error_code to be "bad_crc16"
+    expect exact_parsed.structural_valid to be yes
     set exact_verified to F.verify_frame_crc16(exact_frame, exact_size)
     expect exact_verified.ok to be no
     expect exact_verified.error_code to be "bad_crc16"
 
-    set over_size to 131075
+    set over_size to 131073
     set over_frame to chain(header, bytes.from_text(repeat_bytes(over_size - 6, "z")))
     expect length(over_frame) to be over_size
     set over_parsed to F.try_parse_frame_header(over_frame, {frame_size: over_size})
@@ -242,11 +284,10 @@ test "text windows near and beyond the CRC work budget match byte-list behavior"
         give back text.slice(piece, 0, target)
     end
     set header to [255, 248, 201, 24, 0, 194]
-    // Header window ends exactly at the work budget and just past it. Lists
-    // already accepted these offsets; text must too instead of using the
-    // absolute window stop as a work-limit test.
+    // Whole-input validation ends exactly at the work budget and just past it.
     set at_edge_offset to 131066
     set at_edge_text to repeat_ascii(at_edge_offset) + "abcdef"
+    expect length(at_edge_text) to be 131072
     expect F.try_parse_frame_header(at_edge_text, {offset: at_edge_offset}).error_code to be "bad_sync"
     set past_edge_offset to 131070
     set past_edge_text to repeat_ascii(past_edge_offset) + "abcdef"
@@ -254,18 +295,24 @@ test "text windows near and beyond the CRC work budget match byte-list behavior"
     set text_result to F.try_parse_frame_header(past_edge_text, {offset: past_edge_offset})
     set list_result to F.try_parse_frame_header(past_edge_list, {offset: past_edge_offset})
     expect text_result.ok to be no
-    expect text_result.error_code to be "bad_sync"
+    expect text_result.error_code to be "work_limit"
     expect text_result.error_code to be list_result.error_code
     expect text_result.reason to be list_result.reason
-    // Decode at a byte offset past the work budget also stays bounded-memory.
-    set decode_text to repeat_ascii(131072) + "A"
-    set decoded to F.decode_utf8_number_at(decode_text, 131072)
+    // Decode inside the exact work budget succeeds; one byte beyond fails
+    // closed instead of scanning past the budget.
+    set within_text to repeat_ascii(131071) + "A"
+    set decoded to F.decode_utf8_number_at(within_text, 131071)
     expect decoded.ok to be yes
     expect decoded.value to be 65
-    expect decoded.next to be 131073
+    expect decoded.next to be 131072
+    set decode_text to within_text + "B"
+    expect length(decode_text) to be 131073
+    set decoded_over to F.decode_utf8_number_at(decode_text, 131072)
+    expect decoded_over.ok to be no
+    expect decoded_over.error_code to be "work_limit"
 end
 
-test "declared frame_size 131074 text reaches the CRC path without work_limit"
+test "declared frame_size at the work budget reaches the CRC path"
     import media_flac_frame to F
     to repeat_ascii(target)
         set piece to "x"
@@ -274,7 +321,7 @@ test "declared frame_size 131074 text reaches the CRC path without work_limit"
         end
         give back text.slice(piece, 0, target)
     end
-    set exact_size to 131074
+    set exact_size to 131072
     set exact_text to repeat_ascii(exact_size)
     expect length(exact_text) to be exact_size
     set parsed to F.try_parse_frame_header(exact_text, {frame_size: exact_size})
@@ -284,13 +331,15 @@ test "declared frame_size 131074 text reaches the CRC path without work_limit"
     set verified to F.verify_frame_crc16(exact_text, exact_size)
     expect verified.ok to be no
     expect verified.error_code to be "bad_sync"
-    // One byte beyond the scan budget still fails closed before CRC scanning.
+    // One byte beyond the work budget still fails closed before CRC scanning.
     set header to [255, 248, 201, 24, 0, 194]
-    set over_list to chain(header, bytes.from_text(repeat_ascii(131075 - 6)))
-    expect F.try_parse_frame_header(over_list, {frame_size: 131075}).error_code to be "work_limit"
+    set over_list to chain(header, bytes.from_text(repeat_ascii(131073 - 6)))
+    expect F.try_parse_frame_header(over_list, {frame_size: 131073}).error_code to be "work_limit"
+    set over_text to repeat_ascii(131073)
+    expect F.try_parse_frame_header(over_text, {frame_size: 131073}).error_code to be "work_limit"
 end
 
-test "over-budget byte lists validate whole inputs and budget only the requested window"
+test "over-budget byte lists fail closed before whole-input validation"
     import media_flac_frame to F
     to repeat_ascii(target)
         set piece to "q"
@@ -304,31 +353,31 @@ test "over-budget byte lists validate whole inputs and budget only the requested
     // Invalid byte outside a tiny requested window must still be rejected.
     set invalid_tail to push(base, 256)
     expect length(invalid_tail) to be 131073
+    // A tail-invalid over-budget list with a span-1 window must fail closed
+    // with work_limit before any full-list conversion or tail scan.
     set tail_crc to F.try_crc8(invalid_tail, 0, 1)
     expect tail_crc.ok to be no
-    expect tail_crc.error_code to be "bad_type"
-    expect tail_crc.code to be "bad_type"
+    expect tail_crc.error_code to be "work_limit"
+    expect tail_crc.code to be "work_limit"
     set tail_parse to F.try_parse_frame_header(invalid_tail, {offset: 0})
     expect tail_parse.ok to be no
-    expect tail_parse.error_code to be "bad_type"
+    expect tail_parse.error_code to be "work_limit"
     set tail_decode to F.decode_utf8_number_at(invalid_tail, 0)
     expect tail_decode.ok to be no
-    expect tail_decode.error_code to be "bad_type"
+    expect tail_decode.error_code to be "work_limit"
     set tail_verify to F.verify_frame_crc16(invalid_tail, 12, 0)
     expect tail_verify.ok to be no
-    expect tail_verify.error_code to be "bad_type"
-    // Invalid byte inside a tiny window from an over-budget list reports
-    // bad_type at the exact index instead of work_limit.
+    expect tail_verify.error_code to be "work_limit"
+    // Even an invalid byte at index 0 is never inspected once the list is over
+    // the work budget; validation stops at the budget boundary.
     set invalid_head to chain([256], base)
     expect length(invalid_head) to be 131073
     set head_crc to F.try_crc8(invalid_head, 0, 1)
     expect head_crc.ok to be no
-    expect head_crc.error_code to be "bad_type"
-    expect text.contains(head_crc.reason, "index 0") to be yes
+    expect head_crc.error_code to be "work_limit"
     set head_parse to F.try_parse_frame_header(invalid_head, {offset: 0})
     expect head_parse.ok to be no
-    expect head_parse.error_code to be "bad_type"
-    expect text.contains(head_parse.reason, "index 0") to be yes
+    expect head_parse.error_code to be "work_limit"
     // A valid tiny window from the same over-budget list still succeeds and
     // matches the equivalent standalone bytes.
     set tiny_crc to F.try_crc8(base, 5, 3)
@@ -360,4 +409,54 @@ test "hostile oversized scalar option values fail closed before equality"
     expect block_result.ok to be no
     expect block_result.error_code to be "bad_block_size_record"
     expect block_result.message to be "'keys' record keys could not be read"
+end
+
+test "zero-length and end-aligned slices still validate list bytes"
+    import media_flac_frame to F
+    // Zero-span CRC scans at the start, middle, and exact end of an invalid
+    // list must classify bad_type instead of returning a valid empty CRC.
+    expect F.try_crc8([256], 0, 0).ok to be no
+    expect F.try_crc8([256], 0, 0).error_code to be "bad_type"
+    expect F.try_crc8([256], 1, 0).ok to be no
+    expect F.try_crc8([256], 1, 0).error_code to be "bad_type"
+    expect F.try_crc8([256], 1).ok to be no
+    expect F.try_crc8([256], 1).error_code to be "bad_type"
+    expect F.try_crc16([256], 0, 0).ok to be no
+    expect F.try_crc16([256], 0, 0).error_code to be "bad_type"
+    expect F.try_crc16([1, 2, 256], 1, 0).ok to be no
+    expect F.try_crc16([1, 2, 256], 1, 0).error_code to be "bad_type"
+    expect F.try_crc16([1, 2, 256], 3, 0).ok to be no
+    expect F.try_crc16([1, 2, 256], 3, 0).error_code to be "bad_type"
+
+    // The whole-list validation contract applies to over-budget lists even
+    // when the requested window is empty.
+    set piece to "q"
+    while length(piece) < 131072
+        set piece to piece + piece
+    end
+    set base to bytes.from_text(text.slice(piece, 0, 131072))
+    set invalid_tail to push(base, 256)
+    expect length(invalid_tail) to be 131073
+    set tail_zero to F.try_crc8(invalid_tail, 131073, 0)
+    expect tail_zero.ok to be no
+    expect tail_zero.error_code to be "work_limit"
+    set head_zero to F.try_crc16(invalid_tail, 0, 0)
+    expect head_zero.ok to be no
+    expect head_zero.error_code to be "work_limit"
+
+    // Parser and UTF-8 decoding use the same whole-list validation when
+    // their requested window has zero bytes.
+    set parse_tail to F.try_parse_frame_header([256], 1)
+    expect parse_tail.ok to be no
+    expect parse_tail.error_code to be "bad_type"
+    set decode_tail to F.decode_utf8_number_at(invalid_tail, 131073)
+    expect decode_tail.ok to be no
+    expect decode_tail.error_code to be "work_limit"
+
+    // Valid zero-span slices still succeed without being rejected as
+    // work_limit or triggering a CRC scan.
+    expect F.try_crc8([1, 2, 3], 3, 0).ok to be yes
+    expect F.try_crc8([1, 2, 3], 3, 0).value to be 0
+    expect F.try_crc16([1, 2, 3], 0, 0).ok to be yes
+    expect F.try_crc16([1, 2, 3], 0, 0).value to be 0
 end
