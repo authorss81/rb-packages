@@ -4,7 +4,7 @@
   "description": "Structured LLM prompt template renderer and token budget estimator for Redblue",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/ai_prompt_tmpl.rb",
+  "main": "src/ai_prompt_tmpl.rbl",
   "keywords": [
     "redblue",
     "ai",

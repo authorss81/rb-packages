@@ -12,8 +12,8 @@ Copy the `ai_prompt_tmpl` package into a Redblue project and import it:
 import ai_prompt_tmpl
 ```
 
-The package source lives in `src/ai_prompt_tmpl.rb`; the runtime module copy is
-`modules/ai_prompt_tmpl.rb`.
+The package source lives in `src/ai_prompt_tmpl.rbl`; the runtime module copy is
+`modules/ai_prompt_tmpl.rbl`.
 
 ## API
 
@@ -46,7 +46,7 @@ records (`{user.name}`). Missing variables are kept unchanged by default.
 
 | Option | Meaning |
 | --- | --- |
-| `missing` | `"keep"` (default), `"empty"`, or `"error"` |
+| `missing` | `"keep"` (default), `"empty"`, `"error"`, or `"strict"` |
 
 ```redblue
 set prompt to ai_prompt_tmpl.render("Hello <<name>>", {name: "Ada"})
@@ -56,8 +56,10 @@ set safe to ai_prompt_tmpl.render("Hello <<name>>", {}, {missing: "empty"})
 // "Hello "
 ```
 
-Text values are inserted directly. `nothing` renders as an empty string. Lists
-and records render as JSON; other values use `to_text`.
+Text values are inserted directly. Lists and records render as JSON; other
+values use `to_text`. In `"keep"` and `"empty"` modes an explicit `nothing`
+value renders as an empty string; in `"error"` and `"strict"` modes it is
+treated as missing and refused with a catchable runtime failure.
 
 ### `estimate_tokens(value, options)`
 
@@ -91,8 +93,11 @@ expect ai_prompt_tmpl.truncate_budget("hello world", 2) to be "hello wo"
 expect ai_prompt_tmpl.truncate_budget("hello world", 2, {suffix: "..."}) to be "hello..."
 ```
 
-A budget of zero or less returns an empty string. Non-text input or a missing
-numeric budget is refused.
+A budget of zero or less returns an empty string. Non-text input, inputs over
+1,000,000 characters, or a missing numeric budget are refused. Cuts respect
+grapheme boundaries; direct and windowed boundary paths share one Unicode
+extend classification, and cluster scans are bounded so pathological runs of
+combining marks or regional indicators cannot cause quadratic work.
 
 ### `format_chat(messages, options)`
 
@@ -119,14 +124,25 @@ accepted.
 | `add_generation_prompt` | `yes` to append an assistant turn start |
 
 Plain style produces one `role: content` line per message. Unknown styles and
-malformed messages are refused.
+malformed messages are refused, including records with none of the recognized
+role/content fields (`role`, `from`, `author`, `content`, `text`, `message`).
+Non-text content uses JSON coercion except that non-empty lists of integer bytes
+`0..255` are decoded as UTF-8 (invalid UTF-8 is refused); empty lists and other
+lists retain JSON coercion. Byte-list validation is length-capped by the value
+node limit before scanning entries, and records are field-capped before
+bounded serialization/token traversals. Message content is escaped for backslashes,
+control characters, invisible Unicode format characters (including zero-width
+characters, bidi overrides, Mongolian free variation selectors, BMP variation
+selectors, and tag characters), and compatibility delimiter lookalikes so
+content cannot forge chat turns or smuggle instructions. Invalid UTF-8 scalars
+are refused rather than emitted raw.
 
 ## Tests
 
 Run the package test suite from the package directory:
 
 ```sh
-rb test tests/ai_prompt_tmpl_test.rb
+rb test tests/ai_prompt_tmpl_test.rbl
 ```
 
 ## License

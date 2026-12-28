@@ -168,3 +168,89 @@ test "format_chat rejects unknown styles and malformed messages"
     expect style_caught to be yes
     expect message_caught to be yes
 end
+
+test "render accepts flat dotted keys and normalized missing modes"
+    import ai_prompt_tmpl
+    set open to "{"
+    set close to "}"
+    set template to open + "user.name" + close + " / <<missing>>"
+    expect ai_prompt_tmpl.render(template, {user: {name: "Ada"}}) to be "Ada / <<missing>>"
+    expect ai_prompt_tmpl.render(template, {user: {name: "Ada"}}, {missing: " EMPTY "}) to be "Ada / "
+    set caught to no
+    try
+        set result to ai_prompt_tmpl.render(template, {}, {missing: "bogus"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "render handles empty path segments and missing nested records"
+    import ai_prompt_tmpl
+    set open to "{"
+    set close to "}"
+    set template to open + "user..name" + close + "|" + open + "missing.name" + close
+    expect ai_prompt_tmpl.render(template, {user: {name: "Ada"}}) to be template
+    expect ai_prompt_tmpl.render(template, {user: {name: "Ada"}}, {missing: "empty"}) to be "|"
+end
+
+test "estimate_tokens handles nested structures and rejects invalid ratios"
+    import ai_prompt_tmpl
+    expect ai_prompt_tmpl.estimate_tokens([["hello"], {text: "world"}]) to be 4
+    expect ai_prompt_tmpl.estimate_tokens("hello", {chars_per_token: nothing}) to be 2
+    set bad_cases to [0, -3]
+    set caught_count to 0
+    set index to 0
+    while index < length(bad_cases)
+        try
+            set result to ai_prompt_tmpl.estimate_tokens("hello", bad_cases[index])
+        catch error of Runtime failure
+            if contains(failure.message, "chars_per_token must be a positive finite number") then
+                set caught_count to caught_count + 1
+            end
+        end
+        set index to index + 1
+    end
+    try
+        set result to ai_prompt_tmpl.estimate_tokens("hello", {chars_per_token: 0})
+    catch error of Runtime failure
+        if contains(failure.message, "chars_per_token must be a positive finite number") then
+            set caught_count to caught_count + 1
+        end
+    end
+    expect caught_count to be 3
+end
+
+test "truncate_budget handles suffix overflow, unicode and keep validation"
+    import ai_prompt_tmpl
+    expect ai_prompt_tmpl.truncate_budget("hello", 1, {suffix: "toolong"}) to be "tool"
+    // Fractional budgets below 1 token cannot admit non-empty text because
+    // estimate_tokens floors non-empty output to at least 1 token.
+    expect ai_prompt_tmpl.truncate_budget("café", 0.75, {keep: "end"}) to be ""
+    expect ai_prompt_tmpl.truncate_budget("hello", 1, {suffix: nothing}) to be "hell"
+    expect ai_prompt_tmpl.truncate_budget("hello", 1, {keep: " END "}) to be "ello"
+    set caught to no
+    try
+        set result to ai_prompt_tmpl.truncate_budget("hello", 1, {keep: "middle"})
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "truncate_budget accepts record budget aliases"
+    import ai_prompt_tmpl
+    expect ai_prompt_tmpl.truncate_budget("hello world", {tokens: 2}) to be "hello wo"
+    expect ai_prompt_tmpl.truncate_budget("hello world", {max_tokens: 2}) to be "hello wo"
+    expect ai_prompt_tmpl.truncate_budget("hello world", {budget: 2}) to be "hello wo"
+    expect ai_prompt_tmpl.truncate_budget("hello world", {tokens: nothing, max_tokens: 2}) to be "hello wo"
+end
+
+test "format_chat normalizes styles and handles empty transcripts"
+    import ai_prompt_tmpl
+    expect ai_prompt_tmpl.format_chat([{role: "user", content: "Hi"}], " PLAIN ") to be "user: Hi"
+    expect ai_prompt_tmpl.format_chat([{role: "user", content: "Hi"}], {style: nothing}) to be "<|im_start|>user\nHi<|im_end|>\n"
+    expect ai_prompt_tmpl.format_chat([]) to be ""
+    expect ai_prompt_tmpl.format_chat([], {style: "plain", add_generation_prompt: yes}) to be "assistant:"
+    expect ai_prompt_tmpl.format_chat({role: "user", message: ["a", "b"]}, "plain") to be "user: [\"a\", \"b\"]"
+end
