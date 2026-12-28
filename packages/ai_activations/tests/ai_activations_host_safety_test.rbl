@@ -87,7 +87,16 @@ test "simulated UTF-16 and byte-index splits are rejected and fail closed"
         end
     end
     expect materialized_count + host_rejected_count to be length(invalid_utf8)
-    expect host_rejected_count >= 0 to be yes
+    // Make the host-dependent branch non-vacuous: if this host materializes no
+    // malformed UTF-8, it must reject every single malformed sequence; if it
+    // materializes any, the assertions inside that branch above exercised the
+    // validator and sanitizer against the malformed text.
+    if materialized_count is 0 then
+        expect host_rejected_count to be length(invalid_utf8)
+    else
+        expect materialized_count > 0 to be yes
+        expect host_rejected_count < length(invalid_utf8) to be yes
+    end
     // Directly exercise validator rejection branches that do not depend on
     // whether the host materializes malformed byte sequences.
     set direct_bad to ["", "ab", "😀😀", 97, yes, no, nothing, ["a"], {c: "a"}]

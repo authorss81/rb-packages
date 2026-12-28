@@ -1,6 +1,7 @@
 // Review remediation coverage for ai_activations (pkg-fix-343).
-// Adds host-boundary non-finite construction checks, direct probes of every
-// finiteness predicate branch, honest non-number rejection at every export,
+// Adds host-boundary non-finite construction checks, direct helper-level
+// probes of the finiteness predicate inputs (production delegates to the same
+// helper after materializing its flags), honest non-number rejection at every export,
 // exact finite-range and next-ULP boundaries, subnormal coverage, softmax floor
 // transitions, and hardened internal helper argument validation without
 // changing existing tests.
@@ -10,7 +11,9 @@
 // NaN or +/-Inf cannot be materialized from source on this host. Rather than
 // labeling plain records as non-finite fixtures or wrapping assertions in
 // conditional branches, the tests below pin that deterministic host boundary
-// and probe every _aa_is_finite_flags branch directly.
+// and probe the _aa_is_finite_flags classification helper directly. Production
+// _aa_is_finite_number delegates to that same helper after computing the two
+// flags, so the helper is not a dead shadow path.
 
 test "runtime non-finite construction attempts are rejected deterministically"
     import math to M
@@ -131,10 +134,12 @@ test "runtime non-finite construction attempts are rejected deterministically"
     expect A.relu(3) to be 3
 end
 
-test "finiteness predicate branches are probed directly"
+test "finiteness classification helper branches are probed directly"
     import ai_activations to A
-    // yes/yes is finite; no/yes models NaN self-inequality; yes/no models an
-    // infinity-style value whose value - value is not zero.
+    // Direct helper probes: yes/yes is finite; no/yes models NaN
+    // self-inequality; yes/no models an infinity-style value whose
+    // value - value is not zero. Real non-finite values are trapped at the
+    // host boundary by the construction test above before reaching this path.
     expect A._aa_is_finite_flags(yes, yes) to be yes
     expect A._aa_is_finite_flags(no, yes) to be no
     expect A._aa_is_finite_flags(yes, no) to be no

@@ -1,7 +1,8 @@
 // Adversarial hardening and review closure for ai_activations (pkg-fix-343).
 // Covers astral/tag Unicode sanitization, codepoint-safe truncation, removal of
-// production fixture classification, direct validation of every reachable
-// underscore helper, and host-independent non-finite/precision boundaries.
+// production fixture classification, direct validation of reachable underscore
+// helpers (including exponential diagnostic helpers in the diagnostics suite),
+// and host-independent non-finite/precision boundaries.
 
 test "astral tag controls, deprecated formats, and emoji are sanitized codepoint-safely"
     import ai_activations to A
@@ -64,8 +65,9 @@ end
 test "production classification has no fixture-specific branch"
     import ai_activations to A
     // Records and other non-numbers are rejected by the type check alone; no
-    // plain record is labeled as a NaN/Infinity fixture. The NaN-identity and
-    // infinity-difference predicate branches are probed directly.
+    // plain record is labeled as a NaN/Infinity fixture. The classification
+    // helper is wired into production _aa_is_finite_number, whose real
+    // non-finite paths are guarded at the host boundary.
     set fixtures to [
         {probe: "record"},
         {other: "record"},

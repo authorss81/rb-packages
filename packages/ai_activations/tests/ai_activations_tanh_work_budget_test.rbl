@@ -1,9 +1,12 @@
-// Worst-case VM work bound for tanh. The Taylor branch (|x| < 0.5) is far
-// heavier than the exponential/rational branch, so tanh has a dedicated
-// work-bounded vector cap (16,384) instead of the shared 131,072 cap. These
-// tests exercise the maximum accepted length with exclusively Taylor-branch
-// elements, verify accuracy at the cap and at the 0.5 seam, and confirm that
-// cap+1 is rejected for tanh while remaining valid for every other activation.
+// Worst-case VM work bound for tanh. tanh has a dedicated work-bounded vector
+// cap (16,384) instead of the shared 131,072 cap. The true worst-case branch
+// is an element in (0.5, 20): it evaluates the [4/4] double-double polynomial
+// once and then performs up to six double-double duplication steps, costing
+// roughly twice an all-Taylor element. These tests exercise the maximum
+// accepted length with exclusively Taylor-branch elements and with worst-case
+// rational-branch elements, verify accuracy at the cap and at the 0.5 seam,
+// and confirm that cap+1 is rejected for tanh while remaining valid for every
+// other activation.
 
 test "tanh accepts a cap-sized all-Taylor vector and preserves two-ULP accuracy"
     import math to M
@@ -115,4 +118,31 @@ test "repeated cap-sized tanh Taylor calls fit within the VM step budget"
     expect length(first_out) to be 16384
     expect first_out[0] to be 0.24491866240370913
     expect first_out[16383] to be 0.24491866240370913
+end
+
+test "tanh accepts a cap-sized worst-case rational-branch vector within the budget"
+    import math to M
+    import ai_activations to A
+    set count to 16384
+    set values to []
+    set index to 0
+    while index < count
+        append("values", 19.9)
+        set index to index + 1
+    end
+    // 19.9 lies in (0.5, 20), needs all six duplication steps, and saturates
+    // to exactly 1; 17 exercises the same six-step branch with a value below 1.
+    expect A.tanh(19.9) to be 1
+    set below_one to 0.9999999999999966
+    set below_one_ulp to M.pow(2, M.floor(M.log(below_one) / M.log(2)) - 52)
+    expect math.abs(A.tanh(17) - below_one) <= 2 * below_one_ulp to be yes
+    expect A.tanh(17) to be below_one
+    set output to A.tanh(values)
+    expect length(output) to be count
+    expect length(values) to be count
+    expect values[0] to be 19.9
+    expect values[count - 1] to be 19.9
+    expect output[0] to be 1
+    expect output[8192] to be 1
+    expect output[count - 1] to be 1
 end

@@ -27,9 +27,16 @@ list of the same length is returned. `softmax` and `argmax` require a non-empty
 list of finite numbers. No function modifies its arguments.
 
 Lists are limited to 131,072 entries per call. `tanh` has a lower work-bounded
-cap of 16,384 entries because its double-double polynomial branch costs far
-more VM steps per element than the other activations; limiting that worst case
-keeps even a full vector of `0.25` values inside the VM step budget. Lists are validated before use, so a list that contains a
+cap of 16,384 entries because its double-double polynomial path costs far more
+VM steps per element than the other activations. The cap is accounted against
+the true worst-case branch: an element in `(0.5, 20)` evaluates the `[4/4]`
+polynomial once and then performs up to six double-double duplication steps,
+which costs about twice an all-Taylor `0.25` element; a cap-sized vector of
+those worst-case elements stays inside the VM step budget, and the test suite
+pins both Taylor and rational-branch cap-sized vectors. Polynomial coefficients
+are constructed as fresh local lists per call, never as shared mutable module
+constants, so neither caller aliasing nor helper mutation can poison later
+`tanh` calls. Lists are validated before use, so a list that contains a
 nested list, record, boolean, `nothing`, or any non-finite value is rejected
 rather than partially processed. Elementwise activations and `softmax`/`argmax`
 validate the input in place without copying it; result lists are built with
@@ -72,8 +79,12 @@ expect math.abs(A.leaky_relu(-2, 0.1) - (-0.2)) < 0.000000001 to be yes
 Returns the logistic sigmoid `1 / (1 + exp(-value))`. The mathematical range is
 the open interval `(0, 1)`; at double precision, sufficiently large finite
 inputs saturate to exactly `1` or `0`. The implementation only exponentiates
-non-positive arguments, so very large finite inputs do not overflow. Applied
-elementwise to a list.
+non-positive arguments, so very large finite inputs do not overflow. Host
+`math.exp` calls in `sigmoid` and `softmax` go through a validated helper that
+returns `0` for exponents guaranteed to round to zero (`<= -745.1332191019412`) without
+invoking host underflow behavior, and wraps any host exception in a catchable
+package error so results fail consistently across hosts. Applied elementwise
+to a list.
 
 ```redblue
 expect A.sigmoid(0) to be 0.5
@@ -109,7 +120,7 @@ Returns a probability distribution with one entry per input score. The result is
 non-negative and sums to `1` (within floating-point rounding). The maximum score
 is subtracted before exponentiation, which keeps the calculation stable for
 large finite scores; only contributions whose rounded exponential is guaranteed
-to be zero (score differences below `-746`) are skipped.
+to be zero (score differences at or below `-745.1332191019412`) are skipped.
 
 ```redblue
 set probabilities to A.softmax([1, 2, 3])
@@ -193,6 +204,7 @@ rb test tests/ai_activations_diagnostics_boundary_test.rbl
 rb test tests/ai_activations_tanh_work_budget_test.rbl
 rb test tests/ai_activations_review_closure_test.rbl
 rb test tests/ai_activations_adversarial_helpers_test.rbl
+rb test tests/ai_activations_review_round2_test.rbl
 ```
 
 The suite covers nominal values, elementwise vector behavior, numerical
@@ -217,5 +229,7 @@ elements for every function with replacement-success checks, repeated
 malformed/valid calls, an 8,192-element gradient, 300 deterministic repeated
 calls, mixed-magnitude and uniform 16,384-element softmax distributions, a
 1,000-iteration scalar call chain, and worst-case 16,384-element `tanh`
-polynomial-branch vectors (positive, negative, and 0.5-seam values) with cap+1
-rejection.
+polynomial-branch vectors (positive, negative, and 0.5-seam values) and
+rational-branch vectors (`19.9`) with cap+1 rejection. Review-round2 coverage
+adds coefficient mutation-isolation checks, a signed-zero sign-bit probe, and
+safe host-exponential underflow bounds.

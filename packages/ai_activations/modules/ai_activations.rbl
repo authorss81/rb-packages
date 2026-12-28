@@ -19,16 +19,23 @@
 //   and leaky_relu (zero is returned unchanged instead of normalized to +0).
 //   softmax subtracts the maximum score before exponentiating, skips only
 //   terms whose correctly rounded exponential is guaranteed to be zero
-//   (differences below -746), and accumulates the denominator with Neumaier
-//   compensated summation so long vectors do not drift unnecessarily.
+//   (differences at or below -1075*ln(2) ~= -745.1332191019412), and
+//   accumulates the denominator with Neumaier
+//   compensated summation so long vectors do not drift unnecessarily. Host
+//   math.exp calls are routed through a validated non-positive helper that
+//   skips the guaranteed-underflow range and wraps host exceptions into the
+//   package failure path so sigmoid/softmax behave consistently across hosts.
 //
 // Hardening:
 //   Inputs are checked for finiteness (NaN and infinity are rejected even if a
 //   future runtime starts producing them from arithmetic). Lists are capped at
 //   AA_MAX_VECTOR_LENGTH entries, and tanh has a lower work-bounded cap
-//   (AA_MAX_TANH_VECTOR_LENGTH) because its double-double polynomial path costs far
-//   more VM steps per element, so a single call stays inside the VM step
-//   budget. Result lists are built with in-place append rather than
+//   (AA_MAX_TANH_VECTOR_LENGTH) derived from its true worst-case branch: an
+//   element in (AA_TANH_RATIONAL_LIMIT, AA_TANH_SATURATION_LIMIT) evaluates
+//   the [4/4] double-double polynomial once and then performs at most six
+//   double-double duplication steps, which costs about twice the all-Taylor
+//   input and stays inside the VM step budget at the cap. Result lists are
+//   built with in-place append rather than
 //   copy-on-push so large inputs stay linear. leaky_relu rejects finite inputs
 //   whose scaled result would leave the finite double range instead of letting
 //   the multiplication abort with a native overflow error. Diagnostic messages
@@ -56,13 +63,10 @@ module ai_activations
     constant AA_MAX_TANH_VECTOR_LENGTH to 16384
     constant AA_MAX_ERROR_REASON_LENGTH to 128
     constant AA_MAX_SANITIZE_LENGTH to 128
-    constant AA_SOFTMAX_FLOOR to 746
+    constant AA_SOFTMAX_FLOOR to 745.1332191019412
+    constant AA_EXP_UNDERFLOW_FLOOR to 745.1332191019412
     constant AA_TANH_RATIONAL_LIMIT to 0.5
     constant AA_TANH_SATURATION_LIMIT to 20
-    constant AA_TANH_P4_COEFFS to [-1.7619065238112858e-08, 1.11000111000111e-05, 0.0031135531135531138, 0.13095238095238096, 1.0]
-    constant AA_TANH_Q4_COEFFS to [0.0002553002553002553, 0.024542124542124542, 0.4642857142857143, 1.0]
-    constant AA_TANH_P3_COEFFS to [7.4000074000073997e-06, 0.0027972027972027972, 0.12820512820512819, 1.0]
-    constant AA_TANH_Q3_COEFFS to [0.00020720020720020721, 0.023310023310023312, 0.46153846153846156, 1.0]
     constant AA_CONTROL_CHARS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008a\u008b\u008c\u008d\u008e\u008f\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009a\u009b\u009c\u009d\u009e\u009f\u00ad\u034f\u0600\u0601\u0602\u0603\u0604\u0605\u061c\u06dd\u070f\u08e2\u180b\u180c\u180d\u180e\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2060\u2061\u2062\u2063\u2064\u2065\u2066\u2067\u2068\u2069\u206a\u206b\u206c\u206d\u206e\u206f\u3164\uffa0\ufff9\ufffa\ufffb\ufffc\ufffd\ufeff"
     // Unicode general categories Cc and Cf include every C0/C1 control, all
     // bidi/deprecated format controls, and the astral tag block U+E0001 and
@@ -70,29 +74,22 @@ module ai_activations
     constant AA_UNICODE_CONTROL_PATTERN to "\\p" + "{" + "Cc" + "}" + "|" + "\\p" + "{" + "Cf" + "}"
     constant AA_MAX_FINITE to 179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
     to _aa_is_finite_flags(self_equal, difference_is_zero)
-        if self_equal is not yes and self_equal is not no then
-            give back no
-        end
-        if difference_is_zero is not yes and difference_is_zero is not no then
-            give back no
-        end
-        if not self_equal then
-            give back no
-        end
-        if not difference_is_zero then
-            give back no
-        end
-        give back yes
-    end
-    to _aa_is_finite_number(value)
-        if is_number(value) then
-            try
-                give back _aa_is_finite_flags(value is value, value - value is 0)
-            catch problem
-                give back no
-            end
+        // Only the exact boolean pair (yes, yes) is finite; every other value
+        // including non-boolean inputs is rejected as not finite.
+        if self_equal is yes and difference_is_zero is yes then
+            give back yes
         end
         give back no
+    end
+    to _aa_is_finite_number(value)
+        if not is_number(value) then
+            give back no
+        end
+        try
+            give back _aa_is_finite_flags(value is value, value - value is 0)
+        catch problem
+            give back no
+        end
     end
     to _aa_is_scalar_text(character)
         // Reject code-unit splits on UTF-16 or byte-indexing hosts: a single
@@ -274,14 +271,25 @@ module ai_activations
         end
         give back aa_san_out
     end
+    to _aa_abort()
+        // Assert-independent fail-closed runtime error: non-numeric text
+        // conversion and empty-list indexing are unconditional failures even
+        // if assertion checks are disabled, so no normal return is reachable.
+        set aa_abort_text to to_number("ai_activations: fail-closed abort")
+        set aa_abort_guard to []
+        give back aa_abort_guard[length(aa_abort_guard) + 1]
+    end
     to _aa_fail(reason)
         if not is_text(reason) then
             assert(no, "ai_activations: invalid error reason")
+            give back _aa_abort()
         end
         if length(reason) > AA_MAX_ERROR_REASON_LENGTH then
             assert(no, "ai_activations: invalid input")
+            give back _aa_abort()
         end
         assert(no, "ai_activations: " + _aa_sanitize_text(reason))
+        give back _aa_abort()
     end
     to _aa_is_number_vector(value)
         if not is_list(value) then
@@ -294,7 +302,20 @@ module ai_activations
             give back no
         end
         for each aa_inv_item in value
-            if not _aa_is_finite_number(aa_inv_item) then
+            // Inline the finite-number check in this hot vector loop so large
+            // capped vectors stay inside the VM step budget; the scalar helper
+            // below still delegates its final decision to _aa_is_finite_flags.
+            if not is_number(aa_inv_item) then
+                give back no
+            end
+            try
+                if aa_inv_item is not aa_inv_item then
+                    give back no
+                end
+                if aa_inv_item - aa_inv_item is not 0 then
+                    give back no
+                end
+            catch problem
                 give back no
             end
         end
@@ -361,10 +382,22 @@ module ai_activations
         if not _aa_is_finite_number(aa_ls_product) then
             give back nothing
         end
-        if aa_ls_product is 0 then
-            give back 0
-        end
         give back aa_ls_product
+    end
+    to _aa_tanh_coefficients(x)
+        // Return fresh coefficient lists per call. Callers may mutate the
+        // returned lists without affecting any later evaluation.
+        if not _aa_is_finite_number(x) then
+            give back _aa_fail("tanh coefficient input must be a finite number")
+        end
+        set aa_tc_abs to math.abs(x)
+        set aa_tc_p to [-1.7619065238112858e-08, 1.11000111000111e-05, 0.0031135531135531138, 0.13095238095238096, 1.0]
+        set aa_tc_q to [0.0002553002553002553, 0.024542124542124542, 0.4642857142857143, 1.0]
+        if aa_tc_abs <= 0.25 then
+            set aa_tc_p to [7.4000074000073997e-06, 0.0027972027972027972, 0.12820512820512819, 1.0]
+            set aa_tc_q to [0.00020720020720020721, 0.023310023310023312, 0.46153846153846156, 1.0]
+        end
+        give back [aa_tc_p, aa_tc_q]
     end
     to _aa_tanh_taylor_pair(x)
         // Double-double [4/3] and [3/3] Pade approximants for tanh on
@@ -383,12 +416,9 @@ module ai_activations
         set aa_tt_xh to aa_tt_sc - (aa_tt_sc - x)
         set aa_tt_xl to x - aa_tt_xh
         set aa_tt_zlo to (aa_tt_xh * aa_tt_xh - aa_tt_zhi) + 2 * aa_tt_xh * aa_tt_xl + aa_tt_xl * aa_tt_xl
-        set aa_tt_pcoeffs to AA_TANH_P4_COEFFS
-        set aa_tt_qcoeffs to AA_TANH_Q4_COEFFS
-        if aa_tt_abs <= 0.25 then
-            set aa_tt_pcoeffs to AA_TANH_P3_COEFFS
-            set aa_tt_qcoeffs to AA_TANH_Q3_COEFFS
-        end
+        set aa_tt_coeff_sets to _aa_tanh_coefficients(x)
+        set aa_tt_pcoeffs to aa_tt_coeff_sets[0]
+        set aa_tt_qcoeffs to aa_tt_coeff_sets[1]
         // Numerator polynomial P(z), z = x^2, in double-double Horner form.
         set aa_tt_hi to aa_tt_pcoeffs[0]
         set aa_tt_lo to 0
@@ -566,6 +596,126 @@ module ai_activations
         end
         give back aa_ter_th
     end
+    to _aa_exp_reason(context, detail)
+        if not is_text(context) then
+            give back _aa_fail("exponential context must be text")
+        end
+        if not is_text(detail) then
+            give back _aa_fail("exponential detail must be text")
+        end
+        set aa_er_prefix to _aa_sanitize_text(context)
+        set aa_er_detail to _aa_sanitize_text(detail)
+        set aa_er_separator to " exponential "
+        set aa_er_max_detail to AA_MAX_ERROR_REASON_LENGTH - length(aa_er_separator)
+        if length(aa_er_detail) > aa_er_max_detail then
+            set aa_er_detail to text.slice(aa_er_detail, 0, aa_er_max_detail)
+        end
+        set aa_er_suffix to aa_er_separator + aa_er_detail
+        set aa_er_room to AA_MAX_ERROR_REASON_LENGTH - length(aa_er_suffix)
+        if aa_er_room < 0 then
+            set aa_er_room to 0
+        end
+        if length(aa_er_prefix) > aa_er_room then
+            set aa_er_prefix to text.slice(aa_er_prefix, 0, aa_er_room)
+        end
+        give back aa_er_prefix + aa_er_suffix
+    end
+    to _aa_exp_fail(context, detail)
+        give back _aa_fail(_aa_exp_reason(context, detail))
+    end
+    to _aa_validate_exp_result(result, context)
+        if not is_text(context) then
+            give back _aa_fail("exponential context must be text")
+        end
+        if not _aa_is_finite_number(result) then
+            give back _aa_exp_fail(context, "result is not finite")
+        end
+        if result < 0 then
+            give back _aa_exp_fail(context, "result must not be negative")
+        end
+        if result > 1 then
+            give back _aa_exp_fail(context, "result must not exceed one")
+        end
+        give back result
+    end
+    to _aa_softmax_diff(item, maximum)
+        if not _aa_is_finite_number(item) or not _aa_is_finite_number(maximum) then
+            give back _aa_fail("softmax score must be a finite number")
+        end
+        set aa_sd_diff to 0
+        try
+            set aa_sd_diff to item - maximum
+        catch problem
+            give back _aa_fail("softmax difference could not be evaluated")
+        end
+        if not _aa_is_finite_number(aa_sd_diff) then
+            give back _aa_fail("softmax difference is not finite")
+        end
+        if aa_sd_diff > 0 then
+            give back _aa_fail("softmax difference must not be positive")
+        end
+        give back aa_sd_diff
+    end
+    to _aa_softmax_weight(item, maximum)
+        if not _aa_is_finite_number(item) or not _aa_is_finite_number(maximum) then
+            give back _aa_fail("softmax score must be a finite number")
+        end
+        set aa_sw_diff to 0
+        try
+            set aa_sw_diff to item - maximum
+        catch problem
+            give back _aa_fail("softmax difference could not be evaluated")
+        end
+        if not _aa_is_finite_number(aa_sw_diff) then
+            give back _aa_fail("softmax difference is not finite")
+        end
+        if aa_sw_diff > 0 then
+            give back _aa_fail("softmax difference must not be positive")
+        end
+        if aa_sw_diff <= - AA_SOFTMAX_FLOOR then
+            give back 0
+        end
+        set aa_sw_result to 0
+        try
+            set aa_sw_result to math.exp(aa_sw_diff)
+        catch problem
+            give back _aa_exp_fail("softmax", "could not be evaluated")
+        end
+        if not _aa_is_finite_number(aa_sw_result) then
+            give back _aa_exp_fail("softmax", "result is not finite")
+        end
+        if aa_sw_result < 0 then
+            give back _aa_exp_fail("softmax", "result must not be negative")
+        end
+        if aa_sw_result > 1 then
+            give back _aa_exp_fail("softmax", "result must not exceed one")
+        end
+        give back aa_sw_result
+    end
+    to _aa_safe_exp_nonpositive(exponent, context)
+        if not _aa_is_finite_number(exponent) then
+            give back _aa_fail("exponential argument must be a finite number")
+        end
+        if exponent > 0 then
+            give back _aa_fail("exponential argument must not be positive")
+        end
+        if not is_text(context) then
+            give back _aa_fail("exponential context must be text")
+        end
+        // Avoid invoking host math.exp in the guaranteed-underflow range.
+        // Hosts that raise on underflow (or subnormal flush) therefore return
+        // the correctly rounded zero instead of a host-dependent failure.
+        if exponent <= - AA_EXP_UNDERFLOW_FLOOR then
+            give back 0
+        end
+        set aa_se_result to 0
+        try
+            set aa_se_result to math.exp(exponent)
+        catch problem
+            give back _aa_exp_fail(context, "could not be evaluated")
+        end
+        give back _aa_validate_exp_result(aa_se_result, context)
+    end
     to _aa_activate_scalar(value, mode, alpha)
         if not _aa_is_finite_number(value) then
             give back _aa_fail("input must be a finite number")
@@ -608,16 +758,10 @@ module ai_activations
         end
         if mode is "sigmoid" then
             if value >= 0 then
-                set aa_as_z to math.exp(- value)
-                if not _aa_is_finite_number(aa_as_z) then
-                    give back _aa_fail("sigmoid result is not finite")
-                end
+                set aa_as_z to _aa_safe_exp_nonpositive(- value, "sigmoid")
                 give back 1 / (1 + aa_as_z)
             end
-            set aa_as_z to math.exp(value)
-            if not _aa_is_finite_number(aa_as_z) then
-                give back _aa_fail("sigmoid result is not finite")
-            end
+            set aa_as_z to _aa_safe_exp_nonpositive(value, "sigmoid")
             give back aa_as_z / (1 + aa_as_z)
         end
         if mode is "tanh" then
@@ -702,10 +846,7 @@ module ai_activations
         for each aa_sm_item in aa_sm_vec
             set aa_sm_exp to 0
             if aa_sm_item >= aa_sm_max - AA_SOFTMAX_FLOOR then
-                set aa_sm_exp to math.exp(aa_sm_item - aa_sm_max)
-                if not _aa_is_finite_number(aa_sm_exp) then
-                    give back _aa_fail("softmax exponent is not finite")
-                end
+                set aa_sm_exp to _aa_softmax_weight(aa_sm_item, aa_sm_max)
             end
             append("aa_sm_exps", aa_sm_exp)
             // Neumaier compensated summation keeps the positive exponential

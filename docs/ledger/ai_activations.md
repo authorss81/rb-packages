@@ -55,20 +55,20 @@ and tie-breaking (lowest index) are unchanged.
   inferred from a caught native failure. The multiplication is still guarded
   defensively so an exact-boundary rounding case is converted to the same
   package error instead of a native overflow.
-- `_aa_vector` distinguishes an over-limit list from a malformed list and
-  reports the 131,072-entry cap in the catchable error. Validation rejects
+- `_aa_checked_vector` distinguishes an over-limit list from a malformed list
+  and reports the 131,072-entry cap in the catchable error. Validation rejects
   nested lists, records, booleans, `nothing`, text, and any non-finite element.
-  It is now directly tested for a fresh-copy result, cap rejection, scalar
-  rejection, empty-list rejection, and malformed-element rejection.
+  It is directly tested for cap rejection, scalar rejection, empty-list
+  rejection, and malformed-element rejection.
 - The `relu` and `tanh` zero branches and the `leaky_relu` scaled-product path
   return the literal `0` when the mathematical result is zero, so a `-0`
   operand cannot leak a negative sign into sign-sensitive consumers. The
   negative-zero hardening test covers scalar and vector paths.
 - `leaky_relu` validates `alpha` as a finite number before the existing
   non-negative check. Passing `nothing` still selects the `0.01` default.
-- Replaced copy-on-`push` result construction in `_aa_vector`, `_aa_activate`,
-  and `softmax` with in-place `append`. Large accepted vectors are now linear in
-  their length instead of quadratic.
+- Replaced copy-on-`push` result construction in `_aa_activate` and `softmax`
+  with in-place `append`. Large accepted vectors are now linear in their length
+  instead of quadratic.
 - Introduced `AA_MAX_VECTOR_LENGTH = 131072`, `AA_SOFTMAX_FLOOR = 745`,
   `AA_TANH_SERIES_LIMIT = 0.0001`, and `AA_MAX_FINITE` as named constants so the
   cap, the stable softmax underflow floor, the tanh series boundary, and the
@@ -91,8 +91,8 @@ input-immutability and large-vector stress assertions extended to check output
 values instead of only output lengths. The suite now has 55 tests: 19 more than
 the original 36. The previous 200,000-entry cap test was replaced by
 exact-boundary tests, and additional edge-case tests cover overflow, the
-observable `_aa_leaky_scale` decision, direct `_aa_vector` behavior, and direct
-helper validation.
+observable `_aa_leaky_scale` decision, direct `_aa_checked_vector` behavior, and
+direct helper validation.
 
 Coverage includes:
 
@@ -109,7 +109,7 @@ Coverage includes:
   finite inputs whose scaled product would leave the finite double range, plus
   direct assertions that `_aa_leaky_scale` returns `nothing` on overflow and a
   finite product otherwise
-- direct `_aa_vector` tests for a fresh copy, cap rejection, scalar rejection,
+- direct `_aa_checked_vector` tests for cap rejection, scalar rejection,
   empty-list rejection, and malformed-element rejection
 - negative-zero normalization across scalar and vector `relu`, `leaky_relu`,
   `tanh`, and `_aa_leaky_scale` paths
@@ -140,9 +140,8 @@ manifest, original test, or README contract was removed.
 - Added `_aa_checked_vector`, which validates a list in place (non-list, empty,
   over-cap, nested list, record, boolean, `nothing`, text, and non-finite
   element rejection) without allocating a copy. `_aa_activate`, `softmax`, and
-  `argmax` now use it, so read-only and elementwise paths avoid the extra
-  full-list copy that `_aa_vector` performs. `_aa_vector` now delegates to
-  `_aa_checked_vector` and still returns a fresh copy for any direct caller.
+  `argmax` now use it, so read-only and elementwise paths avoid an extra
+  full-list copy.
 - `softmax` now defensively rejects a non-finite or non-positive denominator
   before dividing. With finite bounded inputs the maximum always contributes
   `exp(0) = 1`, so this guard is unreachable in normal operation; it protects
