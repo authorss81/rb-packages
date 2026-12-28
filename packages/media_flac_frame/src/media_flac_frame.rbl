@@ -13,39 +13,279 @@ module media_flac_frame
     constant MFF_SYNC_SECOND_FIXED to 248
     constant MFF_SYNC_SECOND_VARIABLE to 249
     constant MFF_MAX_INPUT_BYTES to 1048576
+    // Bounded per-call work budget for interpreted CRC byte loops. Inputs
+    // larger than this are rejected with `work_limit` before scanning so a
+    // hostile 1 MiB frame cannot burn unbounded pure-Redblue CPU per call.
+    constant MFF_MAX_WORK_BYTES to 131072
     constant MFF_MAX_UTF8_NUMBER to 68719476735
     constant MFF_MAX_FIXED_FRAME_NUMBER to 2147483647
     constant MFF_UTF8_SEVEN_MIN to 2147483648
     constant MFF_MAX_KEY_LENGTH to 64
+    constant MFF_MAX_RAW_KEY_BYTES to 1024
+    constant MFF_MAX_RECORD_KEYS to 64
     constant MFF_UNSAFE_KEY_PATTERN to "\u005c" + "p" + "{" + "C" + "}|" + "\u005c" + "p" + "{" + "Z" + "}|" + "\u005c" + "p" + "{" + "Default_Ignorable_Code_Point" + "}|\u2800"
-    set _mff_crc8_table_cache to []
-    set _mff_crc16_table_cache to []
-    set _mff_xor_nibble_table_cache to []
+    // Private lazily built canonical CRC tables. Internal helper closures are
+    // module-private function-valued variables, so callers can neither read
+    // nor mutate the live cache lists.
+    set _mff_crc8_table_cache to nothing
+    set _mff_crc16_table_cache to nothing
+    set _mff_xor_nibble_table_cache to nothing
 
-    to _mff_fail(reason)
+    set _mff_fail to to (reason)
         assert(no, "media_flac_frame: " + reason)
         give back nothing
     end
 
-    to _mff_error(code, message)
+    set _mff_error to to (code, message)
         give back {ok: no, valid: no, structural_valid: no, integrity_valid: no, error_code: code, code: code, error: message, reason: message, message: message}
     end
 
-    to _mff_try_keys(record)
-        set mff_tk_keys to []
-        set mff_tk_ok to yes
+    set _mff_key_within_cap to to (key)
+        // Guard the entire probe, including type/length inspection: malformed
+        // text values may fail at length, slice, or conversion on some
+        // runtimes and must fail closed instead of escaping as raw errors.
+        set mff_kwc_ok to yes
         try
-            set mff_tk_keys to keys(record)
+            if is_text(key) then
+                if length(key) > MFF_MAX_RAW_KEY_BYTES then
+                    set mff_kwc_ok to no
+                else if length(bytes.from_text(key)) > MFF_MAX_RAW_KEY_BYTES then
+                    set mff_kwc_ok to no
+                end
+            end
         catch error
-            set mff_tk_ok to no
+            set mff_kwc_ok to no
         end
-        if mff_tk_ok is no then
-            give back {ok: no, keys: [], error: "record keys could not be read"}
-        end
-        give back {ok: yes, keys: mff_tk_keys, error: ""}
+        give back mff_kwc_ok
     end
 
-    to _mff_try_field(record, key)
+    set _mff_bounded_scalar_bytes to to (value, text_limit, byte_budget)
+        // Bound scalar field values by both character count and raw UTF-8
+        // bytes before native record equality can inspect them. Numbers
+        // (including non-finite values needed for structured offset/size
+        // validation) are fixed-width; text is validated in bounded chunks
+        // without materializing a full byte list for multi-megabyte values.
+        if is_number(value) then
+            give back 0
+        end
+        if value is yes or value is no or value is nothing then
+            give back 0
+        end
+        if not is_text(value) then
+            give back -1
+        end
+        if byte_budget < 0 then
+            give back -1
+        end
+        set mff_bsb_char_len to 0
+        try
+            set mff_bsb_char_len to length(value)
+        catch error
+            give back -1
+        end
+        if mff_bsb_char_len > text_limit or mff_bsb_char_len > byte_budget then
+            give back -1
+        end
+        set mff_bsb_total to 0
+        set mff_bsb_pos to 0
+        while mff_bsb_pos < mff_bsb_char_len
+            set mff_bsb_end to mff_bsb_pos + 16384
+            if mff_bsb_end > mff_bsb_char_len then
+                set mff_bsb_end to mff_bsb_char_len
+            end
+            set mff_bsb_chunk to _mff_try_text_chunk(value, mff_bsb_pos, mff_bsb_end, "record field")
+            if mff_bsb_chunk.ok is no then
+                give back -1
+            end
+            set mff_bsb_total to mff_bsb_total + length(mff_bsb_chunk.data)
+            if mff_bsb_total > text_limit or mff_bsb_total > byte_budget then
+                give back -1
+            end
+            set mff_bsb_pos to mff_bsb_end
+        end
+        give back mff_bsb_total
+    end
+
+    set _mff_bounded_record_value_bytes to to (value, text_limit, byte_budget)
+        // Candidate record field values are validated before any tuple
+        // construction or structural equality, returning the raw UTF-8 byte
+        // weight consumed so callers can enforce an aggregate field/list
+        // budget. Only tightly bounded scalars and one-level lists of bounded
+        // scalars may reach native record equality.
+        if byte_budget < 0 then
+            give back -1
+        end
+        if is_record(value) then
+            // No public schema field accepts a nested record. Probe only a
+            // fixed bounded allowlist of field names and never enumerate the
+            // untrusted record's keys, so hostile nested records cannot force
+            // unbounded key materialization before the aggregate cap.
+            set mff_brv_names to []
+            set mff_brv_values to []
+            set mff_brv_candidates to [
+                "offset",
+                "frame_size",
+                "verify_crc16",
+                "block_size",
+                "code",
+                "size_code",
+                "extra",
+                "value",
+                "raw",
+                "block_size_code",
+                "blocksize_code",
+                "block_size_minus_one",
+                "offset_value",
+                "verify_crc8",
+                "verify_crc",
+                "verify"
+            ]
+            set mff_brv_record_ok to yes
+            set mff_brv_used to 0
+            try
+                for each mff_brv_candidate in mff_brv_candidates
+                    set mff_brv_present to no
+                    set mff_brv_field to nothing
+                    try
+                        set mff_brv_field to collections.field(value, mff_brv_candidate)
+                        set mff_brv_present to yes
+                    catch error
+                        set mff_brv_present to no
+                    end
+                    if mff_brv_present is yes then
+                        if is_list(mff_brv_field) or is_record(mff_brv_field) then
+                            set mff_brv_record_ok to no
+                        else
+                            set mff_brv_field_bytes to _mff_bounded_scalar_bytes(mff_brv_field, text_limit, byte_budget - mff_brv_used)
+                            if mff_brv_field_bytes < 0 then
+                                set mff_brv_record_ok to no
+                            else
+                                set mff_brv_used to mff_brv_used + mff_brv_field_bytes
+                                set mff_brv_names to push(mff_brv_names, mff_brv_candidate)
+                                set mff_brv_values to push(mff_brv_values, mff_brv_field)
+                            end
+                        end
+                    end
+                end
+                if mff_brv_record_ok is yes then
+                    set mff_brv_expected to collections.namedtuple(mff_brv_names, mff_brv_values)
+                    if value is not mff_brv_expected then
+                        set mff_brv_record_ok to no
+                    end
+                end
+            catch error
+                set mff_brv_record_ok to no
+            end
+            if mff_brv_record_ok is no then
+                give back -1
+            end
+            give back mff_brv_used
+        end
+        if not is_list(value) then
+            give back _mff_bounded_scalar_bytes(value, text_limit, byte_budget)
+        end
+        set mff_brv_len to 0
+        try
+            set mff_brv_len to length(value)
+        catch error
+            give back -1
+        end
+        if mff_brv_len > 16 then
+            give back -1
+        end
+        set mff_brv_used to 0
+        set mff_brv_index to 0
+        while mff_brv_index < mff_brv_len
+            set mff_brv_item to nothing
+            try
+                set mff_brv_item to value[mff_brv_index]
+            catch error
+                give back -1
+            end
+            if is_list(mff_brv_item) or is_record(mff_brv_item) then
+                give back -1
+            end
+            set mff_brv_item_bytes to _mff_bounded_scalar_bytes(mff_brv_item, text_limit, byte_budget - mff_brv_used)
+            if mff_brv_item_bytes < 0 then
+                give back -1
+            end
+            set mff_brv_used to mff_brv_used + mff_brv_item_bytes
+            set mff_brv_index to mff_brv_index + 1
+        end
+        give back mff_brv_used
+    end
+
+    set _mff_probe_record_fields to to (record, candidates, text_limit)
+        // Bounded schema probe without enumerating untrusted record keys:
+        // validate the fixed candidate allowlist first, then read only those
+        // candidate fields and
+        // rebuild the exact record shape from the values that are present.
+        // Native record identity catches any extra, missing, or differing
+        // field without ever materializing the record's own key list.
+        if not is_record(record) then
+            give back {ok: no, keys: [], error: "record keys could not be read"}
+        end
+        set mff_prf_ok to yes
+        set mff_prf_names to []
+        set mff_prf_values to []
+        set mff_prf_used to 0
+        try
+            if not is_list(candidates) then
+                set mff_prf_ok to no
+            else if length(candidates) > MFF_MAX_RECORD_KEYS then
+                set mff_prf_ok to no
+            else
+                set mff_prf_allowed to []
+                for each mff_prf_candidate in candidates
+                    if not is_text(mff_prf_candidate) then
+                        set mff_prf_ok to no
+                    else if mff_prf_candidate is in mff_prf_allowed then
+                        set mff_prf_ok to no
+                    else if _mff_key_within_cap(mff_prf_candidate) is no then
+                        set mff_prf_ok to no
+                    else
+                        set mff_prf_allowed to push(mff_prf_allowed, mff_prf_candidate)
+                    end
+                end
+                if mff_prf_ok is yes then
+                    for each mff_prf_candidate in mff_prf_allowed
+                        set mff_prf_present to no
+                        set mff_prf_value to nothing
+                        try
+                            set mff_prf_value to collections.field(record, mff_prf_candidate)
+                            set mff_prf_present to yes
+                        catch error
+                            set mff_prf_present to no
+                        end
+                        if mff_prf_present is yes then
+                            set mff_prf_value_bytes to _mff_bounded_record_value_bytes(mff_prf_value, text_limit, text_limit - mff_prf_used)
+                            if mff_prf_value_bytes < 0 then
+                                set mff_prf_ok to no
+                            else
+                                set mff_prf_used to mff_prf_used + mff_prf_value_bytes
+                                set mff_prf_names to push(mff_prf_names, mff_prf_candidate)
+                                set mff_prf_values to push(mff_prf_values, mff_prf_value)
+                            end
+                        end
+                    end
+                    if mff_prf_ok is yes then
+                        set mff_prf_expected to collections.namedtuple(mff_prf_names, mff_prf_values)
+                        if record is not mff_prf_expected then
+                            set mff_prf_ok to no
+                        end
+                    end
+                end
+            end
+        catch error
+            set mff_prf_ok to no
+        end
+        if mff_prf_ok is no then
+            give back {ok: no, keys: [], error: "record keys could not be read"}
+        end
+        give back {ok: yes, keys: mff_prf_names, error: ""}
+    end
+
+    set _mff_try_field to to (record, key)
         set mff_tf_value to nothing
         set mff_tf_ok to yes
         try
@@ -59,8 +299,8 @@ module media_flac_frame
         give back {ok: yes, value: mff_tf_value, error: ""}
     end
 
-    to _mff_unsafe_key_char(char)
-        if char is "'" or char is "[" or char is "]" then
+    set _mff_unsafe_key_char to to (char)
+        if char is "'" or char is "\"" or char is "\u005c" or char is "[" or char is "]" then
             give back yes
         end
         if regex.is_match(char, MFF_UNSAFE_KEY_PATTERN) then
@@ -69,59 +309,95 @@ module media_flac_frame
         give back no
     end
 
-    to _mff_safe_key(key)
+    set _mff_safe_key to to (key)
         if not is_text(key) then
             give back "<non-text-key>"
         end
-        set mff_sk_parts to []
-        set mff_sk_bytes to 0
-        set mff_sk_index to 0
-        set mff_sk_size to length(key)
-        set mff_sk_truncated to no
-        while mff_sk_index < mff_sk_size
-            set mff_sk_char to text.slice(key, mff_sk_index, 1)
-            set mff_sk_codes to []
-            set mff_sk_encoded to yes
-            // Defensive: never let a malformed text value turn an error
-            // report into a second, unstructured exception.
-            try
-                set mff_sk_codes to bytes.from_text(mff_sk_char)
-            catch error
-                set mff_sk_encoded to no
-            end
-            set mff_sk_char_bytes to 1
-            if mff_sk_encoded is yes then
-                set mff_sk_char_bytes to length(mff_sk_codes)
-            end
-            if mff_sk_char_bytes is 0 then
-                set mff_sk_index to mff_sk_index + 1
-            else
-                // Charge the width of what is actually emitted ('?' for an
-                // unencodable or unsafe character) and reserve room for the
-                // truncation marker so the result never exceeds 64 UTF-8 bytes.
-                set mff_sk_emit to mff_sk_char
-                set mff_sk_emit_bytes to mff_sk_char_bytes
-                if mff_sk_encoded is no or _mff_unsafe_key_char(mff_sk_char) is yes then
-                    set mff_sk_emit to "?"
-                    set mff_sk_emit_bytes to 1
-                end
-                if mff_sk_bytes + mff_sk_emit_bytes > MFF_MAX_KEY_LENGTH - 14 then
-                    set mff_sk_truncated to yes
-                    set mff_sk_index to mff_sk_size
-                else
-                    set mff_sk_parts to push(mff_sk_parts, mff_sk_emit)
-                    set mff_sk_bytes to mff_sk_bytes + mff_sk_emit_bytes
-                    set mff_sk_index to mff_sk_index + 1
-                end
-            end
+        set mff_sk_safe to "?"
+        try
+            set mff_sk_safe to _mff_safe_key_text(key)
+        catch error
+            set mff_sk_safe to "?"
         end
-        if mff_sk_truncated is yes then
-            set mff_sk_parts to push(mff_sk_parts, "...(truncated)")
-        end
-        give back text.join(mff_sk_parts, "")
+        give back mff_sk_safe
     end
 
-    to _mff_is_finite(value)
+    set _mff_safe_key_text to to (key)
+        // Defensive: never let a malformed text value turn an error report
+        // into a second, unstructured exception. Reject oversized inputs with
+        // an explicit character/raw-byte cap before the per-character loop,
+        // and make length, per-character operations (slice, encode, regex),
+        // and the final join all fail closed to '?'.
+        set mff_sk_safe to "?"
+        set mff_sk_size to 0
+        try
+            set mff_sk_size to length(key)
+        catch error
+            give back "?"
+        end
+        if mff_sk_size > MFF_MAX_RAW_KEY_BYTES then
+            give back "?"
+        end
+        set mff_sk_raw_bytes to 0
+        try
+            set mff_sk_raw_bytes to length(bytes.from_text(key))
+        catch error
+            give back "?"
+        end
+        if mff_sk_raw_bytes > MFF_MAX_RAW_KEY_BYTES then
+            give back "?"
+        end
+        try
+            set mff_sk_parts to []
+            set mff_sk_bytes to 0
+            set mff_sk_index to 0
+            set mff_sk_truncated to no
+            while mff_sk_index < mff_sk_size
+                set mff_sk_emit to "?"
+                set mff_sk_emit_bytes to 1
+                set mff_sk_skip to no
+                try
+                    set mff_sk_char to text.slice(key, mff_sk_index, 1)
+                    set mff_sk_codes to bytes.from_text(mff_sk_char)
+                    set mff_sk_char_bytes to length(mff_sk_codes)
+                    if mff_sk_char_bytes is 0 then
+                        set mff_sk_skip to yes
+                    else if _mff_unsafe_key_char(mff_sk_char) is no then
+                        set mff_sk_emit to mff_sk_char
+                        set mff_sk_emit_bytes to mff_sk_char_bytes
+                    end
+                catch error
+                    set mff_sk_emit to "?"
+                    set mff_sk_emit_bytes to 1
+                    set mff_sk_skip to no
+                end
+                if mff_sk_skip is yes then
+                    set mff_sk_index to mff_sk_index + 1
+                else
+                    // Charge the width of what is actually emitted ('?' for an
+                    // unencodable or unsafe character) and reserve room for the
+                    // truncation marker so the result never exceeds 64 UTF-8 bytes.
+                    if mff_sk_bytes + mff_sk_emit_bytes > MFF_MAX_KEY_LENGTH - 14 then
+                        set mff_sk_truncated to yes
+                        set mff_sk_index to mff_sk_size
+                    else
+                        set mff_sk_parts to push(mff_sk_parts, mff_sk_emit)
+                        set mff_sk_bytes to mff_sk_bytes + mff_sk_emit_bytes
+                        set mff_sk_index to mff_sk_index + 1
+                    end
+                end
+            end
+            if mff_sk_truncated is yes then
+                set mff_sk_parts to push(mff_sk_parts, "...(truncated)")
+            end
+            set mff_sk_safe to text.join(mff_sk_parts, "")
+        catch error
+            set mff_sk_safe to "?"
+        end
+        give back mff_sk_safe
+    end
+
+    set _mff_is_finite to to (value)
         if not is_number(value) then
             give back no
         end
@@ -134,7 +410,7 @@ module media_flac_frame
         give back yes
     end
 
-    to _mff_is_whole(value)
+    set _mff_is_whole to to (value)
         if not _mff_is_finite(value) then
             give back no
         end
@@ -144,7 +420,7 @@ module media_flac_frame
         give back yes
     end
 
-    to _mff_is_byte(value)
+    set _mff_is_byte to to (value)
         if not _mff_is_whole(value) then
             give back no
         end
@@ -154,53 +430,54 @@ module media_flac_frame
         give back yes
     end
 
-    to _mff_try_bytes(value, label)
+    set _mff_canon_byte to to (value)
+        give back math.floor(value) + 0
+    end
+
+    set _mff_probe_text to to (value, label)
+        // Single-sourced bounded UTF-8 byte probing shares deterministic
+        // chunk validation with the text-window and CRC paths.
+        give back _mff_try_text_size(value, label)
+    end
+
+    set _mff_try_probed_text_bytes to to (value, label)
+        // Convert an already-probed text value to bytes. Every inspection and
+        // conversion step stays guarded against malformed text on runtimes
+        // that can represent it.
+        set mff_tpt_data to []
+        set mff_tpt_len to 0
+        set mff_tpt_ok to yes
+        try
+            set mff_tpt_data to bytes.from_text(value)
+            set mff_tpt_len to length(mff_tpt_data)
+            // Content round-trip rejects lossy encoders that silently replace
+            // malformed text with U+FFFD while preserving the character count.
+            if _mff_utf8_bytes_valid(mff_tpt_data, value) is no then
+                set mff_tpt_ok to no
+            end
+        catch error
+            set mff_tpt_ok to no
+        end
+        if mff_tpt_ok is no then
+            give back {ok: no, data: [], error_code: "invalid_encoding", error: label + " must be valid UTF-8 text"}
+        end
+        if mff_tpt_len > MFF_MAX_INPUT_BYTES then
+            give back {ok: no, data: [], error_code: "too_large", error: label + " must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes"}
+        end
+        give back {ok: yes, data: mff_tpt_data, error_code: "", error: ""}
+    end
+
+    set _mff_try_bytes to to (value, label)
         if is_text(value) then
-            set mff_tb_char_len to length(value)
-            if mff_tb_char_len > MFF_MAX_INPUT_BYTES then
-                give back {ok: no, data: [], error_code: "too_large", error: label + " must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes"}
+            // Every text inspection, slicing, and conversion step is guarded:
+            // on a runtime that can represent malformed text, length/slice
+            // may throw just like bytes.from_text and must map to the same
+            // structured invalid_encoding result instead of escaping raw.
+            set mff_tb_probe to _mff_probe_text(value, label)
+            if mff_tb_probe.ok is no then
+                give back {ok: no, data: [], error_code: mff_tb_probe.error_code, error: mff_tb_probe.error}
             end
-            // Measure UTF-8 expansion in bounded chunks before materializing
-            // the whole byte list. A 1M-character string can expand to 4 MiB
-            // of UTF-8, so validate the byte cap before allocating it all.
-            set mff_tb_total to 0
-            set mff_tb_chunk_start to 0
-            while mff_tb_chunk_start < mff_tb_char_len
-                set mff_tb_chunk_end to mff_tb_chunk_start + 16384
-                if mff_tb_chunk_end > mff_tb_char_len then
-                    set mff_tb_chunk_end to mff_tb_char_len
-                end
-                set mff_tb_chunk_text to text.slice(value, mff_tb_chunk_start, mff_tb_chunk_end - mff_tb_chunk_start)
-                set mff_tb_chunk_data to []
-                set mff_tb_chunk_ok to yes
-                try
-                    set mff_tb_chunk_data to bytes.from_text(mff_tb_chunk_text)
-                catch error
-                    set mff_tb_chunk_ok to no
-                end
-                if mff_tb_chunk_ok is no then
-                    give back {ok: no, data: [], error_code: "invalid_encoding", error: label + " must be valid UTF-8 text"}
-                end
-                set mff_tb_total to mff_tb_total + length(mff_tb_chunk_data)
-                if mff_tb_total > MFF_MAX_INPUT_BYTES then
-                    give back {ok: no, data: [], error_code: "too_large", error: label + " must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes"}
-                end
-                set mff_tb_chunk_start to mff_tb_chunk_end
-            end
-            set mff_tb_text_data to []
-            set mff_tb_text_ok to yes
-            try
-                set mff_tb_text_data to bytes.from_text(value)
-            catch error
-                set mff_tb_text_ok to no
-            end
-            if mff_tb_text_ok is no then
-                give back {ok: no, data: [], error_code: "invalid_encoding", error: label + " must be valid UTF-8 text"}
-            end
-            if length(mff_tb_text_data) > MFF_MAX_INPUT_BYTES then
-                give back {ok: no, data: [], error_code: "too_large", error: label + " must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes"}
-            end
-            give back {ok: yes, data: mff_tb_text_data, error_code: "", error: ""}
+            give back _mff_try_probed_text_bytes(value, label)
         end
         if not is_list(value) then
             give back {ok: no, data: [], error_code: "bad_type", error: label + " must be text or a list of byte values"}
@@ -208,33 +485,389 @@ module media_flac_frame
         if length(value) > MFF_MAX_INPUT_BYTES then
             give back {ok: no, data: [], error_code: "too_large", error: label + " must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes"}
         end
+        // Native strict byte encoding validates type, finiteness, integrality,
+        // and range in one host pass. Canonical byte lists (including
+        // whole-valued floats and negative zero) skip both the interpreted
+        // per-byte validation loop and the redundant full canonical copy.
+        set mff_tb_native_ok to no
+        try
+            set mff_tb_native_hex to hex.encode(value)
+            if is_text(mff_tb_native_hex) and length(mff_tb_native_hex) is length(value) * 2 then
+                set mff_tb_native_ok to yes
+            end
+        catch mff_tb_native_error
+            set mff_tb_native_ok to no
+        end
+        if mff_tb_native_ok is yes then
+            // Native validation proves every item is byte-compatible, but the
+            // caller's list may still hold whole-valued floats or -0.0.
+            // Re-decode through the native codec so returned bytes are always
+            // canonical integer byte values and never alias caller storage.
+            set mff_tb_canon to []
+            set mff_tb_canon_ok to yes
+            try
+                set mff_tb_canon to hex.decode(mff_tb_native_hex)
+                if not is_list(mff_tb_canon) or length(mff_tb_canon) is not length(value) then
+                    set mff_tb_canon_ok to no
+                end
+            catch mff_tb_canon_error
+                set mff_tb_canon_ok to no
+            end
+            if mff_tb_canon_ok is yes then
+                give back {ok: yes, data: mff_tb_canon, error_code: "", error: ""}
+            end
+        end
+        // Fallback validation and canonicalization run interpreted per-byte
+        // loops, so charge them against the same work budget as CRC scans
+        // before touching the list.
+        if length(value) > MFF_MAX_WORK_BYTES then
+            give back {ok: no, data: [], error_code: "work_limit", error: label + " byte list conversion exceeds the bounded work budget of " + to_text(MFF_MAX_WORK_BYTES) + " bytes"}
+        end
         set mff_tb_index to 0
         set mff_tb_stop to length(value)
         while mff_tb_index < mff_tb_stop
-            set mff_tb_chunk_end to mff_tb_index + 65536
-            if mff_tb_chunk_end > mff_tb_stop then
-                set mff_tb_chunk_end to mff_tb_stop
+            set mff_tb_item to value[mff_tb_index]
+            if not _mff_is_byte(mff_tb_item) then
+                give back {ok: no, data: [], error_code: "bad_type", error: label + " byte at index " + to_text(mff_tb_index) + " must be a whole number from 0 to 255"}
             end
-            while mff_tb_index < mff_tb_chunk_end
-                set mff_tb_item to value[mff_tb_index]
-                if not _mff_is_byte(mff_tb_item) then
-                    give back {ok: no, data: [], error_code: "bad_type", error: label + " byte at index " + to_text(mff_tb_index) + " must be a whole number from 0 to 255"}
-                end
-                set mff_tb_index to mff_tb_index + 1
-            end
+            set mff_tb_index to mff_tb_index + 1
         end
-        // Always build a fresh canonicalized copy with a native map: the
-        // input list may contain whole-valued floats and negative zero that
-        // must never leak into parsed headers, sync bytes, or CRC internals.
         set mff_tb_copy to map(value, _mff_canon_byte)
         give back {ok: yes, data: mff_tb_copy, error_code: "", error: ""}
     end
 
-    to _mff_canon_byte(value)
-        give back math.floor(value) + 0
+    set _mff_utf8_bytes_valid to to (data, expected_text)
+        // Deterministic single-sourced chunk validation: strict UTF-8 decode
+        // must succeed and reproduce the exact source chunk content, not just
+        // its character count. This rejects lossy encoders that replace lone
+        // surrogates or malformed text with U+FFFD.
+        set mff_uvb_ok to yes
+        set mff_uvb_text to ""
+        try
+            set mff_uvb_text to bytes.text(data)
+        catch error
+            set mff_uvb_ok to no
+        end
+        if mff_uvb_ok is no or not is_text(mff_uvb_text) then
+            give back no
+        end
+        try
+            if mff_uvb_text is not expected_text then
+                give back no
+            end
+        catch error
+            give back no
+        end
+        give back yes
     end
 
-    to _mff_bytes(value, label)
+    set _mff_try_list_window to to (value, label, start, stop, raw_len)
+        // Validate the whole byte list once through the native codec so
+        // invalid entries outside the requested window are never silently
+        // accepted. On success, extract and canonicalize only the requested
+        // window from the validated hex representation in bulk.
+        set mff_tlw_span to stop - start
+        if mff_tlw_span > MFF_MAX_WORK_BYTES + 2 then
+            give back {ok: no, data: [], error_code: "work_limit", error: label + " byte list conversion exceeds the bounded work budget of " + to_text(MFF_MAX_WORK_BYTES) + " bytes"}
+        end
+        set mff_tlw_full_ok to no
+        set mff_tlw_full_hex to ""
+        try
+            set mff_tlw_full_hex to hex.encode(value)
+            if is_text(mff_tlw_full_hex) and length(mff_tlw_full_hex) is raw_len * 2 then
+                set mff_tlw_full_ok to yes
+            end
+        catch mff_tlw_full_error
+            set mff_tlw_full_ok to no
+        end
+        if mff_tlw_full_ok is yes then
+            set mff_tlw_window_hex to mff_tlw_full_hex
+            if start is not 0 or stop is not raw_len then
+                set mff_tlw_window_hex to text.slice(mff_tlw_full_hex, start * 2, mff_tlw_span * 2)
+            end
+            set mff_tlw_canon to []
+            set mff_tlw_canon_ok to yes
+            try
+                set mff_tlw_canon to hex.decode(mff_tlw_window_hex)
+                if not is_list(mff_tlw_canon) or length(mff_tlw_canon) is not mff_tlw_span then
+                    set mff_tlw_canon_ok to no
+                end
+            catch mff_tlw_decode_error
+                set mff_tlw_canon_ok to no
+            end
+            if mff_tlw_canon_ok is yes then
+                give back {ok: yes, data: mff_tlw_canon, error_code: "", error: ""}
+            end
+            give back {ok: no, data: [], error_code: "bad_type", error: label + " byte window could not be decoded"}
+        end
+        // Native full-list validation failed. Locate a bad byte inside the
+        // requested window without materializing the whole input or a
+        // per-element push copy; if the window itself is valid, the invalid
+        // entry is outside the requested window.
+        set mff_tlw_index to 0
+        while mff_tlw_index < mff_tlw_span
+            set mff_tlw_item to nothing
+            set mff_tlw_item_ok to yes
+            try
+                set mff_tlw_item to value[start + mff_tlw_index]
+            catch mff_tlw_item_error
+                set mff_tlw_item_ok to no
+            end
+            if mff_tlw_item_ok is no or not _mff_is_byte(mff_tlw_item) then
+                give back {ok: no, data: [], error_code: "bad_type", error: label + " byte at index " + to_text(start + mff_tlw_index) + " must be a whole number from 0 to 255"}
+            end
+            set mff_tlw_index to mff_tlw_index + 1
+        end
+        give back {ok: no, data: [], error_code: "bad_type", error: label + " contains a byte outside the requested window that must be a whole number from 0 to 255"}
+    end
+
+    set _mff_try_text_chunk to to (value, char_start, char_end, label)
+        // Slice one bounded character chunk, encode it once, and validate the
+        // resulting bytes deterministically. Every failure maps to the same
+        // structured invalid_encoding surface on all runtimes.
+        if char_end <= char_start then
+            give back {ok: yes, data: [], error_code: "", error: ""}
+        end
+        set mff_ttc_data to []
+        set mff_ttc_ok to yes
+        try
+            set mff_ttc_text to text.slice(value, char_start, char_end - char_start)
+            set mff_ttc_data to bytes.from_text(mff_ttc_text)
+        catch error
+            set mff_ttc_ok to no
+        end
+        if mff_ttc_ok is no then
+            give back {ok: no, data: [], error_code: "invalid_encoding", error: label + " must be valid UTF-8 text"}
+        end
+        if _mff_utf8_bytes_valid(mff_ttc_data, mff_ttc_text) is no then
+            give back {ok: no, data: [], error_code: "invalid_encoding", error: label + " must be valid UTF-8 text"}
+        end
+        give back {ok: yes, data: mff_ttc_data, error_code: "", error: ""}
+    end
+
+    set _mff_try_text_size to to (value, label)
+        // Validate and count UTF-8 bytes in bounded native chunks without
+        // full-string regex scans or full-size intermediate allocations.
+        // Each chunk is charged to the bounded work model before conversion.
+        set mff_tts_char_len to 0
+        set mff_tts_len_ok to yes
+        try
+            set mff_tts_char_len to length(value)
+        catch error
+            set mff_tts_len_ok to no
+        end
+        if mff_tts_len_ok is no then
+            give back {ok: no, total: 0, error_code: "invalid_encoding", error: label + " must be valid UTF-8 text"}
+        end
+        if mff_tts_char_len > MFF_MAX_INPUT_BYTES then
+            give back {ok: no, total: 0, error_code: "too_large", error: label + " must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes"}
+        end
+        if mff_tts_char_len is 0 then
+            give back {ok: yes, total: 0, error_code: "", error: ""}
+        end
+        set mff_tts_total to 0
+        set mff_tts_pos to 0
+        set mff_tts_chunks to 0
+        while mff_tts_pos < mff_tts_char_len
+            set mff_tts_chunks to mff_tts_chunks + 1
+            if mff_tts_chunks > MFF_MAX_WORK_BYTES then
+                give back {ok: no, total: 0, error_code: "work_limit", error: label + " text chunk scan exceeds the bounded work budget of " + to_text(MFF_MAX_WORK_BYTES) + " chunks"}
+            end
+            set mff_tts_end to mff_tts_pos + 16384
+            if mff_tts_end > mff_tts_char_len then
+                set mff_tts_end to mff_tts_char_len
+            end
+            set mff_tts_chunk to _mff_try_text_chunk(value, mff_tts_pos, mff_tts_end, label)
+            if mff_tts_chunk.ok is no then
+                give back {ok: no, total: 0, error_code: mff_tts_chunk.error_code, error: mff_tts_chunk.error}
+            end
+            set mff_tts_total to mff_tts_total + length(mff_tts_chunk.data)
+            if mff_tts_total > MFF_MAX_INPUT_BYTES then
+                give back {ok: no, total: 0, error_code: "too_large", error: label + " must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes"}
+            end
+            set mff_tts_pos to mff_tts_end
+        end
+        give back {ok: yes, total: mff_tts_total, error_code: "", error: ""}
+    end
+
+    set _mff_try_text_window to to (value, label, start, stop, total)
+        // Convert only character chunks overlapping the requested byte window.
+        // Chunk sizes are bounded so conversion does not overshoot the window
+        // by an unbounded chunk, and all converted bytes are charged against
+        // the work budget (including the prefix skipped to reach high offsets).
+        // Each overlap is extracted in bulk with native hex slicing/decoding
+        // and appended with native list concatenation, avoiding per-byte push
+        // loops and quadratic list growth.
+        if start >= stop then
+            give back {ok: yes, data: [], error_code: "", error: ""}
+        end
+        if start < 0 or stop > total then
+            give back {ok: no, data: [], error_code: "invalid_encoding", error: label + " must be valid UTF-8 text"}
+        end
+        set mff_ttw_span to stop - start
+        if mff_ttw_span > MFF_MAX_WORK_BYTES + 2 then
+            give back {ok: no, data: [], error_code: "work_limit", error: label + " scan exceeds the bounded work budget of " + to_text(MFF_MAX_WORK_BYTES) + " bytes"}
+        end
+        set mff_ttw_char_len to 0
+        set mff_ttw_len_ok to yes
+        try
+            set mff_ttw_char_len to length(value)
+        catch error
+            set mff_ttw_len_ok to no
+        end
+        if mff_ttw_len_ok is no then
+            give back {ok: no, data: [], error_code: "invalid_encoding", error: label + " must be valid UTF-8 text"}
+        end
+        set mff_ttw_char_pos to 0
+        set mff_ttw_byte_pos to 0
+        set mff_ttw_scanned to 0
+        set mff_ttw_data to []
+        while mff_ttw_char_pos < mff_ttw_char_len and mff_ttw_byte_pos < stop
+            set mff_ttw_remaining to stop - mff_ttw_byte_pos
+            set mff_ttw_chunk_chars to 4096
+            if mff_ttw_remaining < 16384 then
+                set mff_ttw_quarter to math.floor(mff_ttw_remaining / 4)
+                if mff_ttw_quarter < 1 then
+                    set mff_ttw_quarter to 1
+                end
+                if mff_ttw_quarter < mff_ttw_chunk_chars then
+                    set mff_ttw_chunk_chars to mff_ttw_quarter
+                end
+            end
+            if mff_ttw_chunk_chars < 1 then
+                set mff_ttw_chunk_chars to 1
+            end
+            set mff_ttw_char_end to mff_ttw_char_pos + mff_ttw_chunk_chars
+            if mff_ttw_char_end > mff_ttw_char_len then
+                set mff_ttw_char_end to mff_ttw_char_len
+            end
+            set mff_ttw_chunk to _mff_try_text_chunk(value, mff_ttw_char_pos, mff_ttw_char_end, label)
+            if mff_ttw_chunk.ok is no then
+                give back {ok: no, data: [], error_code: mff_ttw_chunk.error_code, error: mff_ttw_chunk.error}
+            end
+            set mff_ttw_chunk_data to mff_ttw_chunk.data
+            set mff_ttw_chunk_size to length(mff_ttw_chunk_data)
+            set mff_ttw_chunk_end to mff_ttw_byte_pos + mff_ttw_chunk_size
+            set mff_ttw_scanned to mff_ttw_scanned + mff_ttw_chunk_size
+            if mff_ttw_scanned > MFF_MAX_WORK_BYTES + mff_ttw_span then
+                give back {ok: no, data: [], error_code: "work_limit", error: label + " scan exceeds the bounded work budget of " + to_text(MFF_MAX_WORK_BYTES) + " bytes"}
+            end
+            set mff_ttw_take_start to start
+            if mff_ttw_take_start < mff_ttw_byte_pos then
+                set mff_ttw_take_start to mff_ttw_byte_pos
+            end
+            set mff_ttw_take_end to stop
+            if mff_ttw_take_end > mff_ttw_chunk_end then
+                set mff_ttw_take_end to mff_ttw_chunk_end
+            end
+            if mff_ttw_take_start < mff_ttw_take_end then
+                set mff_ttw_rel_start to mff_ttw_take_start - mff_ttw_byte_pos
+                set mff_ttw_take_len to mff_ttw_take_end - mff_ttw_take_start
+                set mff_ttw_piece to []
+                if mff_ttw_rel_start is 0 and mff_ttw_take_len is mff_ttw_chunk_size then
+                    set mff_ttw_piece to mff_ttw_chunk_data
+                else
+                    set mff_ttw_chunk_hex to ""
+                    set mff_ttw_piece_ok to yes
+                    try
+                        set mff_ttw_chunk_hex to hex.encode(mff_ttw_chunk_data)
+                        if not is_text(mff_ttw_chunk_hex) or length(mff_ttw_chunk_hex) is not mff_ttw_chunk_size * 2 then
+                            set mff_ttw_piece_ok to no
+                        else
+                            set mff_ttw_piece_hex to text.slice(mff_ttw_chunk_hex, mff_ttw_rel_start * 2, mff_ttw_take_len * 2)
+                            set mff_ttw_piece to hex.decode(mff_ttw_piece_hex)
+                            if not is_list(mff_ttw_piece) or length(mff_ttw_piece) is not mff_ttw_take_len then
+                                set mff_ttw_piece_ok to no
+                            end
+                        end
+                    catch mff_ttw_piece_error
+                        set mff_ttw_piece_ok to no
+                    end
+                    if mff_ttw_piece_ok is no then
+                        give back {ok: no, data: [], error_code: "invalid_encoding", error: label + " must be valid UTF-8 text"}
+                    end
+                end
+                set mff_ttw_data to chain(mff_ttw_data, mff_ttw_piece)
+            end
+            set mff_ttw_byte_pos to mff_ttw_chunk_end
+            set mff_ttw_char_pos to mff_ttw_char_end
+        end
+        if mff_ttw_byte_pos < stop or length(mff_ttw_data) is not mff_ttw_span then
+            give back {ok: no, data: [], error_code: "invalid_encoding", error: label + " must be valid UTF-8 text"}
+        end
+        give back {ok: yes, data: mff_ttw_data, error_code: "", error: ""}
+    end
+
+    set _mff_try_parse_window to to (value, label, opts)
+        // Convert only the header window (or the full declared frame when
+        // CRC-16 verification is within the work budget). Range, cap, and
+        // offset checks happen before any byte conversion.
+        set mff_tpw_start to opts.offset
+        set mff_tpw_total to 0
+        set mff_tpw_is_text to no
+        if is_text(value) then
+            set mff_tpw_is_text to yes
+            set mff_tpw_size to _mff_try_text_size(value, label)
+            if mff_tpw_size.ok is no then
+                give back {ok: no, data: [], total: 0, origin: 0, error_code: mff_tpw_size.error_code, error: mff_tpw_size.error}
+            end
+            set mff_tpw_total to mff_tpw_size.total
+        else if is_list(value) then
+            set mff_tpw_len_ok to yes
+            try
+                set mff_tpw_total to length(value)
+            catch error
+                set mff_tpw_len_ok to no
+            end
+            if mff_tpw_len_ok is no then
+                give back {ok: no, data: [], total: 0, origin: 0, error_code: "bad_type", error: label + " must be text or a list of byte values"}
+            end
+            if mff_tpw_total > MFF_MAX_INPUT_BYTES then
+                give back {ok: no, data: [], total: 0, origin: 0, error_code: "too_large", error: label + " must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes"}
+            end
+        else
+            give back {ok: no, data: [], total: 0, origin: 0, error_code: "bad_type", error: label + " must be text or a list of byte values"}
+        end
+        if mff_tpw_start > mff_tpw_total then
+            give back {ok: no, data: [], total: 0, origin: 0, error_code: "bad_offset", error: "frame offset is outside the input"}
+        end
+        set mff_tpw_needed to 16
+        if opts.frame_size is not nothing then
+            set mff_tpw_frame_end to mff_tpw_start + opts.frame_size
+            if opts.verify_crc16 is yes and mff_tpw_frame_end <= mff_tpw_total and opts.frame_size - 2 <= MFF_MAX_WORK_BYTES then
+                set mff_tpw_needed to opts.frame_size
+            else if mff_tpw_frame_end <= mff_tpw_total and opts.frame_size < mff_tpw_needed then
+                set mff_tpw_needed to opts.frame_size
+            end
+        end
+        if mff_tpw_needed > mff_tpw_total - mff_tpw_start then
+            set mff_tpw_needed to mff_tpw_total - mff_tpw_start
+        end
+        if mff_tpw_needed <= 0 then
+            give back {ok: yes, data: [], total: mff_tpw_total, origin: mff_tpw_start, error_code: "", error: ""}
+        end
+        if mff_tpw_is_text is yes then
+            set mff_tpw_window to _mff_try_text_window(value, label, mff_tpw_start, mff_tpw_start + mff_tpw_needed, mff_tpw_total)
+            if mff_tpw_window.ok is no then
+                give back {ok: no, data: [], total: 0, origin: 0, error_code: mff_tpw_window.error_code, error: mff_tpw_window.error}
+            end
+            give back {ok: yes, data: mff_tpw_window.data, total: mff_tpw_total, origin: mff_tpw_start, error_code: "", error: ""}
+        end
+        if mff_tpw_total <= MFF_MAX_WORK_BYTES then
+            set mff_tpw_conv to _mff_try_bytes(value, label)
+            if mff_tpw_conv.ok is no then
+                give back {ok: no, data: [], total: 0, origin: 0, error_code: mff_tpw_conv.error_code, error: mff_tpw_conv.error}
+            end
+            give back {ok: yes, data: mff_tpw_conv.data, total: mff_tpw_total, origin: 0, error_code: "", error: ""}
+        end
+        set mff_tpw_window to _mff_try_list_window(value, label, mff_tpw_start, mff_tpw_start + mff_tpw_needed, mff_tpw_total)
+        if mff_tpw_window.ok is no then
+            give back {ok: no, data: [], total: 0, origin: 0, error_code: mff_tpw_window.error_code, error: mff_tpw_window.error}
+        end
+        give back {ok: yes, data: mff_tpw_window.data, total: mff_tpw_total, origin: mff_tpw_start, error_code: "", error: ""}
+    end
+
+    set _mff_bytes to to (value, label)
         set mff_b_conv to _mff_try_bytes(value, label)
         if mff_b_conv.ok is no then
             _mff_fail("[" + mff_b_conv.error_code + "] " + mff_b_conv.error)
@@ -242,17 +875,67 @@ module media_flac_frame
         give back mff_b_conv.data
     end
 
-    to _mff_slice(data, start, stop)
+    set _mff_canon_or_zero to to (value)
+        if _mff_is_byte(value) then
+            give back _mff_canon_byte(value)
+        end
+        give back 0
+    end
+
+    set _mff_slice to to (data, start, stop)
+        // Bulk native slice via hex encode/decode rather than an immutable
+        // per-element push loop. The sanitized map fallback keeps slicing
+        // linear even if an internal caller somehow passes a non-byte list.
+        set mff_s_len to length(data)
+        set mff_s_start to start
+        if mff_s_start < 0 then
+            set mff_s_start to 0
+        end
+        set mff_s_stop to stop
+        if mff_s_stop > mff_s_len then
+            set mff_s_stop to mff_s_len
+        end
+        if mff_s_stop <= mff_s_start then
+            give back []
+        end
+        set mff_s_want to mff_s_stop - mff_s_start
         set mff_s_out to []
-        set mff_s_index to start
-        while mff_s_index < stop and mff_s_index < length(data)
-            set mff_s_out to push(mff_s_out, data[mff_s_index])
-            set mff_s_index to mff_s_index + 1
+        set mff_s_ok to no
+        try
+            set mff_s_hex to hex.encode(data)
+            if is_text(mff_s_hex) and length(mff_s_hex) is mff_s_len * 2 then
+                set mff_s_window_hex to mff_s_hex
+                if mff_s_start is not 0 or mff_s_stop is not mff_s_len then
+                    set mff_s_window_hex to text.slice(mff_s_hex, mff_s_start * 2, mff_s_want * 2)
+                end
+                set mff_s_out to hex.decode(mff_s_window_hex)
+                if is_list(mff_s_out) and length(mff_s_out) is mff_s_want then
+                    set mff_s_ok to yes
+                end
+            end
+        catch mff_s_error
+            set mff_s_ok to no
+        end
+        if mff_s_ok is no then
+            try
+                set mff_s_safe to map(data, _mff_canon_or_zero)
+                set mff_s_hex to hex.encode(mff_s_safe)
+                set mff_s_window_hex to text.slice(mff_s_hex, mff_s_start * 2, mff_s_want * 2)
+                set mff_s_out to hex.decode(mff_s_window_hex)
+                if is_list(mff_s_out) and length(mff_s_out) is mff_s_want then
+                    set mff_s_ok to yes
+                end
+            catch mff_s_fallback_error
+                set mff_s_ok to no
+            end
+        end
+        if mff_s_ok is no then
+            give back []
         end
         give back mff_s_out
     end
 
-    to _mff_try_offset(value, label, fallback)
+    set _mff_try_offset to to (value, label, fallback)
         if value is nothing then
             give back {ok: yes, value: fallback, error_code: "", error: ""}
         end
@@ -262,10 +945,13 @@ module media_flac_frame
         if value < 0 then
             give back {ok: no, value: fallback, error_code: "bad_offset", error: "[" + label + "] must not be negative"}
         end
+        if value > MFF_MAX_INPUT_BYTES then
+            give back {ok: no, value: fallback, error_code: "bad_offset", error: "[" + label + "] must be at most " + to_text(MFF_MAX_INPUT_BYTES)}
+        end
         give back {ok: yes, value: math.floor(value) + 0, error_code: "", error: ""}
     end
 
-    to _mff_offset(value, label, fallback)
+    set _mff_offset to to (value, label, fallback)
         set mff_off_result to _mff_try_offset(value, label, fallback)
         if mff_off_result.ok is no then
             _mff_fail("[" + mff_off_result.error_code + "] " + mff_off_result.error)
@@ -273,7 +959,7 @@ module media_flac_frame
         give back mff_off_result.value
     end
 
-    to _mff_xor8_slow(left, right)
+    set _mff_xor8_slow to to (left, right)
         set mff_x8_left to left
         set mff_x8_right to right
         set mff_x8_result to 0
@@ -291,8 +977,8 @@ module media_flac_frame
         give back mff_x8_result
     end
 
-    to _mff_xor_nibble_table()
-        if length(_mff_xor_nibble_table_cache) is 0 then
+    set _mff_xor_nibble_table to to ()
+        if _mff_xor_nibble_table_cache is nothing then
             set mff_xnt_table to []
             set mff_xnt_left to 0
             while mff_xnt_left < 16
@@ -308,22 +994,22 @@ module media_flac_frame
         give back _mff_xor_nibble_table_cache
     end
 
-    to _mff_xor8_with(table, left, right)
+    set _mff_xor8_with to to (table, left, right)
         set mff_x8w_high to table[math.floor(left / 16) * 16 + math.floor(right / 16)]
         set mff_x8w_low to table[(left % 16) * 16 + (right % 16)]
         give back mff_x8w_high * 16 + mff_x8w_low
     end
 
-    to _mff_xor8(left, right)
+    set _mff_xor8 to to (left, right)
         give back _mff_xor8_with(_mff_xor_nibble_table(), left, right)
     end
 
-    to _mff_xor16(left, right)
+    set _mff_xor16 to to (left, right)
         give back _mff_xor8(left % 256, right % 256) + _mff_xor8(math.floor(left / 256) % 256, math.floor(right / 256) % 256) * 256
     end
 
-    to _mff_crc8_table()
-        if length(_mff_crc8_table_cache) is 0 then
+    set _mff_crc8_table to to ()
+        if _mff_crc8_table_cache is nothing then
             set mff_c8_table to []
             set mff_c8_entry to 0
             while mff_c8_entry < 256
@@ -345,8 +1031,8 @@ module media_flac_frame
         give back _mff_crc8_table_cache
     end
 
-    to _mff_crc16_table()
-        if length(_mff_crc16_table_cache) is 0 then
+    set _mff_crc16_table to to ()
+        if _mff_crc16_table_cache is nothing then
             set mff_c16_table to []
             set mff_c16_entry to 0
             while mff_c16_entry < 256
@@ -368,7 +1054,7 @@ module media_flac_frame
         give back _mff_crc16_table_cache
     end
 
-    to _mff_crc8_range(crc, data, start, stop)
+    set _mff_crc8_range to to (crc, data, start, stop)
         if not is_number(start) then
             _mff_fail("CRC-8 range is out of bounds")
         end
@@ -389,6 +1075,9 @@ module media_flac_frame
         end
         if stop > length(data) then
             _mff_fail("CRC-8 range is out of bounds")
+        end
+        if stop - start > MFF_MAX_WORK_BYTES then
+            _mff_fail("CRC-8 scan exceeds the bounded work budget of " + to_text(MFF_MAX_WORK_BYTES) + " bytes")
         end
         set mff_c8r_value to crc
         set mff_c8r_table to _mff_crc8_table()
@@ -414,7 +1103,7 @@ module media_flac_frame
         give back mff_c8r_value
     end
 
-    to _mff_crc16_range(crc, data, start, stop)
+    set _mff_crc16_range to to (crc, data, start, stop)
         if not is_number(start) then
             _mff_fail("CRC-16 range is out of bounds")
         end
@@ -435,6 +1124,9 @@ module media_flac_frame
         end
         if stop > length(data) then
             _mff_fail("CRC-16 range is out of bounds")
+        end
+        if stop - start > MFF_MAX_WORK_BYTES then
+            _mff_fail("CRC-16 scan exceeds the bounded work budget of " + to_text(MFF_MAX_WORK_BYTES) + " bytes")
         end
         set mff_c16r_value to crc
         set mff_c16r_table to _mff_crc16_table()
@@ -464,15 +1156,39 @@ module media_flac_frame
         give back mff_c16r_value
     end
 
-    to _mff_try_crc_range(value, offset, count, label)
-        // Validate cheap type, cap, offset, and count arguments before scanning
-        // or copying a potentially 1 MiB byte list.
+    set _mff_try_crc_range to to (value, offset, count, label)
+        // Validate type, cap, offset, and count before probing or converting.
+        // Text range impossibility is also rejected before the UTF-8 probe
+        // when the character count or an ASCII check proves the range cannot
+        // exist, and zero-length scans never convert any input bytes.
+        set mff_tcr_is_text to no
+        set mff_tcr_raw_len to 0
+        set mff_tcr_char_len to 0
         if is_text(value) then
-            if length(value) > MFF_MAX_INPUT_BYTES then
+            set mff_tcr_is_text to yes
+            set mff_tcr_text_len_ok to yes
+            try
+                set mff_tcr_char_len to length(value)
+            catch error
+                set mff_tcr_text_len_ok to no
+            end
+            if mff_tcr_text_len_ok is no then
+                give back {ok: no, data: [], start: 0, stop: 0, error_code: "invalid_encoding", error: label + " must be valid UTF-8 text"}
+            end
+            if mff_tcr_char_len > MFF_MAX_INPUT_BYTES then
                 give back {ok: no, data: [], start: 0, stop: 0, error_code: "too_large", error: label + " must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes"}
             end
         else if is_list(value) then
-            if length(value) > MFF_MAX_INPUT_BYTES then
+            set mff_tcr_list_len_ok to yes
+            try
+                set mff_tcr_raw_len to length(value)
+            catch error
+                set mff_tcr_list_len_ok to no
+            end
+            if mff_tcr_list_len_ok is no then
+                give back {ok: no, data: [], start: 0, stop: 0, error_code: "bad_type", error: label + " must be text or a list of byte values"}
+            end
+            if mff_tcr_raw_len > MFF_MAX_INPUT_BYTES then
                 give back {ok: no, data: [], start: 0, stop: 0, error_code: "too_large", error: label + " must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes"}
             end
         else
@@ -483,6 +1199,7 @@ module media_flac_frame
             give back {ok: no, data: [], start: 0, stop: 0, error_code: mff_tcr_offset.error_code, error: mff_tcr_offset.error}
         end
         set mff_tcr_start to mff_tcr_offset.value
+        set mff_tcr_count to nothing
         if count is not nothing then
             if not _mff_is_whole(count) then
                 give back {ok: no, data: [], start: 0, stop: 0, error_code: "bad_count", error: "count must be a whole number"}
@@ -490,36 +1207,80 @@ module media_flac_frame
             if count < 0 then
                 give back {ok: no, data: [], start: 0, stop: 0, error_code: "bad_count", error: "count must not be negative"}
             end
+            if count > MFF_MAX_INPUT_BYTES then
+                give back {ok: no, data: [], start: 0, stop: 0, error_code: "bad_count", error: "count extends beyond the end of the input"}
+            end
+            set mff_tcr_count to math.floor(count) + 0
         end
-        if is_list(value) then
-            set mff_tcr_raw_len to length(value)
-            if mff_tcr_start > mff_tcr_raw_len then
+        if mff_tcr_is_text is yes then
+            set mff_tcr_max_len to mff_tcr_char_len * 4
+            if mff_tcr_max_len > MFF_MAX_INPUT_BYTES then
+                set mff_tcr_max_len to MFF_MAX_INPUT_BYTES
+            end
+            if mff_tcr_start > mff_tcr_max_len then
                 give back {ok: no, data: [], start: 0, stop: 0, error_code: "bad_offset", error: "offset is beyond the end of the input"}
             end
-            if count is not nothing then
-                if mff_tcr_start + (math.floor(count) + 0) > mff_tcr_raw_len then
+            if mff_tcr_count is not nothing then
+                if mff_tcr_start + mff_tcr_count > mff_tcr_max_len then
                     give back {ok: no, data: [], start: 0, stop: 0, error_code: "bad_count", error: "count extends beyond the end of the input"}
                 end
             end
+            set mff_tcr_size to _mff_try_text_size(value, label)
+            if mff_tcr_size.ok is no then
+                give back {ok: no, data: [], start: 0, stop: 0, error_code: mff_tcr_size.error_code, error: mff_tcr_size.error}
+            end
+            set mff_tcr_text_bytes to mff_tcr_size.total
+            if mff_tcr_start > mff_tcr_text_bytes then
+                give back {ok: no, data: [], start: 0, stop: 0, error_code: "bad_offset", error: "offset is beyond the end of the input"}
+            end
+            set mff_tcr_stop to mff_tcr_text_bytes
+            if mff_tcr_count is not nothing then
+                set mff_tcr_stop to mff_tcr_start + mff_tcr_count
+                if mff_tcr_stop > mff_tcr_text_bytes then
+                    give back {ok: no, data: [], start: 0, stop: 0, error_code: "bad_count", error: "count extends beyond the end of the input"}
+                end
+            end
+            set mff_tcr_span to mff_tcr_stop - mff_tcr_start
+            if mff_tcr_span > MFF_MAX_WORK_BYTES then
+                give back {ok: no, data: [], start: 0, stop: 0, error_code: "work_limit", error: label + " scan exceeds the bounded work budget of " + to_text(MFF_MAX_WORK_BYTES) + " bytes"}
+            end
+            if mff_tcr_span is 0 then
+                give back {ok: yes, data: [], start: 0, stop: 0, error_code: "", error: ""}
+            end
+            set mff_tcr_window to _mff_try_text_window(value, label, mff_tcr_start, mff_tcr_stop, mff_tcr_text_bytes)
+            if mff_tcr_window.ok is no then
+                give back {ok: no, data: [], start: 0, stop: 0, error_code: mff_tcr_window.error_code, error: mff_tcr_window.error}
+            end
+            if length(mff_tcr_window.data) is not mff_tcr_span then
+                give back {ok: no, data: [], start: 0, stop: 0, error_code: "work_limit", error: label + " scan exceeds the bounded work budget of " + to_text(MFF_MAX_WORK_BYTES) + " bytes"}
+            end
+            give back {ok: yes, data: mff_tcr_window.data, start: 0, stop: mff_tcr_span, error_code: "", error: ""}
         end
-        set mff_tcr_conv to _mff_try_bytes(value, label)
-        if mff_tcr_conv.ok is no then
-            give back {ok: no, data: [], start: 0, stop: 0, error_code: mff_tcr_conv.error_code, error: mff_tcr_conv.error}
-        end
-        if mff_tcr_start > length(mff_tcr_conv.data) then
+        if mff_tcr_start > mff_tcr_raw_len then
             give back {ok: no, data: [], start: 0, stop: 0, error_code: "bad_offset", error: "offset is beyond the end of the input"}
         end
-        set mff_tcr_stop to length(mff_tcr_conv.data)
-        if count is not nothing then
-            set mff_tcr_stop to mff_tcr_start + (math.floor(count) + 0)
-            if mff_tcr_stop > length(mff_tcr_conv.data) then
+        set mff_tcr_stop to mff_tcr_raw_len
+        if mff_tcr_count is not nothing then
+            set mff_tcr_stop to mff_tcr_start + mff_tcr_count
+            if mff_tcr_stop > mff_tcr_raw_len then
                 give back {ok: no, data: [], start: 0, stop: 0, error_code: "bad_count", error: "count extends beyond the end of the input"}
             end
         end
-        give back {ok: yes, data: mff_tcr_conv.data, start: mff_tcr_start, stop: mff_tcr_stop, error_code: "", error: ""}
+        set mff_tcr_span to mff_tcr_stop - mff_tcr_start
+        if mff_tcr_span > MFF_MAX_WORK_BYTES then
+            give back {ok: no, data: [], start: 0, stop: 0, error_code: "work_limit", error: label + " scan exceeds the bounded work budget of " + to_text(MFF_MAX_WORK_BYTES) + " bytes"}
+        end
+        if mff_tcr_span is 0 then
+            give back {ok: yes, data: [], start: 0, stop: 0, error_code: "", error: ""}
+        end
+        set mff_tcr_conv to _mff_try_list_window(value, label, mff_tcr_start, mff_tcr_stop, mff_tcr_raw_len)
+        if mff_tcr_conv.ok is no then
+            give back {ok: no, data: [], start: 0, stop: 0, error_code: mff_tcr_conv.error_code, error: mff_tcr_conv.error}
+        end
+        give back {ok: yes, data: mff_tcr_conv.data, start: 0, stop: length(mff_tcr_conv.data), error_code: "", error: ""}
     end
 
-    to _mff_crc_range(value, offset, count, label)
+    set _mff_crc_range to to (value, offset, count, label)
         set mff_cr_result to _mff_try_crc_range(value, offset, count, label)
         if mff_cr_result.ok is no then
             _mff_fail("[" + mff_cr_result.error_code + "] " + mff_cr_result.error)
@@ -555,22 +1316,22 @@ module media_flac_frame
         give back {ok: yes, valid: yes, structural_valid: yes, integrity_valid: yes, value: mff_tc16_value, crc: mff_tc16_value, crc16: mff_tc16_value, error_code: "", code: "", error: "", reason: "", message: ""}
     end
 
-    to _mff_utf8_at(data, start)
-        give back _mff_utf8_at_max(data, start, MFF_MAX_UTF8_NUMBER)
+    set _mff_utf8_at to to (data, start)
+        give back _mff_utf8_at_max(data, start, MFF_MAX_UTF8_NUMBER, nothing, 0)
     end
 
-    to _mff_utf8_at_max(data, start, max_value, limit)
-        set mff_u8_limit to length(data)
+    set _mff_utf8_at_max to to (data, start, max_value, limit, origin)
+        set mff_u8_limit to origin + length(data)
         if limit is not nothing then
             set mff_u8_limit to limit
         end
-        if start < 0 or start > mff_u8_limit then
+        if start < origin or start > mff_u8_limit then
             give back _mff_error("bad_offset", "FLAC UTF-8 coded number offset is outside the input at byte " + to_text(start))
         end
         if start is mff_u8_limit then
             give back _mff_error("truncated_number", "FLAC UTF-8 coded number is truncated at byte " + to_text(start))
         end
-        set mff_u8_first to data[start]
+        set mff_u8_first to data[start - origin]
         if mff_u8_first < 128 then
             give back {ok: yes, valid: yes, value: mff_u8_first, next: start + 1, size: 1, start: start, end_offset: start + 1, error_code: "", error: "", code: "", reason: "", message: ""}
         end
@@ -614,7 +1375,7 @@ module media_flac_frame
         set mff_u8_value to mff_u8_first - mff_u8_prefix
         set mff_u8_index to 1
         while mff_u8_index < mff_u8_size
-            set mff_u8_byte to data[start + mff_u8_index]
+            set mff_u8_byte to data[start + mff_u8_index - origin]
             if mff_u8_byte < 128 or mff_u8_byte > 191 then
                 give back _mff_error("invalid_utf8", "FLAC UTF-8 coded number has an invalid continuation byte " + to_text(mff_u8_byte) + " at byte " + to_text(start + mff_u8_index))
             end
@@ -625,7 +1386,7 @@ module media_flac_frame
             give back _mff_error("overlong_utf8", "FLAC UTF-8 coded number uses an overlong " + to_text(mff_u8_size) + "-byte encoding at byte " + to_text(start))
         end
         if mff_u8_value > max_value then
-            if max_value is MFF_MAX_FIXED_FRAME_NUMBER then
+            if max_value <= MFF_MAX_FIXED_FRAME_NUMBER then
                 give back _mff_error("invalid_utf8", "FLAC fixed-blocking frame number exceeds 31 bits at byte " + to_text(start))
             end
             give back _mff_error("invalid_utf8", "FLAC UTF-8 coded number exceeds 36 bits at byte " + to_text(start))
@@ -633,10 +1394,77 @@ module media_flac_frame
         give back {ok: yes, valid: yes, value: mff_u8_value, next: start + mff_u8_size, size: mff_u8_size, start: start, end_offset: start + mff_u8_size, error_code: "", error: "", code: "", reason: "", message: ""}
     end
 
+    set _mff_try_decode_utf8_at to to (value, start)
+        set mff_tdu_label to "FLAC UTF-8 coded number"
+        if is_text(value) then
+            set mff_tdu_size to _mff_try_text_size(value, mff_tdu_label)
+            if mff_tdu_size.ok is no then
+                give back _mff_error(mff_tdu_size.error_code, mff_tdu_size.error)
+            end
+            set mff_tdu_total to mff_tdu_size.total
+            if start > mff_tdu_total then
+                give back _mff_error("bad_offset", "FLAC UTF-8 coded number offset is outside the input at byte " + to_text(start))
+            end
+            set mff_tdu_stop to start + 7
+            if mff_tdu_stop > mff_tdu_total then
+                set mff_tdu_stop to mff_tdu_total
+            end
+            set mff_tdu_data to []
+            set mff_tdu_origin to start
+            if mff_tdu_stop > start then
+                set mff_tdu_window to _mff_try_text_window(value, mff_tdu_label, start, mff_tdu_stop, mff_tdu_total)
+                if mff_tdu_window.ok is no then
+                    give back _mff_error(mff_tdu_window.error_code, mff_tdu_window.error)
+                end
+                set mff_tdu_data to mff_tdu_window.data
+            end
+            give back _mff_utf8_at_max(mff_tdu_data, start, MFF_MAX_UTF8_NUMBER, mff_tdu_total, mff_tdu_origin)
+        end
+        if not is_list(value) then
+            give back _mff_error("bad_type", mff_tdu_label + " must be text or a list of byte values")
+        end
+        set mff_tdu_len_ok to yes
+        set mff_tdu_raw_len to 0
+        try
+            set mff_tdu_raw_len to length(value)
+        catch error
+            set mff_tdu_len_ok to no
+        end
+        if mff_tdu_len_ok is no then
+            give back _mff_error("bad_type", mff_tdu_label + " must be text or a list of byte values")
+        end
+        if mff_tdu_raw_len > MFF_MAX_INPUT_BYTES then
+            give back _mff_error("too_large", mff_tdu_label + " must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes")
+        end
+        if start > mff_tdu_raw_len then
+            give back _mff_error("bad_offset", "FLAC UTF-8 coded number offset is outside the input at byte " + to_text(start))
+        end
+        if mff_tdu_raw_len <= MFF_MAX_WORK_BYTES then
+            set mff_tdu_conv to _mff_try_bytes(value, mff_tdu_label)
+            if mff_tdu_conv.ok is no then
+                give back _mff_error(mff_tdu_conv.error_code, mff_tdu_conv.error)
+            end
+            give back _mff_utf8_at(mff_tdu_conv.data, start)
+        end
+        set mff_tdu_stop to start + 7
+        if mff_tdu_stop > mff_tdu_raw_len then
+            set mff_tdu_stop to mff_tdu_raw_len
+        end
+        set mff_tdu_data to []
+        set mff_tdu_origin to start
+        if mff_tdu_stop > start then
+            set mff_tdu_window to _mff_try_list_window(value, mff_tdu_label, start, mff_tdu_stop, mff_tdu_raw_len)
+            if mff_tdu_window.ok is no then
+                give back _mff_error(mff_tdu_window.error_code, mff_tdu_window.error)
+            end
+            set mff_tdu_data to mff_tdu_window.data
+        end
+        give back _mff_utf8_at_max(mff_tdu_data, start, MFF_MAX_UTF8_NUMBER, mff_tdu_raw_len, mff_tdu_origin)
+    end
+
     to decode_utf8_number(value, offset)
         set mff_dun_start to _mff_offset(offset, "offset", 0)
-        set mff_dun_data to _mff_bytes(value, "FLAC UTF-8 coded number")
-        set mff_dun_result to _mff_utf8_at(mff_dun_data, mff_dun_start)
+        set mff_dun_result to _mff_try_decode_utf8_at(value, mff_dun_start)
         if mff_dun_result.ok is no then
             _mff_fail("[" + mff_dun_result.error_code + "] " + mff_dun_result.error)
         end
@@ -644,18 +1472,14 @@ module media_flac_frame
     end
 
     to decode_utf8_number_at(value, offset)
-        set mff_dua_conv to _mff_try_bytes(value, "FLAC UTF-8 coded number")
-        if mff_dua_conv.ok is no then
-            give back _mff_error(mff_dua_conv.error_code, mff_dua_conv.error)
-        end
         set mff_dua_offset to _mff_try_offset(offset, "offset", 0)
         if mff_dua_offset.ok is no then
             give back _mff_error(mff_dua_offset.error_code, mff_dua_offset.error)
         end
-        give back _mff_utf8_at(mff_dua_conv.data, mff_dua_offset.value)
+        give back _mff_try_decode_utf8_at(value, mff_dua_offset.value)
     end
 
-    to _mff_block_size_from_code(code)
+    set _mff_block_size_from_code to to (code)
         if code is 1 then
             give back 192
         end
@@ -680,12 +1504,22 @@ module media_flac_frame
         give back nothing
     end
 
-    to _mff_frame_sample_count_known_keys()
+    set _mff_frame_sample_count_known_keys to to ()
         give back ["block_size_code", "blocksize_code", "size_code", "code", "block_size_minus_one", "extra", "value", "raw", "offset_value", "block_size"]
     end
 
-    to _mff_try_frame_sample_count_record(record)
-        set mff_fsc_keys_result to _mff_try_keys(record)
+    set _mff_try_frame_sample_count_record to to (record)
+        set mff_fsc_safe_result to {ok: no, parts: nothing, error_code: "bad_block_size_record", error: "block size record could not be read"}
+        try
+            set mff_fsc_safe_result to _mff_try_frame_sample_count_record_inner(record)
+        catch error
+            set mff_fsc_safe_result to {ok: no, parts: nothing, error_code: "bad_block_size_record", error: "block size record could not be read"}
+        end
+        give back mff_fsc_safe_result
+    end
+
+    set _mff_try_frame_sample_count_record_inner to to (record)
+        set mff_fsc_keys_result to _mff_probe_record_fields(record, _mff_frame_sample_count_known_keys(), MFF_MAX_INPUT_BYTES + 1)
         if mff_fsc_keys_result.ok is no then
             give back {ok: no, parts: nothing, error_code: "bad_block_size_record", error: "'" + "keys" + "' " + mff_fsc_keys_result.error}
         end
@@ -747,13 +1581,41 @@ module media_flac_frame
         give back {ok: yes, parts: {code: mff_fsc_code, extra: mff_fsc_extra, direct: nothing, has_direct: no}, error_code: "", error: ""}
     end
 
-    to _mff_fsc_value(value)
+    set _mff_fsc_value to to (value)
         give back {ok: yes, valid: yes, value: value, error_code: "", code: "", error: "", reason: "", message: ""}
     end
 
-    to _mff_try_frame_sample_count(block_size_code, extra, beyond)
+    set _mff_try_text_encoding to to (value, label)
+        // Numeric entry points accept arbitrary values and classify them
+        // structurally. Text inputs are validated for malformed UTF-8 and
+        // the UTF-8 byte cap in bounded chunks without materializing a full
+        // byte list; both invalid_encoding and too_large are preserved.
+        if not is_text(value) then
+            give back {ok: yes, error_code: "", error: ""}
+        end
+        set mff_tte_probe to {ok: no, error_code: "invalid_encoding", error: label + " must be valid UTF-8 text"}
+        try
+            set mff_tte_probe to _mff_probe_text(value, label)
+        catch error
+            set mff_tte_probe to {ok: no, error_code: "invalid_encoding", error: label + " must be valid UTF-8 text"}
+        end
+        if mff_tte_probe.ok is no then
+            give back {ok: no, error_code: mff_tte_probe.error_code, error: mff_tte_probe.error}
+        end
+        give back {ok: yes, error_code: "", error: ""}
+    end
+
+    set _mff_try_frame_sample_count to to (block_size_code, extra, beyond)
         if beyond is not nothing then
             give back _mff_error("bad_block_size_arguments", "too many arguments")
+        end
+        set mff_fsc_text_check to _mff_try_text_encoding(block_size_code, "block size code")
+        if mff_fsc_text_check.ok is no then
+            give back _mff_error(mff_fsc_text_check.error_code, mff_fsc_text_check.error)
+        end
+        set mff_fsc_text_check to _mff_try_text_encoding(extra, "block size value")
+        if mff_fsc_text_check.ok is no then
+            give back _mff_error(mff_fsc_text_check.error_code, mff_fsc_text_check.error)
         end
         set mff_fsc_code to block_size_code
         set mff_fsc_extra to extra
@@ -767,6 +1629,10 @@ module media_flac_frame
             end
             set mff_fsc_parts to mff_fsc_parts_result.parts
             if mff_fsc_parts.has_direct is yes then
+                set mff_fsc_text_check to _mff_try_text_encoding(mff_fsc_parts.direct, "block_size")
+                if mff_fsc_text_check.ok is no then
+                    give back _mff_error(mff_fsc_text_check.error_code, mff_fsc_text_check.error)
+                end
                 if not _mff_is_whole(mff_fsc_parts.direct) then
                     give back _mff_error("bad_block_size", "block_size must be a whole number")
                 end
@@ -778,6 +1644,14 @@ module media_flac_frame
             end
             set mff_fsc_code to mff_fsc_parts.code
             set mff_fsc_extra to mff_fsc_parts.extra
+            set mff_fsc_text_check to _mff_try_text_encoding(mff_fsc_code, "block size code")
+            if mff_fsc_text_check.ok is no then
+                give back _mff_error(mff_fsc_text_check.error_code, mff_fsc_text_check.error)
+            end
+            set mff_fsc_text_check to _mff_try_text_encoding(mff_fsc_extra, "block size value")
+            if mff_fsc_text_check.ok is no then
+                give back _mff_error(mff_fsc_text_check.error_code, mff_fsc_text_check.error)
+            end
         end
         if mff_fsc_code is nothing then
             give back _mff_error("bad_block_size_code", "block size code is required")
@@ -836,7 +1710,7 @@ module media_flac_frame
         give back _mff_try_frame_sample_count(block_size_code, extra, beyond)
     end
 
-    to _mff_channel_info(code)
+    set _mff_channel_info to to (code)
         if code >= 0 and code <= 7 then
             set mff_ci_channels to code + 1
             set mff_ci_mode to "independent"
@@ -859,7 +1733,7 @@ module media_flac_frame
         give back _mff_error("reserved_channel", "FLAC channel assignment code " + to_text(code) + " is reserved")
     end
 
-    to _mff_sample_size_info(code)
+    set _mff_sample_size_info to to (code)
         if code is 0 then
             give back {ok: yes, bits: nothing, from_streaminfo: yes, error_code: "", error: ""}
         end
@@ -887,7 +1761,7 @@ module media_flac_frame
         give back _mff_error("reserved_sample_size", "FLAC sample size code " + to_text(code) + " is reserved")
     end
 
-    to _mff_sample_rate_from_code(code)
+    set _mff_sample_rate_from_code to to (code)
         if code is 1 then
             give back 88200
         end
@@ -924,14 +1798,14 @@ module media_flac_frame
         give back nothing
     end
 
-    to _mff_try_yes_no(value, label, fallback)
+    set _mff_try_yes_no to to (value, label, fallback)
         if value is yes or value is no then
             give back {ok: yes, value: value, error_code: "", error: ""}
         end
         give back {ok: no, value: fallback, error_code: "bad_options", error: "[" + label + "] must be yes or no"}
     end
 
-    to _mff_yes_no(value, label, fallback)
+    set _mff_yes_no to to (value, label, fallback)
         set mff_yn_result to _mff_try_yes_no(value, label, fallback)
         if mff_yn_result.ok is no then
             _mff_fail("[" + mff_yn_result.error_code + "] " + mff_yn_result.error)
@@ -939,25 +1813,34 @@ module media_flac_frame
         give back mff_yn_result.value
     end
 
-    to _mff_option_known_keys()
+    set _mff_option_known_keys to to ()
         give back ["offset", "verify_crc8", "verify_crc", "verify", "verify_crc16", "verify_frame_crc16", "verify_frame", "frame_size"]
     end
 
-    to _mff_try_apply_options(opts, source, seen)
+    set _mff_try_apply_options to to (opts, source, seen)
+        set mff_tao_safe_result to {ok: no, opts: opts, seen: seen, error_code: "bad_options", error: "options could not be read"}
+        try
+            set mff_tao_safe_result to _mff_try_apply_options_inner(opts, source, seen)
+        catch error
+            set mff_tao_safe_result to {ok: no, opts: opts, seen: seen, error_code: "bad_options", error: "options could not be read"}
+        end
+        give back mff_tao_safe_result
+    end
+
+    set _mff_try_apply_options_inner to to (opts, source, seen)
         // Work on copies so an error return never exposes partially updated state.
         set mff_tao_opts to {offset: opts.offset, verify_crc8: opts.verify_crc8, verify_crc16: opts.verify_crc16, frame_size: opts.frame_size}
-        set mff_tao_seen to {verify_crc8: no, verify_crc16: no, offset: no, frame_size: no, crc16_value: nothing}
+        set mff_tao_seen to {verify_crc8: no, verify_crc16: no, offset: no, frame_size: no}
         if seen is not nothing then
             set mff_tao_seen.verify_crc8 to seen.verify_crc8
             set mff_tao_seen.verify_crc16 to seen.verify_crc16
             set mff_tao_seen.offset to seen.offset
             set mff_tao_seen.frame_size to seen.frame_size
-            set mff_tao_seen.crc16_value to seen.crc16_value
         end
         if not is_record(source) then
             give back {ok: no, opts: mff_tao_opts, seen: mff_tao_seen, error_code: "bad_options", error: "options must be a record"}
         end
-        set mff_tao_keys_result to _mff_try_keys(source)
+        set mff_tao_keys_result to _mff_probe_record_fields(source, _mff_option_known_keys(), MFF_MAX_RAW_KEY_BYTES)
         if mff_tao_keys_result.ok is no then
             give back {ok: no, opts: mff_tao_opts, seen: mff_tao_seen, error_code: "bad_options", error: mff_tao_keys_result.error}
         end
@@ -1005,11 +1888,7 @@ module media_flac_frame
             if mff_tao_crc16_parts.ok is no then
                 give back {ok: no, opts: mff_tao_opts, seen: mff_tao_seen, error_code: mff_tao_crc16_parts.error_code, error: mff_tao_crc16_parts.error}
             end
-            if mff_tao_seen.crc16_value is not nothing and mff_tao_seen.crc16_value is not mff_tao_crc16_parts.value then
-                give back {ok: no, opts: mff_tao_opts, seen: mff_tao_seen, error_code: "bad_options", error: "conflicting verify_crc16 option '" + mff_tao_crc16_key + "' disagrees with the implicit frame_size CRC-16 setting"}
-            end
             set mff_tao_seen.verify_crc16 to yes
-            set mff_tao_seen.crc16_value to mff_tao_crc16_parts.value
             set mff_tao_opts.verify_crc16 to mff_tao_crc16_parts.value
         end
         if "offset" is in mff_tao_keys then
@@ -1021,6 +1900,8 @@ module media_flac_frame
                 give back {ok: no, opts: mff_tao_opts, seen: mff_tao_seen, error_code: "bad_options", error: "[offset] could not be read from options"}
             end
             if mff_tao_field.value is nothing then
+                // Explicit offset: nothing is rejected with the same error
+                // contract as any other non-whole offset value.
                 give back {ok: no, opts: mff_tao_opts, seen: mff_tao_seen, error_code: "bad_offset", error: "[offset] must be a whole number"}
             end
             set mff_tao_parts to _mff_try_offset(mff_tao_field.value, "offset", 0)
@@ -1116,8 +1997,8 @@ module media_flac_frame
             // frame_size supplies the frame boundary. CRC-16 verification is
             // enabled by default for that boundary, but an explicit
             // verify_crc16: no (in this record or another) disables the check
-            // without disabling the bound. Only explicit settings populate
-            // seen.crc16_value so they can conflict-check against each other.
+            // without disabling the bound. Explicit verify_crc16 aliases are
+            // conflict-checked through seen.verify_crc16.
             if mff_tao_opts.verify_crc16 is nothing then
                 set mff_tao_opts.verify_crc16 to yes
             end
@@ -1127,7 +2008,7 @@ module media_flac_frame
         give back {ok: yes, opts: mff_tao_opts, seen: mff_tao_seen, error_code: "", error: ""}
     end
 
-    to _mff_apply_options(opts, source)
+    set _mff_apply_options to to (opts, source)
         set mff_ao_result to _mff_try_apply_options(opts, source, nothing)
         if mff_ao_result.ok is no then
             _mff_fail("[" + mff_ao_result.error_code + "] " + mff_ao_result.error)
@@ -1135,9 +2016,9 @@ module media_flac_frame
         give back mff_ao_result.opts
     end
 
-    to _mff_try_normalize_options(offset_or_options, options)
+    set _mff_try_normalize_options to to (offset_or_options, options)
         set mff_no_opts to {offset: 0, verify_crc8: yes, verify_crc16: nothing, frame_size: nothing, ok: yes}
-        set mff_no_seen to {verify_crc8: no, verify_crc16: no, offset: no, frame_size: no, crc16_value: nothing}
+        set mff_no_seen to {verify_crc8: no, verify_crc16: no, offset: no, frame_size: no}
         if is_record(offset_or_options) then
             set mff_no_result to _mff_try_apply_options(mff_no_opts, offset_or_options, mff_no_seen)
             if mff_no_result.ok is no then
@@ -1187,7 +2068,7 @@ module media_flac_frame
         give back {ok: yes, opts: mff_no_opts, error_code: "", error: ""}
     end
 
-    to _mff_normalize_options(offset_or_options, options)
+    set _mff_normalize_options to to (offset_or_options, options)
         set mff_no_result to _mff_try_normalize_options(offset_or_options, options)
         if mff_no_result.ok is no then
             _mff_fail("[" + mff_no_result.error_code + "] " + mff_no_result.error)
@@ -1195,21 +2076,21 @@ module media_flac_frame
         give back mff_no_result.opts
     end
 
-    to _mff_u16be(data, offset)
+    set _mff_u16be to to (data, offset, origin)
         if not is_number(offset) then
             _mff_fail("_mff_u16be read is out of bounds")
         end
         if not _mff_is_whole(offset) then
             _mff_fail("_mff_u16be read is out of bounds")
         end
-        if offset < 0 then
+        if offset < origin then
             _mff_fail("_mff_u16be read is out of bounds")
         end
-        if offset + 1 >= length(data) then
+        if offset + 1 - origin >= length(data) then
             _mff_fail("_mff_u16be read is out of bounds")
         end
-        set mff_u16_high to data[offset]
-        set mff_u16_low to data[offset + 1]
+        set mff_u16_high to data[offset - origin]
+        set mff_u16_low to data[offset + 1 - origin]
         if not _mff_is_byte(mff_u16_high) then
             _mff_fail("_mff_u16be bytes must be whole numbers from 0 to 255")
         end
@@ -1219,15 +2100,19 @@ module media_flac_frame
         give back mff_u16_high * 256 + mff_u16_low
     end
 
-    to _mff_bound_error(declared_bound, frame_size, truncated_code, truncated_message)
+    set _mff_bound_error to to (declared_bound, frame_size, truncated_code, truncated_message)
         if declared_bound is yes then
             give back _mff_error("bad_frame_size", "FLAC frame_size " + to_text(frame_size) + " is too small for the FLAC frame header")
         end
         give back _mff_error(truncated_code, truncated_message)
     end
 
-    to _mff_parse_at(data, start, opts)
-        set mff_ph_data_len to length(data)
+    set _mff_parse_at to to (data, origin, start, opts, total_len)
+        // `data` is a canonical byte window whose index 0 corresponds to
+        // absolute byte offset `origin`. `total_len` is the logical byte
+        // length of the full input, so truncation and remaining counts are
+        // reported in absolute coordinates without converting the whole input.
+        set mff_ph_data_len to total_len
         if start < 0 or start > mff_ph_data_len then
             give back _mff_error("bad_offset", "frame offset is outside the input")
         end
@@ -1262,8 +2147,8 @@ module media_flac_frame
         if mff_ph_bound - start < 2 then
             give back _mff_bound_error(mff_ph_declared_bound, opts.frame_size, "truncated_header", "FLAC frame header requires at least two sync bytes")
         end
-        set mff_ph_b0 to data[start]
-        set mff_ph_b1 to data[start + 1]
+        set mff_ph_b0 to data[start - origin]
+        set mff_ph_b1 to data[start + 1 - origin]
         if mff_ph_b0 is not MFF_SYNC_FIRST then
             give back _mff_error("bad_sync", "invalid FLAC frame sync code: first byte is " + to_text(mff_ph_b0) + " instead of 255")
         end
@@ -1277,10 +2162,10 @@ module media_flac_frame
             give back _mff_bound_error(mff_ph_declared_bound, opts.frame_size, "truncated_header", "FLAC frame header requires four bytes before the coded number")
         end
         set mff_ph_blocking to mff_ph_b1 % 2
-        set mff_ph_b2 to data[start + 2]
+        set mff_ph_b2 to data[start + 2 - origin]
         set mff_ph_block_code to math.floor(mff_ph_b2 / 16)
         set mff_ph_rate_code to mff_ph_b2 % 16
-        set mff_ph_b3 to data[start + 3]
+        set mff_ph_b3 to data[start + 3 - origin]
         set mff_ph_channel_code to math.floor(mff_ph_b3 / 16)
         set mff_ph_size_code to math.floor(mff_ph_b3 / 2) % 8
         set mff_ph_reserved_low to mff_ph_b3 % 2
@@ -1301,11 +2186,18 @@ module media_flac_frame
         if mff_ph_size.ok is no then
             give back mff_ph_size
         end
+        // RFC 9639: side-channel decorrelation stores a (bits + 1)-bit
+        // difference signal, so 32-bit samples would need 33 bits and are
+        // invalid with channel assignments 8 (left/side), 9 (right/side),
+        // and 10 (mid/side).
+        if mff_ph_size_code is 7 and mff_ph_channel_code >= 8 and mff_ph_channel_code <= 10 then
+            give back _mff_error("bad_sample_size", "FLAC 32-bit sample size is invalid with side-channel stereo decorrelation (channel assignment " + to_text(mff_ph_channel_code) + ")")
+        end
         set mff_ph_max_number to MFF_MAX_FIXED_FRAME_NUMBER
         if mff_ph_blocking is 1 then
             set mff_ph_max_number to MFF_MAX_UTF8_NUMBER
         end
-        set mff_ph_number to _mff_utf8_at_max(data, start + 4, mff_ph_max_number, mff_ph_bound)
+        set mff_ph_number to _mff_utf8_at_max(data, start + 4, mff_ph_max_number, mff_ph_bound, origin)
         if mff_ph_number.ok is no then
             if mff_ph_declared_bound is yes and mff_ph_number.error_code is "truncated_number" then
                 give back _mff_bound_error(mff_ph_declared_bound, opts.frame_size, "truncated_number", mff_ph_number.error)
@@ -1318,13 +2210,13 @@ module media_flac_frame
             if mff_ph_pos >= mff_ph_bound then
                 give back _mff_bound_error(mff_ph_declared_bound, opts.frame_size, "truncated_block_size", "FLAC block size code 6 needs one extra byte but the input ends early")
             end
-            set mff_ph_block_size to data[mff_ph_pos] + 1
+            set mff_ph_block_size to data[mff_ph_pos - origin] + 1
             set mff_ph_pos to mff_ph_pos + 1
         else if mff_ph_block_code is 7 then
             if mff_ph_bound - mff_ph_pos < 2 then
                 give back _mff_bound_error(mff_ph_declared_bound, opts.frame_size, "truncated_block_size", "FLAC block size code 7 needs two extra bytes but the input ends early")
             end
-            set mff_ph_block_size to _mff_u16be(data, mff_ph_pos) + 1
+            set mff_ph_block_size to _mff_u16be(data, mff_ph_pos, origin) + 1
             set mff_ph_pos to mff_ph_pos + 2
         else
             set mff_ph_block_size to _mff_block_size_from_code(mff_ph_block_code)
@@ -1342,19 +2234,19 @@ module media_flac_frame
             if mff_ph_pos >= mff_ph_bound then
                 give back _mff_bound_error(mff_ph_declared_bound, opts.frame_size, "truncated_sample_rate", "FLAC sample rate code 12 needs one extra byte but the input ends early")
             end
-            set mff_ph_sample_rate to data[mff_ph_pos] * 1000
+            set mff_ph_sample_rate to data[mff_ph_pos - origin] * 1000
             set mff_ph_pos to mff_ph_pos + 1
         else if mff_ph_rate_code is 13 then
             if mff_ph_bound - mff_ph_pos < 2 then
                 give back _mff_bound_error(mff_ph_declared_bound, opts.frame_size, "truncated_sample_rate", "FLAC sample rate code 13 needs two extra bytes but the input ends early")
             end
-            set mff_ph_sample_rate to _mff_u16be(data, mff_ph_pos)
+            set mff_ph_sample_rate to _mff_u16be(data, mff_ph_pos, origin)
             set mff_ph_pos to mff_ph_pos + 2
         else if mff_ph_rate_code is 14 then
             if mff_ph_bound - mff_ph_pos < 2 then
                 give back _mff_bound_error(mff_ph_declared_bound, opts.frame_size, "truncated_sample_rate", "FLAC sample rate code 14 needs two extra bytes but the input ends early")
             end
-            set mff_ph_sample_rate to _mff_u16be(data, mff_ph_pos) * 10
+            set mff_ph_sample_rate to _mff_u16be(data, mff_ph_pos, origin) * 10
             set mff_ph_pos to mff_ph_pos + 2
         end
         if mff_ph_rate_code >= 12 and mff_ph_rate_code <= 14 and mff_ph_sample_rate is 0 then
@@ -1364,8 +2256,8 @@ module media_flac_frame
         if mff_ph_crc8_offset >= mff_ph_bound then
             give back _mff_bound_error(mff_ph_declared_bound, opts.frame_size, "truncated_header", "FLAC frame header is missing its CRC-8 byte")
         end
-        set mff_ph_stored_crc8 to data[mff_ph_crc8_offset]
-        set mff_ph_computed_crc8 to _mff_crc8_range(0, data, start, mff_ph_crc8_offset)
+        set mff_ph_stored_crc8 to data[mff_ph_crc8_offset - origin]
+        set mff_ph_computed_crc8 to _mff_crc8_range(0, data, start - origin, mff_ph_crc8_offset - origin)
         set mff_ph_crc8_ok to no
         if mff_ph_stored_crc8 is mff_ph_computed_crc8 then
             set mff_ph_crc8_ok to yes
@@ -1382,31 +2274,47 @@ module media_flac_frame
         if opts.frame_size is not nothing or opts.verify_crc16 is yes then
             set mff_ph_frame_size to opts.frame_size
             if mff_ph_frame_size is nothing then
-                set mff_ph_frame_size to length(data) - start
+                set mff_ph_frame_size to total_len - start
             end
             set mff_ph_frame_end to start + mff_ph_frame_size
+            // Declared frame boundaries are enforced independently of the
+            // optional CRC-16 computation. An unverified parse therefore
+            // validates size/truncation but performs no payload scan.
             if mff_ph_frame_end > mff_ph_data_len then
                 give back _mff_error("truncated_frame", "FLAC frame declares " + to_text(mff_ph_frame_size) + " bytes but the input ends early")
             end
             if mff_ph_frame_end < mff_ph_header_end + 2 then
                 give back _mff_error("bad_frame_size", "FLAC frame_size " + to_text(mff_ph_frame_size) + " is too small for the " + to_text(mff_ph_header_end - start) + "-byte header plus its CRC-16")
             end
-            set mff_ph_stored_crc16 to _mff_u16be(data, mff_ph_frame_end - 2)
-            set mff_ph_computed_crc16 to _mff_crc16_range(0, data, start, mff_ph_frame_end - 2)
-            set mff_ph_crc16_ok to no
-            if mff_ph_stored_crc16 is mff_ph_computed_crc16 then
-                set mff_ph_crc16_ok to yes
-            end
-            if opts.verify_crc16 is yes and mff_ph_crc16_ok is no then
-                give back _mff_error("bad_crc16", "FLAC frame CRC-16 mismatch: stored " + to_text(mff_ph_stored_crc16) + " but computed " + to_text(mff_ph_computed_crc16))
+            if opts.verify_crc16 is yes then
+                if mff_ph_frame_end - 2 - start > MFF_MAX_WORK_BYTES then
+                    give back _mff_error("work_limit", "FLAC frame CRC-16 scan exceeds the bounded work budget of " + to_text(MFF_MAX_WORK_BYTES) + " bytes")
+                end
+                set mff_ph_stored_crc16 to _mff_u16be(data, mff_ph_frame_end - 2, origin)
+                set mff_ph_computed_crc16 to _mff_crc16_range(0, data, start - origin, mff_ph_frame_end - 2 - origin)
+                set mff_ph_crc16_ok to no
+                if mff_ph_stored_crc16 is mff_ph_computed_crc16 then
+                    set mff_ph_crc16_ok to yes
+                end
+                if mff_ph_crc16_ok is no then
+                    give back _mff_error("bad_crc16", "FLAC frame CRC-16 mismatch: stored " + to_text(mff_ph_stored_crc16) + " but computed " + to_text(mff_ph_computed_crc16))
+                end
             end
         end
+        // Hardened integrity axis: CRC-8 must match. When a declared frame
+        // boundary is present but CRC-16 verification was declined, the
+        // returned status cannot claim integrity validity; structural_valid
+        // remains yes and crc16_verified/crc16_ok report the unverified state.
         set mff_ph_integrity_ok to yes
         if mff_ph_crc8_ok is no then
             set mff_ph_integrity_ok to no
         end
-        if mff_ph_crc16_ok is no then
-            set mff_ph_integrity_ok to no
+        if opts.frame_size is not nothing then
+            if opts.verify_crc16 is not yes then
+                set mff_ph_integrity_ok to no
+            else if mff_ph_crc16_ok is not yes then
+                set mff_ph_integrity_ok to no
+            end
         end
         set mff_ph_result to {
             ok: yes,
@@ -1421,7 +2329,7 @@ module media_flac_frame
             sync_code: MFF_SYNC_CODE,
             sync: MFF_SYNC_CODE,
             sync_bits: 14,
-            sync_bytes: [mff_ph_b0, mff_ph_b1],
+            sync_bytes: [_mff_canon_byte(mff_ph_b0), _mff_canon_byte(mff_ph_b1)],
             blocking_strategy: mff_ph_blocking,
             blocking: mff_ph_blocking,
             blocking_strategy_name: "fixed",
@@ -1483,8 +2391,8 @@ module media_flac_frame
             offset: start,
             start: start,
             next: mff_ph_header_end,
-            header: _mff_slice(data, start, mff_ph_header_end),
-            remaining: length(data) - mff_ph_header_end
+            header: _mff_slice(data, start - origin, mff_ph_header_end - origin),
+            remaining: mff_ph_data_len - mff_ph_header_end
         }
         if mff_ph_blocking is 1 then
             set mff_ph_result.blocking_strategy_name to "variable"
@@ -1502,11 +2410,11 @@ module media_flac_frame
 
     to parse_frame_header(value, offset, options)
         set mff_pfh_opts to _mff_normalize_options(offset, options)
-        set mff_pfh_conv to _mff_try_bytes(value, "FLAC frame")
+        set mff_pfh_conv to _mff_try_parse_window(value, "FLAC frame", mff_pfh_opts)
         if mff_pfh_conv.ok is no then
             _mff_fail("[" + mff_pfh_conv.error_code + "] " + mff_pfh_conv.error)
         end
-        set mff_pfh_result to _mff_parse_at(mff_pfh_conv.data, mff_pfh_opts.offset, mff_pfh_opts)
+        set mff_pfh_result to _mff_parse_at(mff_pfh_conv.data, mff_pfh_conv.origin, mff_pfh_opts.offset, mff_pfh_opts, mff_pfh_conv.total)
         if mff_pfh_result.ok is no then
             _mff_fail("[" + mff_pfh_result.error_code + "] " + mff_pfh_result.error)
         end
@@ -1519,14 +2427,66 @@ module media_flac_frame
             give back _mff_error(mff_tpfh_norm.error_code, mff_tpfh_norm.error)
         end
         set mff_tpfh_opts to mff_tpfh_norm.opts
-        set mff_tpfh_conv to _mff_try_bytes(value, "FLAC frame")
+        set mff_tpfh_conv to _mff_try_parse_window(value, "FLAC frame", mff_tpfh_opts)
         if mff_tpfh_conv.ok is no then
             give back _mff_error(mff_tpfh_conv.error_code, mff_tpfh_conv.error)
         end
-        give back _mff_parse_at(mff_tpfh_conv.data, mff_tpfh_opts.offset, mff_tpfh_opts)
+        give back _mff_parse_at(mff_tpfh_conv.data, mff_tpfh_conv.origin, mff_tpfh_opts.offset, mff_tpfh_opts, mff_tpfh_conv.total)
     end
 
-    to _mff_frame_crc16_info(data, frame_size, offset)
+    set _mff_try_data_window to to (value, label, is_text, start, stop, total, raw_len)
+        if is_text is yes then
+            set mff_tdw_text to _mff_try_text_window(value, label, start, stop, total)
+            if mff_tdw_text.ok is no then
+                give back {ok: no, data: [], origin: 0, error_code: mff_tdw_text.error_code, error: mff_tdw_text.error}
+            end
+            give back {ok: yes, data: mff_tdw_text.data, origin: start, error_code: "", error: ""}
+        end
+        if raw_len <= MFF_MAX_WORK_BYTES then
+            set mff_tdw_conv to _mff_try_bytes(value, label)
+            if mff_tdw_conv.ok is no then
+                give back {ok: no, data: [], origin: 0, error_code: mff_tdw_conv.error_code, error: mff_tdw_conv.error}
+            end
+            give back {ok: yes, data: mff_tdw_conv.data, origin: 0, error_code: "", error: ""}
+        end
+        set mff_tdw_window to _mff_try_list_window(value, label, start, stop, raw_len)
+        if mff_tdw_window.ok is no then
+            give back {ok: no, data: [], origin: 0, error_code: mff_tdw_window.error_code, error: mff_tdw_window.error}
+        end
+        give back {ok: yes, data: mff_tdw_window.data, origin: start, error_code: "", error: ""}
+    end
+
+    set _mff_frame_crc16_info to to (value, frame_size, offset)
+        // Validate input framing, offset, frame_size, and scan budget before
+        // converting any payload bytes. Only the header and declared frame
+        // windows are materialized, and small lists keep full validation.
+        set mff_fci_is_text to no
+        set mff_fci_total to 0
+        set mff_fci_raw_len to 0
+        if is_text(value) then
+            set mff_fci_is_text to yes
+            set mff_fci_size_result to _mff_try_text_size(value, "FLAC frame")
+            if mff_fci_size_result.ok is no then
+                give back _mff_error(mff_fci_size_result.error_code, mff_fci_size_result.error)
+            end
+            set mff_fci_total to mff_fci_size_result.total
+        else if is_list(value) then
+            set mff_fci_len_ok to yes
+            try
+                set mff_fci_total to length(value)
+            catch error
+                set mff_fci_len_ok to no
+            end
+            if mff_fci_len_ok is no then
+                give back _mff_error("bad_type", "FLAC frame must be text or a list of byte values")
+            end
+            if mff_fci_total > MFF_MAX_INPUT_BYTES then
+                give back _mff_error("too_large", "FLAC frame must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes")
+            end
+            set mff_fci_raw_len to mff_fci_total
+        else
+            give back _mff_error("bad_type", "FLAC frame must be text or a list of byte values")
+        end
         set mff_fci_start to 0
         if offset is not nothing then
             set mff_fci_off to _mff_try_offset(offset, "offset", 0)
@@ -1535,13 +2495,13 @@ module media_flac_frame
             end
             set mff_fci_start to mff_fci_off.value
         end
-        if mff_fci_start > length(data) then
+        if mff_fci_start > mff_fci_total then
             give back _mff_error("bad_offset", "offset is beyond the end of the input")
         end
         set mff_fci_declared to no
         set mff_fci_size to frame_size
         if mff_fci_size is nothing then
-            set mff_fci_size to length(data) - mff_fci_start
+            set mff_fci_size to mff_fci_total - mff_fci_start
         else
             set mff_fci_declared to yes
         end
@@ -1556,26 +2516,52 @@ module media_flac_frame
             give back _mff_error("bad_frame_size", "frame_size must be at most " + to_text(MFF_MAX_INPUT_BYTES) + " bytes")
         end
         set mff_fci_end to mff_fci_start + mff_fci_size
-        if mff_fci_end > length(data) then
+        if mff_fci_end > mff_fci_total then
             give back _mff_error("truncated_frame", "FLAC frame declares " + to_text(mff_fci_size) + " bytes but the input ends early")
         end
         set mff_fci_parse_size to nothing
         if mff_fci_declared is yes then
             set mff_fci_parse_size to mff_fci_size
         end
-        set mff_fci_parsed to _mff_parse_at(data, mff_fci_start, {verify_crc8: yes, frame_size: mff_fci_parse_size, verify_crc16: no})
+        set mff_fci_header_needed to 16
+        if mff_fci_declared is yes and mff_fci_size < mff_fci_header_needed then
+            set mff_fci_header_needed to mff_fci_size
+        end
+        if mff_fci_header_needed > mff_fci_total - mff_fci_start then
+            set mff_fci_header_needed to mff_fci_total - mff_fci_start
+        end
+        set mff_fci_header_window to _mff_try_data_window(value, "FLAC frame", mff_fci_is_text, mff_fci_start, mff_fci_start + mff_fci_header_needed, mff_fci_total, mff_fci_raw_len)
+        if mff_fci_header_window.ok is no then
+            give back _mff_error(mff_fci_header_window.error_code, mff_fci_header_window.error)
+        end
+        set mff_fci_header_opts to {offset: mff_fci_start, verify_crc8: yes, verify_crc16: no, frame_size: mff_fci_parse_size}
+        set mff_fci_parsed to _mff_parse_at(mff_fci_header_window.data, mff_fci_header_window.origin, mff_fci_start, mff_fci_header_opts, mff_fci_total)
         if mff_fci_parsed.ok is no then
             give back mff_fci_parsed
         end
         if mff_fci_parsed.header_end > mff_fci_end - 2 then
             give back _mff_error("bad_frame_size", "FLAC frame_size " + to_text(mff_fci_size) + " is too small for the " + to_text(mff_fci_parsed.header_size) + "-byte header plus its CRC-16")
         end
-        set mff_fci_stored to _mff_u16be(data, mff_fci_end - 2)
-        set mff_fci_computed to _mff_crc16_range(0, data, mff_fci_start, mff_fci_end - 2)
-        give back {ok: yes, valid: yes, structural_valid: yes, integrity_valid: yes, frame_size: mff_fci_size, frame_start: mff_fci_start, frame_end: mff_fci_end, stored_crc16: mff_fci_stored, computed_crc16: mff_fci_computed, error_code: "", error: "", reason: "", message: ""}
+        if mff_fci_end - 2 - mff_fci_start > MFF_MAX_WORK_BYTES then
+            give back _mff_error("work_limit", "FLAC frame CRC-16 scan exceeds the bounded work budget of " + to_text(MFF_MAX_WORK_BYTES) + " bytes")
+        end
+        // The header-only parse above intentionally does not scan the
+        // payload (verify_crc16: no), so compute the stored/computed pair
+        // here exactly once within the work budget checked above.
+        set mff_fci_frame_window to _mff_try_data_window(value, "FLAC frame", mff_fci_is_text, mff_fci_start, mff_fci_end, mff_fci_total, mff_fci_raw_len)
+        if mff_fci_frame_window.ok is no then
+            give back _mff_error(mff_fci_frame_window.error_code, mff_fci_frame_window.error)
+        end
+        set mff_fci_stored to _mff_u16be(mff_fci_frame_window.data, mff_fci_end - 2, mff_fci_frame_window.origin)
+        set mff_fci_computed to _mff_crc16_range(0, mff_fci_frame_window.data, mff_fci_start - mff_fci_frame_window.origin, mff_fci_end - 2 - mff_fci_frame_window.origin)
+        set mff_fci_integrity to no
+        if mff_fci_stored is mff_fci_computed then
+            set mff_fci_integrity to yes
+        end
+        give back {ok: yes, valid: mff_fci_integrity, structural_valid: yes, integrity_valid: mff_fci_integrity, crc16_ok: mff_fci_integrity, frame_size: mff_fci_size, frame_start: mff_fci_start, frame_end: mff_fci_end, stored_crc16: mff_fci_stored, computed_crc16: mff_fci_computed, error_code: "", error: "", reason: "", message: ""}
     end
 
-    to _mff_precheck_crc16_args(frame_size, offset)
+    set _mff_precheck_crc16_args to to (frame_size, offset)
         set mff_pca_offset to _mff_try_offset(offset, "offset", 0)
         if mff_pca_offset.ok is no then
             give back {ok: no, value: 0, error_code: mff_pca_offset.error_code, error: mff_pca_offset.error}
@@ -1600,11 +2586,7 @@ module media_flac_frame
         if mff_vfc_pre.ok is no then
             give back _mff_error(mff_vfc_pre.error_code, mff_vfc_pre.error)
         end
-        set mff_vfc_conv to _mff_try_bytes(value, "FLAC frame")
-        if mff_vfc_conv.ok is no then
-            give back _mff_error(mff_vfc_conv.error_code, mff_vfc_conv.error)
-        end
-        set mff_vfc_info to _mff_frame_crc16_info(mff_vfc_conv.data, frame_size, offset)
+        set mff_vfc_info to _mff_frame_crc16_info(value, frame_size, offset)
         if mff_vfc_info.ok is no then
             give back mff_vfc_info
         end
@@ -1612,9 +2594,10 @@ module media_flac_frame
         if mff_vfc_info.stored_crc16 is mff_vfc_info.computed_crc16 then
             set mff_vfc_ok to yes
         end
-        set mff_vfc_result to {ok: mff_vfc_ok, valid: mff_vfc_ok, structural_valid: yes, integrity_valid: mff_vfc_ok, crc16_ok: mff_vfc_ok, stored_crc16: mff_vfc_info.stored_crc16, computed_crc16: mff_vfc_info.computed_crc16, crc16: mff_vfc_info.stored_crc16, frame_size: mff_vfc_info.frame_size, frame_start: mff_vfc_info.frame_start, frame_end: mff_vfc_info.frame_end, error_code: "", error: "", reason: "", message: ""}
+        set mff_vfc_result to {ok: mff_vfc_ok, valid: mff_vfc_ok, structural_valid: yes, integrity_valid: mff_vfc_ok, crc16_ok: mff_vfc_ok, stored_crc16: mff_vfc_info.stored_crc16, computed_crc16: mff_vfc_info.computed_crc16, crc16: mff_vfc_info.stored_crc16, frame_size: mff_vfc_info.frame_size, frame_start: mff_vfc_info.frame_start, frame_end: mff_vfc_info.frame_end, error_code: "", code: "", error: "", reason: "", message: ""}
         if mff_vfc_ok is no then
             set mff_vfc_result.error_code to "bad_crc16"
+            set mff_vfc_result.code to "bad_crc16"
             set mff_vfc_result.error to "FLAC frame CRC-16 mismatch: stored " + to_text(mff_vfc_info.stored_crc16) + " but computed " + to_text(mff_vfc_info.computed_crc16)
             set mff_vfc_result.reason to mff_vfc_result.error
             set mff_vfc_result.message to mff_vfc_result.error
@@ -1632,8 +2615,7 @@ module media_flac_frame
         if mff_cfc_pre.ok is no then
             _mff_fail("[" + mff_cfc_pre.error_code + "] " + mff_cfc_pre.error)
         end
-        set mff_cfc_data to _mff_bytes(value, "FLAC frame")
-        set mff_cfc_info to _mff_frame_crc16_info(mff_cfc_data, frame_size, offset)
+        set mff_cfc_info to _mff_frame_crc16_info(value, frame_size, offset)
         if mff_cfc_info.ok is no then
             _mff_fail("[" + mff_cfc_info.error_code + "] " + mff_cfc_info.error)
         end

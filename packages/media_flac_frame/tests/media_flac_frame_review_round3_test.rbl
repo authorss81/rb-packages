@@ -1,0 +1,126 @@
+// Review round-3 hardening: aggregate raw UTF-8 record budgets and bounded
+// bulk window materialization for large text/list inputs.
+test "record fields enforce raw UTF-8 byte and aggregate budgets before equality"
+    import media_flac_frame to F
+    set frame to [255, 248, 201, 24, 0, 194]
+    to repeat_text(target, unit)
+        set piece to unit
+        while length(piece) < target
+            set piece to piece + piece
+        end
+        give back text.slice(piece, 0, target)
+    end
+    // 300,000 four-byte characters = 1,200,000 raw bytes, above the 1 MiB
+    // input cap even though the character count is well within it.
+    set wide_scalar to repeat_text(300000, "😀")
+    expect length(wide_scalar) to be 300000
+    expect length(bytes.from_text(wide_scalar)) to be 1200000
+    set wide_option to F.try_parse_frame_header(frame, {offset: wide_scalar})
+    expect wide_option.ok to be no
+    expect wide_option.error_code to be "bad_options"
+    expect wide_option.message to be "record keys could not be read"
+    set wide_block to F.try_frame_sample_count({block_size: wide_scalar})
+    expect wide_block.ok to be no
+    expect wide_block.error_code to be "bad_block_size_record"
+    expect wide_block.message to be "'keys' record keys could not be read"
+
+    // Each list entry is individually within the raw byte cap, but 16 entries
+    // together exceed the aggregate record byte budget.
+    set entry to repeat_text(140000, "😀")
+    expect length(entry) to be 140000
+    expect length(bytes.from_text(entry)) to be 560000
+    set wide_list to []
+    set list_index to 0
+    while list_index < 16
+        set wide_list to push(wide_list, entry)
+        set list_index to list_index + 1
+    end
+    expect length(wide_list) to be 16
+    set wide_list_block to F.try_frame_sample_count({block_size: wide_list})
+    expect wide_list_block.ok to be no
+    expect wide_list_block.error_code to be "bad_block_size_record"
+    expect wide_list_block.message to be "'keys' record keys could not be read"
+
+    // Multiple scalar fields also share the aggregate budget before any
+    // namedtuple construction or structural equality comparison.
+    set aggregate_fields to collections.namedtuple(["block_size_code", "extra"], [entry, entry])
+    set aggregate_result to F.try_frame_sample_count(aggregate_fields)
+    expect aggregate_result.ok to be no
+    expect aggregate_result.error_code to be "bad_block_size_record"
+    expect aggregate_result.message to be "'keys' record keys could not be read"
+
+    // Small valid records in the same schema remain fully functional.
+    expect F.try_frame_sample_count({code: 6, extra: 255}).value to be 256
+    expect F.try_parse_frame_header(frame, {offset: 0}).ok to be yes
+end
+test "max-span text and list windows succeed while over-budget spans fail closed"
+    import media_flac_frame to F
+    to repeat_text(target, unit)
+        set piece to unit
+        while length(piece) < target
+            set piece to piece + piece
+        end
+        give back text.slice(piece, 0, target)
+    end
+    set at_budget_text to repeat_text(131072, "q")
+    set at_budget_list to bytes.from_text(at_budget_text)
+    expect F.try_crc8(at_budget_text).ok to be yes
+    expect F.try_crc8(at_budget_text).value to be F.crc8(at_budget_list)
+    expect F.try_crc16(at_budget_text).value to be F.crc16(at_budget_list)
+    set over_budget_text to repeat_text(131073, "q")
+    set over_budget_list to bytes.from_text(over_budget_text)
+    expect F.try_crc8(over_budget_text).error_code to be "work_limit"
+    expect F.try_crc16(over_budget_text).error_code to be "work_limit"
+    expect F.try_crc8(over_budget_list).error_code to be "work_limit"
+    expect F.try_crc16(over_budget_list).error_code to be "work_limit"
+
+    // Multibyte max-span windows convert in bulk and match byte-list CRCs.
+    set emoji_text to repeat_text(32768, "😀")
+    expect length(bytes.from_text(emoji_text)) to be 131072
+    set emoji_list to bytes.from_text(emoji_text)
+    expect F.try_crc8(emoji_text).value to be F.crc8(emoji_list)
+    expect F.try_crc16(emoji_text).value to be F.crc16(emoji_list)
+
+    // A fallback window over an invalid list still validates the whole input
+    // and reports the exact bad index or out-of-window rejection without a
+    // per-element push copy.
+    set invalid_tail to chain(at_budget_list, [256])
+    expect length(invalid_tail) to be 131073
+    set tail_result to F.try_crc8(invalid_tail, 0, 131072)
+    expect tail_result.ok to be no
+    expect tail_result.error_code to be "bad_type"
+    expect text.contains(tail_result.reason, "outside the requested window") to be yes
+    set invalid_head to chain([256], at_budget_list)
+    set head_result to F.try_crc8(invalid_head, 0, 131072)
+    expect head_result.ok to be no
+    expect head_result.error_code to be "bad_type"
+    expect text.contains(head_result.reason, "index 0") to be yes
+end
+test "high-offset text CRC, parse, and decode reject full-prefix scans"
+    import media_flac_frame to F
+    to repeat_text(target, unit)
+        set piece to unit
+        while length(piece) < target
+            set piece to piece + piece
+        end
+        give back text.slice(piece, 0, target)
+    end
+    set big_text to repeat_text(1048576, "q")
+    expect length(big_text) to be 1048576
+    expect F.try_crc8(big_text, 1048570, 1).error_code to be "work_limit"
+    expect F.try_crc16(big_text, 1048570, 4).error_code to be "work_limit"
+    expect F.decode_utf8_number_at(big_text, 1048570).error_code to be "work_limit"
+    expect F.try_parse_frame_header(big_text, {offset: 1048570}).error_code to be "work_limit"
+    expect F.try_parse_frame_header(big_text, {offset: 131073}).error_code to be "work_limit"
+    // The equivalent list window remains bounded-memory and succeeds.
+    set big_list to bytes.from_text(big_text)
+    set list_crc to F.try_crc8(big_list, 1048570, 1)
+    expect list_crc.ok to be yes
+    expect list_crc.value to be F.crc8("q")
+    // Just inside the budget still works for text and matches the list.
+    set edge_text to repeat_text(131074, "q")
+    expect F.try_crc8(edge_text, 131064, 8).ok to be yes
+    expect F.try_crc8(edge_text, 131064, 8).value to be F.crc8("qqqqqqqq")
+    expect F.decode_utf8_number_at(edge_text, 131072).value to be 113
+    expect F.try_crc8(edge_text, 131073, 1).error_code to be "work_limit"
+end

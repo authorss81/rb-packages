@@ -20,6 +20,12 @@ import media_flac_frame to F
 
 Every function accepts either a text value (encoded as UTF-8 bytes) or a list
 of byte values from `0` to `255`. Inputs are limited to 1,048,576 bytes.
+Per-call interpreted conversion and CRC scanning are bounded to 131,072 bytes
+(`work_limit`); the larger input ceiling remains for native header/list
+validation and lazy window conversion of the requested byte range. Native
+byte-list fast paths validate through the host codec and then re-decode
+through it so every returned byte list is a fresh canonical copy of integer
+byte values rather than an alias of caller-supplied fields.
 
 ## API
 
@@ -31,8 +37,13 @@ the header CRC-8 is verified. Pass `no` as the second or third argument, or
 `{verify_crc8: no}`, to inspect a header with a damaged checksum. When a
 `frame_size` option is supplied, the CRC-16 of the complete frame is also
 verified unless `verify_crc16: no` is given. With `verify_crc16: no`, the
-declared `frame_size` still bounds header parsing and the result reports
-`crc16_verified: no`; it does not turn a CRC-16 mismatch into an error.
+declared `frame_size` still enforces header parsing, truncation, and
+header-plus-CRC-16 size boundaries, but no CRC-16 payload scan is performed,
+CRC-16 result fields are `nothing`, and `crc16_verified` is `no`; an
+unverified parse is therefore not subject to the CRC-16 `work_limit`.
+Because the full-frame integrity check was declined, the returned status is
+`structural_valid: yes` but `valid: no` and `integrity_valid: no` whenever a
+declared `frame_size` boundary is present without CRC-16 verification.
 
 Invalid input raises a catchable `media_flac_frame:` runtime error. Use
 `try_parse_frame_header` for the same parse with structured errors instead.
@@ -67,17 +78,21 @@ Structured failures contain `ok: no`, `valid: no`, `error_code`, `code`,
 `bad_offset`, `bad_count`, `bad_sync`, `reserved_bit`, `reserved_block_size`,
 `bad_block_size`, `bad_frame_size`, `missing_frame_size`, `missing_block_size`,
 `reserved_sample_rate`, `bad_sample_rate`, `reserved_channel`,
-`reserved_sample_size`, `truncated_header`, `truncated_number`,
+`reserved_sample_size`, `bad_sample_size`, `truncated_header`, `truncated_number`,
 `truncated_block_size`, `truncated_sample_rate`, `truncated_frame`,
-`invalid_utf8`, `overlong_utf8`, `bad_crc8`, and `bad_crc16`. Boolean options
+`invalid_utf8`, `overlong_utf8`, `bad_crc8`, `bad_crc16`, and `work_limit`. Boolean options
 must be explicitly `yes` or `no`; passing `nothing` as an option value is
 rejected with `bad_options`. Verifying CRC-16 through `parse_frame_header`
 options (`verify_crc16`, `verify_frame_crc16`, or `verify_frame`) requires an
 explicit `frame_size`; without one the parser fails with `missing_frame_size`
-instead of silently assuming the rest of the input is one frame. Unknown
-option and block-size record keys are sanitized in error messages: control,
-format, bidi, and Unicode separator characters are replaced with `?`, and keys
-are truncated to at most 64 UTF-8 bytes including the `...(truncated)` marker,
+instead of silently assuming the rest of the input is one frame. CRC scans
+above the bounded work budget fail with `work_limit` before any byte loop
+runs. Unknown option and block-size record schemas are validated by a bounded allowlist
+probe: records with unknown fields or more than 64 fields fail closed with a
+generic `record keys could not be read` error without enumerating or echoing
+untrusted key material. Field labels that must appear in error messages are
+sanitized so control, format, bidi, and Unicode separator characters become
+`?`, bounded to at most 64 UTF-8 bytes including the `...(truncated)` marker
 without splitting a code point. `frame_size` values above the 1 MiB
 (`1048576` byte) input cap are rejected with `bad_frame_size`.
 
@@ -197,7 +212,10 @@ Channel assignments `0000`-`0111` are independent channels minus one,
 `1000`, `1001`, and `1010` are left/side, right/side, and mid/side stereo, and
 `1011`-`1111` are reserved. Sample-size codes `001`, `010`, `100`, `101`, `110`,
 and `111` map to 8, 12, 16, 20, 24, and 32 bits, `000` comes from STREAMINFO,
-and `011` is reserved.
+and `011` is reserved. Per RFC 9639, 32-bit sample size (`111`) is invalid with
+side-channel stereo decorrelation (channel assignments `1000`-`1010`) because
+the side channel requires 33-bit samples; that combination fails with
+`bad_sample_size`.
 
 ## Attribution
 

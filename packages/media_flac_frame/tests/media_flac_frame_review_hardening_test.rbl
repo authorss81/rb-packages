@@ -72,72 +72,79 @@ test "whole-valued floats are canonicalized across every numeric entry point"
     expect float_crc8.value to be 194
     expect F.crc8([255.0, 248.0, 201.0, 24.0, 0.0]) to be 194
 end
-test "error key sanitization is Unicode-safe and byte-bounded"
+test "unknown option and record keys are never echoed and errors stay bounded"
     import media_flac_frame to F
     set frame to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 29]
 
-    // C1 control, RLO bidi override, zero-width space, and line separator.
-    set bidi_key to "bad\u0085\u202e\u200b\u2028key"
-    set bidi_opts to collections.namedtuple([bidi_key], [1])
-    set bidi_result to F.try_parse_frame_header(frame, bidi_opts)
-    expect bidi_result.ok to be no
-    expect bidi_result.error_code to be "bad_options"
-    expect bidi_result.message to be "[bad????key] is not a supported option"
-    expect text.contains(bidi_result.message, "\u202e") to be no
-    expect text.contains(bidi_result.message, "\u200b") to be no
-    expect text.contains(bidi_result.message, "\u2028") to be no
-    expect text.contains(bidi_result.message, "\u0085") to be no
-    expect F.try_frame_sample_count(bidi_opts).error_code to be "bad_block_size_record"
-    expect F.try_frame_sample_count(bidi_opts).message to be "'bad????key' is not a supported block size record field"
+    // The bounded allowlist probe rejects every unknown key before any
+    // enumeration or sanitization branch could echo untrusted text. Assert
+    // the observable contract: the generic error is short, contains no
+    // attacker-controlled bytes, and never repeats the key.
+    set hostile_keys to [
+        "bad\u0085\u202e\u200b\u2028key",
+        "a\u00a0b\u3000c",
+        "a\u00adb\u2060c\ufeffd",
+        "bad\u0000\u001b\u007f\u202e\u2066\u2028\u2029\u200b\ufeff\u00ad\u2800[]'\"key",
+        "not_an_option"
+    ]
+    for each hostile_key in hostile_keys
+        set hostile_opts to collections.namedtuple([hostile_key], [1])
+        set hostile_result to F.try_parse_frame_header(frame, hostile_opts)
+        expect hostile_result.ok to be no
+        expect hostile_result.valid to be no
+        expect hostile_result.structural_valid to be no
+        expect hostile_result.integrity_valid to be no
+        expect hostile_result.error_code to be "bad_options"
+        expect hostile_result.message to be "record keys could not be read"
+        expect text.contains(hostile_result.message, hostile_key) to be no
+        expect length(bytes.from_text(hostile_result.message)) <= 110 to be yes
+        set block_result to F.try_frame_sample_count(hostile_opts)
+        expect block_result.ok to be no
+        expect block_result.error_code to be "bad_block_size_record"
+        expect block_result.message to be "'keys' record keys could not be read"
+        expect text.contains(block_result.message, hostile_key) to be no
+        expect length(bytes.from_text(block_result.message)) <= 140 to be yes
+    end
 
-    // Non-breaking space and an ideographic separator are non-ASCII spaces.
-    set nbsp_opts to collections.namedtuple(["a\u00a0b\u3000c"], [1])
-    set nbsp_result to F.try_parse_frame_header(frame, nbsp_opts)
-    expect nbsp_result.ok to be no
-    expect nbsp_result.message to be "[a?b?c] is not a supported option"
-
-    // Soft hyphen, word joiner, and byte-order mark are invisible/formatting.
-    set format_opts to collections.namedtuple(["a\u00adb\u2060c\ufeffd"], [1])
-    set format_result to F.try_parse_frame_header(frame, format_opts)
-    expect format_result.ok to be no
-    expect format_result.message to be "[a?b?c?d] is not a supported option"
-
-    // Truncation is measured in UTF-8 bytes, never splitting a code point.
+    // A 65-code-point/64+ byte key and a 1025-byte key are both rejected by
+    // the bounded probe without echoing any fragment of them.
     set emoji_piece to "😀"
     set index to 0
     while index < 4
         set emoji_piece to emoji_piece + emoji_piece
         set index to index + 1
     end
-    // emoji_piece is 16 code points = 64 UTF-8 bytes, exactly at the cap.
     set emoji_key to emoji_piece + "😀"
-    set emoji_opts to collections.namedtuple([emoji_key], [1])
-    set emoji_result to F.try_parse_frame_header(frame, emoji_opts)
+    set emoji_result to F.try_parse_frame_header(frame, collections.namedtuple([emoji_key], [1]))
     expect emoji_result.ok to be no
     expect emoji_result.error_code to be "bad_options"
-    // 14 bytes are reserved for the marker, so at most 50 bytes of content
-    // remain: 12 emoji (48 bytes) plus "...(truncated)".
-    set emoji_kept to text.slice(emoji_piece, 0, 12)
-    expect text.contains(emoji_result.message, emoji_kept + "...(truncated)") to be yes
+    expect emoji_result.message to be "record keys could not be read"
     expect text.contains(emoji_result.message, emoji_key) to be no
-    expect text.contains(emoji_result.message, "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀") to be no
-    // The sanitized key portion must stay within 64 UTF-8 bytes including
-    // the marker, and the full message stays bounded as well.
-    expect length(bytes.from_text("[" + emoji_kept + "...(truncated)]")) <= 66 to be yes
-    expect length(bytes.from_text(emoji_result.message)) <= 110 to be yes
 
-    // Unsafe characters emit a single '?' byte, not their original width,
-    // and never push the 64-byte key budget over the cap.
     set wide_unsafe to ""
     set wide_index to 0
     while wide_index < 60
         set wide_unsafe to wide_unsafe + "\u0001😀"
         set wide_index to wide_index + 1
     end
-    set wide_opts to collections.namedtuple([wide_unsafe], [1])
-    set wide_result to F.try_parse_frame_header(frame, wide_opts)
+    set wide_result to F.try_parse_frame_header(frame, collections.namedtuple([wide_unsafe], [1]))
     expect wide_result.ok to be no
-    expect text.contains(wide_result.message, "...(truncated)") to be yes
+    expect wide_result.error_code to be "bad_options"
+    expect wide_result.message to be "record keys could not be read"
+    expect text.contains(wide_result.message, "\u0001") to be no
+
+    set cap_1024 to ""
+    set cap_index to 0
+    while cap_index < 1024
+        set cap_1024 to cap_1024 + "k"
+        set cap_index to cap_index + 1
+    end
+    set cap_key to cap_1024 + "k"
+    set cap_result to F.try_parse_frame_header(frame, collections.namedtuple([cap_key], [1]))
+    expect cap_result.ok to be no
+    expect cap_result.error_code to be "bad_options"
+    expect cap_result.message to be "record keys could not be read"
+    expect text.contains(cap_result.message, "kkkkkkkk") to be no
 end
 test "CRC-16 frame_size is explicit and exact header-plus-trailer boundary is enforced"
     import media_flac_frame to F
@@ -377,7 +384,8 @@ test "equal-length declared boundaries classify as bad_frame_size per truncated 
     expect truncated_header.ok to be no
     expect truncated_header.error_code to be "bad_frame_size"
 
-    set truncated_sync4 to F.try_parse_frame_header([255, 248], {frame_size: 2})
+    set truncated_sync4 to F.try_parse_frame_header([255, 248, 201], {frame_size: 3})
+    expect truncated_sync4.ok to be no
     expect truncated_sync4.error_code to be "bad_frame_size"
 
     set truncated_number to F.try_parse_frame_header([255, 248, 201, 24], {frame_size: 4})
@@ -513,28 +521,114 @@ test "oversized declared frame_size keeps short headers retryable as truncation"
     expect complete_header.reason to be "FLAC frame declares 100 bytes but the input ends early"
     expect complete_header.message to be complete_header.reason
 end
-test "malformed Unicode construction is refused and guarded conversions stay structured"
+test "malformed Unicode fixtures never escape structured error contracts"
     import media_flac_frame to F
-    // The runtime refuses to materialise malformed UTF-8 text from bytes.
-    // Verify that boundary independently; the package guards every
-    // bytes.from_text call so a runtime that can materialise malformed text
-    // still returns structured invalid_encoding errors instead of throwing.
-    set construct_caught to no
-    try
-        set illegal_text to bytes.text([237, 160, 128])
-        expect length(illegal_text) >= 1 to be yes
-    catch problem
-        set construct_caught to yes
+    // Real malformed UTF-8 fixtures: surrogate, overlong, lone continuation,
+    // and invalid lead byte. A runtime that refuses construction is checked
+    // independently; on a runtime that can materialise malformed text, every
+    // public entry point must return structured invalid_encoding rather than
+    // leaking a raw runtime exception from length/slice/conversion.
+    set surrogate_json to might fail json.parse("\"\\ud800\"")
+    expect surrogate_json is nothing to be yes
+    set fixtures to [[237, 160, 128], [192, 128], [128], [255]]
+    for each fixture in fixtures
+        set illegal_text to might fail bytes.text(fixture)
+        if illegal_text is nothing then
+            // Strict host encoding refuses malformed construction; verify that
+            // refusal stays stable on a second attempt.
+            set refused_again to might fail bytes.text(fixture)
+            expect refused_again is nothing to be yes
+        else
+            set parse_result to F.try_parse_frame_header(illegal_text)
+            expect parse_result.ok to be no
+            expect parse_result.error_code to be "invalid_encoding"
+            expect parse_result.code to be "invalid_encoding"
+            set crc8_result to F.try_crc8(illegal_text)
+            expect crc8_result.ok to be no
+            expect crc8_result.error_code to be "invalid_encoding"
+            set crc16_result to F.try_crc16(illegal_text)
+            expect crc16_result.ok to be no
+            expect crc16_result.error_code to be "invalid_encoding"
+            set crc16_frame_result to F.verify_frame_crc16(illegal_text)
+            expect crc16_frame_result.ok to be no
+            expect crc16_frame_result.error_code to be "invalid_encoding"
+            set sample_result to F.try_frame_sample_count(illegal_text)
+            expect sample_result.ok to be no
+            expect sample_result.error_code to be "invalid_encoding"
+            expect sample_result.code to be "invalid_encoding"
+            set record_sample_result to F.try_frame_sample_count({code: illegal_text})
+            expect record_sample_result.ok to be no
+            expect record_sample_result.error_code to be "invalid_encoding"
+            set direct_sample_result to F.try_frame_sample_count({block_size: illegal_text})
+            expect direct_sample_result.ok to be no
+            expect direct_sample_result.error_code to be "invalid_encoding"
+            set extra_sample_result to F.try_frame_sample_count(6, illegal_text)
+            expect extra_sample_result.ok to be no
+            expect extra_sample_result.error_code to be "invalid_encoding"
+            set decode_result to F.decode_utf8_number_at(illegal_text, 0)
+            expect decode_result.ok to be no
+            expect decode_result.error_code to be "invalid_encoding"
+            set verify_result to F.validate_frame_crc16(illegal_text)
+            expect verify_result to be no
+            for each throwing_call in ["parse", "crc8", "crc16", "decode", "count", "verify", "compute"]
+                set caught_invalid to no
+                try
+                    if throwing_call is "parse" then
+                        F.parse_frame_header(illegal_text)
+                    else if throwing_call is "crc8" then
+                        F.crc8(illegal_text)
+                    else if throwing_call is "crc16" then
+                        F.crc16(illegal_text)
+                    else if throwing_call is "decode" then
+                        F.decode_utf8_number(illegal_text)
+                    else if throwing_call is "count" then
+                        F.frame_sample_count(illegal_text)
+                    else if throwing_call is "verify" then
+                        F.verify_frame_crc16(illegal_text)
+                    else
+                        F.compute_frame_crc16(illegal_text)
+                    end
+                catch error
+                    set caught_invalid to yes
+                end
+                expect caught_invalid to be yes
+            end
+        end
     end
-    expect construct_caught to be yes
-    set overlong_caught to no
+    // If the runtime cannot materialise malformed text, the loop above
+    // explicitly verified that refusal is stable. The deterministic byte
+    // fixtures below exercise every rejection branch unconditionally.
+    set continuation_lead to F.decode_utf8_number_at([128], 0)
+    expect continuation_lead.ok to be no
+    expect continuation_lead.error_code to be "invalid_utf8"
+    expect continuation_lead.code to be "invalid_utf8"
+    set ff_lead to F.decode_utf8_number_at([255], 0)
+    expect ff_lead.ok to be no
+    expect ff_lead.error_code to be "invalid_utf8"
+    set overlong_pair to F.decode_utf8_number_at([192, 128], 0)
+    expect overlong_pair.ok to be no
+    expect overlong_pair.error_code to be "overlong_utf8"
+    expect overlong_pair.code to be "overlong_utf8"
+    set truncated_pair to F.decode_utf8_number_at([226, 130], 0)
+    expect truncated_pair.ok to be no
+    expect truncated_pair.error_code to be "truncated_number"
+    set bad_continuation to F.decode_utf8_number_at([226, 65, 128], 0)
+    expect bad_continuation.ok to be no
+    expect bad_continuation.error_code to be "invalid_utf8"
+    set decode_throw_ok to no
     try
-        set overlong_text to bytes.text([192, 128])
-        expect length(overlong_text) >= 1 to be yes
-    catch problem
-        set overlong_caught to yes
+        F.decode_utf8_number([192, 128])
+    catch error
+        set decode_throw_ok to yes
     end
-    expect overlong_caught to be yes
+    expect decode_throw_ok to be yes
+    // Malformed sequences embedded in frame headers stay structured too.
+    set malformed_header to F.try_parse_frame_header([255, 248, 201, 24, 192, 128, 0])
+    expect malformed_header.ok to be no
+    expect malformed_header.error_code to be "overlong_utf8"
+    set malformed_fixed_header to F.try_parse_frame_header([255, 248, 201, 24, 128, 0])
+    expect malformed_fixed_header.ok to be no
+    expect malformed_fixed_header.error_code to be "invalid_utf8"
     // Valid multibyte UTF-8 text still flows through every public entry point
     // as bytes, with structured errors for non-frame content.
     set non_ascii_parse to F.try_parse_frame_header("é")
@@ -558,6 +652,25 @@ test "malformed Unicode construction is refused and guarded conversions stay str
     set non_ascii_decode to F.decode_utf8_number_at("é", 0)
     expect non_ascii_decode.ok to be yes
     expect non_ascii_decode.value to be 233
+    expect F.decode_utf8_number("é") to be 233
+    set non_ascii_verify to F.verify_frame_crc16("é")
+    expect non_ascii_verify.ok to be no
+    expect non_ascii_verify.error_code to be "bad_sync"
+    expect F.validate_frame_crc16("é") to be no
+    set non_ascii_compute_caught to no
+    try
+        F.compute_frame_crc16("é")
+    catch error
+        set non_ascii_compute_caught to yes
+    end
+    expect non_ascii_compute_caught to be yes
+    set non_ascii_parse_caught to no
+    try
+        F.parse_frame_header("é")
+    catch error
+        set non_ascii_parse_caught to yes
+    end
+    expect non_ascii_parse_caught to be yes
     // Non-text inputs remain structured bad_type errors.
     set bad_type_parse to F.try_parse_frame_header(42)
     expect bad_type_parse.ok to be no
@@ -594,4 +707,496 @@ test "record nothing extra aliases normalize and ambiguous non-nothing aliases s
     expect ambiguous_code.error_code to be "ambiguous_block_size_record"
     expect ambiguous_code.reason to be "block size code aliases 'size_code' and 'code' cannot be combined"
     expect ambiguous_code.message to be ambiguous_code.reason
+end
+test "error key sanitizer normalizes quote and backslash characters"
+    import media_flac_frame to F
+    set frame to [255, 248, 201, 24, 0, 194]
+    set hostile_key to "a\"b" + "\u005c" + "c[]'d"
+    set hostile_record to collections.namedtuple([hostile_key], [1])
+    set options_result to F.try_parse_frame_header(frame, hostile_record)
+    expect options_result.ok to be no
+    expect options_result.error_code to be "bad_options"
+    expect options_result.message to be "record keys could not be read"
+    set block_result to F.try_frame_sample_count(hostile_record)
+    expect block_result.ok to be no
+    expect block_result.error_code to be "bad_block_size_record"
+    expect block_result.message to be "'keys' record keys could not be read"
+    expect text.contains(options_result.message, hostile_key) to be no
+    expect text.contains(block_result.message, hostile_key) to be no
+end
+test "oversized record key collections fail closed within the structured contract"
+    import media_flac_frame to F
+    set frame to [255, 248, 201, 24, 0, 194]
+    set names64 to []
+    set values64 to []
+    set index to 0
+    while index < 64
+        set names64 to push(names64, "unknown_key_" + to_text(index))
+        set values64 to push(values64, index)
+        set index to index + 1
+    end
+    set record64 to collections.namedtuple(names64, values64)
+    set options64 to F.try_parse_frame_header(frame, record64)
+    expect options64.ok to be no
+    expect options64.error_code to be "bad_options"
+    expect options64.code to be "bad_options"
+    expect options64.reason to be "record keys could not be read"
+    expect options64.message to be options64.reason
+    set block64 to F.try_frame_sample_count(record64)
+    expect block64.ok to be no
+    expect block64.error_code to be "bad_block_size_record"
+    expect block64.code to be "bad_block_size_record"
+    expect block64.reason to be "'keys' record keys could not be read"
+    expect block64.message to be block64.reason
+
+    set names65 to push(names64, "unknown_key_64")
+    set values65 to push(values64, 64)
+    set record65 to collections.namedtuple(names65, values65)
+    set options65 to F.try_parse_frame_header(frame, record65)
+    expect options65.ok to be no
+    expect options65.error_code to be "bad_options"
+    expect options65.code to be "bad_options"
+    expect options65.reason to be "record keys could not be read"
+    expect options65.message to be options65.reason
+    set block65 to F.try_frame_sample_count(record65)
+    expect block65.ok to be no
+    expect block65.error_code to be "bad_block_size_record"
+    expect block65.code to be "bad_block_size_record"
+    expect block65.reason to be "'keys' record keys could not be read"
+    expect block65.message to be block65.reason
+end
+test "very wide records fail closed without key materialization or echo"
+    import media_flac_frame to F
+    set frame to [255, 248, 201, 24, 0, 194]
+    // Well beyond the modest 65-key regression: 10,000 unique keys.
+    set names to []
+    set values to []
+    set index to 0
+    while index < 10000
+        set names to push(names, "hidden_key_" + to_text(index))
+        set values to push(values, index)
+        set index to index + 1
+    end
+    set wide_record to collections.namedtuple(names, values)
+    set wide_options to F.try_parse_frame_header(frame, wide_record)
+    expect wide_options.ok to be no
+    expect wide_options.error_code to be "bad_options"
+    expect wide_options.reason to be "record keys could not be read"
+    expect text.contains(wide_options.message, "hidden_key_") to be no
+    expect length(bytes.from_text(wide_options.message)) < 120 to be yes
+    set wide_block to F.try_frame_sample_count(wide_record)
+    expect wide_block.ok to be no
+    expect wide_block.error_code to be "bad_block_size_record"
+    expect wide_block.reason to be "'keys' record keys could not be read"
+    expect text.contains(wide_block.message, "hidden_key_") to be no
+    // Nested untrusted records as candidate field values are rejected through
+    // bounded field probing before any key-list materialization.
+    set nested_option_record to collections.namedtuple(["offset", "frame_size"], [wide_record, 12])
+    set nested_option_result to F.try_parse_frame_header(frame, nested_option_record)
+    expect nested_option_result.ok to be no
+    expect nested_option_result.error_code to be "bad_options"
+    expect nested_option_result.reason to be "record keys could not be read"
+    expect text.contains(nested_option_result.message, "hidden_key_") to be no
+    set nested_size_record to collections.namedtuple(["frame_size"], [wide_record])
+    set nested_size_result to F.try_parse_frame_header(frame, nested_size_record)
+    expect nested_size_result.ok to be no
+    expect nested_size_result.error_code to be "bad_options"
+    expect text.contains(nested_size_result.message, "hidden_key_") to be no
+    set nested_block_result to F.try_frame_sample_count({block_size: wide_record})
+    expect nested_block_result.ok to be no
+    expect nested_block_result.error_code to be "bad_block_size_record"
+    expect nested_block_result.reason to be "'keys' record keys could not be read"
+    expect text.contains(nested_block_result.message, "hidden_key_") to be no
+    // Behavioral bounded-allowlist probing through the public option and
+    // block-size record contracts: exact known schemas succeed, while extra,
+    // missing-required, wrong-type, and oversized records fail closed without
+    // ever materializing or echoing untrusted key sets.
+    set frame_options to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 29]
+    set exact_options to F.try_parse_frame_header(frame_options, {offset: 0, frame_size: 12})
+    expect exact_options.ok to be yes
+    set missing_option to F.try_parse_frame_header(frame_options, {offset: 0, verify_crc16: yes})
+    expect missing_option.ok to be no
+    expect missing_option.error_code to be "missing_frame_size"
+    set extra_option to F.try_parse_frame_header(frame_options, {offset: 0, frame_size: 12, hidden: 1})
+    expect extra_option.ok to be no
+    expect extra_option.error_code to be "bad_options"
+    expect extra_option.message to be "record keys could not be read"
+    set non_record_options to F.try_parse_frame_header(frame_options, 0, [1, 2, 3])
+    expect non_record_options.ok to be no
+    expect non_record_options.error_code to be "bad_options"
+    set extra_block_key to F.try_frame_sample_count({block_size: 4096, hidden: 1})
+    expect extra_block_key.ok to be no
+    expect extra_block_key.error_code to be "bad_block_size_record"
+    expect extra_block_key.message to be "'keys' record keys could not be read"
+    set candidates65 to []
+    set candidate_index to 0
+    while candidate_index < 65
+        set candidates65 to push(candidates65, "candidate_" + to_text(candidate_index))
+        set candidate_index to candidate_index + 1
+    end
+    set oversized_record to collections.namedtuple(candidates65, candidates65)
+    set oversized_probe to F.try_parse_frame_header(frame_options, oversized_record)
+    expect oversized_probe.ok to be no
+    expect oversized_probe.error_code to be "bad_options"
+    expect oversized_probe.message to be "record keys could not be read"
+end
+test "wide and deeply nested hostile records are rejected without deep equality traversal"
+    import media_flac_frame to F
+    set frame to [255, 248, 201, 24, 0, 194]
+    // Deeply nested attacker-controlled payloads under extra fields must not
+    // be structurally traversed while validating the record shape.
+    set deep_value to {leaf: 0}
+    set depth to 0
+    while depth < 512
+        set deep_value to {next: deep_value}
+        set depth to depth + 1
+    end
+    set nested_record to collections.namedtuple(["offset", "hidden_nested"], [0, deep_value])
+    set nested_options to F.try_parse_frame_header(frame, nested_record)
+    expect nested_options.ok to be no
+    expect nested_options.error_code to be "bad_options"
+    expect nested_options.reason to be "record keys could not be read"
+    expect nested_options.message to be "record keys could not be read"
+    set nested_block to F.try_frame_sample_count(nested_record)
+    expect nested_block.ok to be no
+    expect nested_block.error_code to be "bad_block_size_record"
+    expect nested_block.reason to be "'keys' record keys could not be read"
+    expect nested_block.message to be nested_block.reason
+
+    // A wide record whose values all carry deeply nested payloads fails on
+    // the key-count cap before comparing any values.
+    set wide_names to []
+    set wide_values to []
+    set wide_index to 0
+    while wide_index < 512
+        set wide_names to push(wide_names, "hostile_field_" + to_text(wide_index))
+        set wide_values to push(wide_values, deep_value)
+        set wide_index to wide_index + 1
+    end
+    set wide_nested_record to collections.namedtuple(wide_names, wide_values)
+    set wide_nested_options to F.try_parse_frame_header(frame, wide_nested_record)
+    expect wide_nested_options.ok to be no
+    expect wide_nested_options.error_code to be "bad_options"
+    expect wide_nested_options.reason to be "record keys could not be read"
+    expect text.contains(wide_nested_options.message, "hostile_field_") to be no
+    set wide_nested_block to F.try_frame_sample_count(wide_nested_record)
+    expect wide_nested_block.ok to be no
+    expect wide_nested_block.error_code to be "bad_block_size_record"
+    expect wide_nested_block.reason to be "'keys' record keys could not be read"
+
+    // Exact known schemas still succeed after the shape validation change.
+    set frame_options to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 29]
+    set exact to F.try_parse_frame_header(frame_options, {offset: 0, frame_size: 12})
+    expect exact.ok to be yes
+    expect F.try_frame_sample_count({block_size: 4096}).value to be 4096
+    expect F.try_frame_sample_count({code: 12, extra: nothing}).value to be 4096
+end
+test "text CRC ranges reject invalid offsets and counts before full byte conversion"
+    import media_flac_frame to F
+    set multibyte to "😀é"
+    set multibyte_bytes to bytes.from_text(multibyte)
+    expect length(multibyte_bytes) to be 6
+    expect F.try_crc8(multibyte, 0, 6).ok to be yes
+    expect F.try_crc8(multibyte, 0, 6).value to be F.crc8(multibyte_bytes)
+    set bad_offset to F.try_crc8(multibyte, 7, 0)
+    expect bad_offset.ok to be no
+    expect bad_offset.error_code to be "bad_offset"
+    expect bad_offset.reason to be "offset is beyond the end of the input"
+    set bad_count to F.try_crc16(multibyte, 1, 6)
+    expect bad_count.ok to be no
+    expect bad_count.error_code to be "bad_count"
+    expect bad_count.reason to be "count extends beyond the end of the input"
+    // Large text with an impossible range fails on the range error before any
+    // full byte-list materialization or scan-budget error.
+    set big_piece to "q"
+    while length(big_piece) < 131073
+        set big_piece to big_piece + big_piece
+    end
+    set big_text to text.slice(big_piece, 0, 131073)
+    set big_offset to F.try_crc8(big_text, 200000, 0)
+    expect big_offset.error_code to be "bad_offset"
+    set big_count to F.try_crc16(big_text, 0, 200000)
+    expect big_count.error_code to be "bad_count"
+    set big_budget to F.try_crc8(big_text, 0, 131073)
+    expect big_budget.error_code to be "work_limit"
+end
+test "declared-frame CRC-16 helpers stay in exact behavioral parity with the parser"
+    import media_flac_frame to F
+    set frame to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 29]
+    set parsed to F.try_parse_frame_header(frame, {frame_size: 12})
+    expect parsed.ok to be yes
+    expect parsed.stored_crc16 to be 10781
+    expect parsed.computed_crc16 to be 10781
+    set verified to F.verify_frame_crc16(frame, 12, 0)
+    expect verified.ok to be yes
+    expect verified.stored_crc16 to be 10781
+    expect verified.computed_crc16 to be 10781
+    expect verified.stored_crc16 to be parsed.stored_crc16
+    expect verified.computed_crc16 to be parsed.computed_crc16
+    expect F.validate_frame_crc16(frame, 12, 0) to be yes
+    expect F.compute_frame_crc16(frame, 12, 0) to be 10781
+    expect verified.structural_valid to be yes
+    expect verified.integrity_valid to be yes
+    expect verified.crc16_ok to be yes
+    // The undeclared whole-input path agrees with the declared path.
+    set whole to F.verify_frame_crc16(frame, nothing, 0)
+    expect whole.ok to be yes
+    expect whole.frame_size to be 12
+    expect whole.stored_crc16 to be parsed.stored_crc16
+    expect whole.computed_crc16 to be parsed.computed_crc16
+    expect whole.structural_valid to be yes
+    expect whole.integrity_valid to be yes
+    // Trailing bytes beyond a declared frame never alter its CRC-16 pair.
+    set suffixed to frame
+    set suffixed to push(suffixed, 99)
+    set suffixed to push(suffixed, 77)
+    set bounded to F.verify_frame_crc16(suffixed, 12, 0)
+    expect bounded.ok to be yes
+    expect bounded.frame_end to be 12
+    expect bounded.computed_crc16 to be parsed.computed_crc16
+    expect F.compute_frame_crc16(suffixed, 12, 0) to be parsed.computed_crc16
+    // Prefixing changes offsets only: declared frames at nonzero offsets keep
+    // the same stored/computed pair through every helper.
+    set prefixed to [9, 8, 7]
+    for each byte_value in frame
+        set prefixed to push(prefixed, byte_value)
+    end
+    set offset_verified to F.verify_frame_crc16(prefixed, 12, 3)
+    expect offset_verified.ok to be yes
+    expect offset_verified.frame_start to be 3
+    expect offset_verified.frame_end to be 15
+    expect offset_verified.computed_crc16 to be parsed.computed_crc16
+    expect F.compute_frame_crc16(prefixed, 12, 3) to be parsed.computed_crc16
+    expect F.validate_frame_crc16(prefixed, 12, 3) to be yes
+    // Corrupting the trailer is reported identically by parse and verify,
+    // while unrepaired compute still yields the independent payload CRC.
+    set corrupt to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 28]
+    set corrupt_parsed to F.try_parse_frame_header(corrupt, {frame_size: 12})
+    expect corrupt_parsed.ok to be no
+    expect corrupt_parsed.error_code to be "bad_crc16"
+    set corrupt_verify to F.verify_frame_crc16(corrupt, 12, 0)
+    expect corrupt_verify.ok to be no
+    expect corrupt_verify.error_code to be "bad_crc16"
+    expect corrupt_verify.stored_crc16 to be 10780
+    expect corrupt_verify.computed_crc16 to be 10781
+    expect F.compute_frame_crc16(corrupt, 12, 0) to be 10781
+    expect F.validate_frame_crc16(corrupt, 12, 0) to be no
+    // Public CRC-16 helper validity flags agree with the hardened
+    // structural/integrity status model on mismatch, not just stored/computed.
+    expect corrupt_verify.structural_valid to be yes
+    expect corrupt_verify.integrity_valid to be no
+    expect corrupt_verify.crc16_ok to be no
+    expect corrupt_verify.stored_crc16 to be 10780
+    expect corrupt_verify.computed_crc16 to be 10781
+    // Exact minimal frame (header plus CRC-16 trailer) agrees across helpers.
+    set minimal to [255, 248, 201, 24, 0, 194, 182, 254]
+    set minimal_parse to F.try_parse_frame_header(minimal, {frame_size: 8})
+    expect minimal_parse.ok to be yes
+    expect minimal_parse.computed_crc16 to be 46846
+    set minimal_verify to F.verify_frame_crc16(minimal, 8, 0)
+    expect minimal_verify.ok to be yes
+    expect minimal_verify.computed_crc16 to be minimal_parse.computed_crc16
+    expect minimal_verify.stored_crc16 to be minimal_parse.stored_crc16
+    expect F.compute_frame_crc16(minimal, 8, 0) to be 46846
+end
+test "public API behavior matches the canonical FLAC contract"
+    import media_flac_frame to F
+    // Exercise the imported module through its public API only; no test
+    // depends on package-relative duplicate paths or repository layout.
+    expect F.crc8("123456789") to be 244
+    expect F.crc16("123456789") to be 65256
+    set parsed to F.parse_frame_header([255, 248, 201, 24, 0, 194])
+    expect parsed.ok to be yes
+    expect parsed.sample_rate to be 44100
+    expect parsed.channels to be 2
+    expect parsed.bits_per_sample to be 16
+    expect parsed.crc8_ok to be yes
+    expect F.frame_sample_count(12) to be 4096
+    expect F.decode_utf8_number([194, 128]) to be 128
+    set frame to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 29]
+    set checked to F.try_parse_frame_header(frame, {frame_size: length(frame)})
+    expect checked.ok to be yes
+    expect checked.crc16_ok to be yes
+    expect F.validate_frame_crc16(frame) to be yes
+end
+
+test "declared frame boundaries are enforced independently of optional CRC-16 scanning"
+    import media_flac_frame to F
+    to repeat_bytes(count, unit)
+        set piece to unit
+        while length(piece) < count
+            set piece to piece + piece
+        end
+        give back text.slice(piece, 0, count)
+    end
+    set header to [255, 248, 201, 24, 0, 194]
+    // A declared oversized frame with verification disabled still enforces
+    // its boundary (truncation and header+CRC-16 room) without scanning the
+    // payload, so it must not fail the CRC-16 work budget.
+    set over_size to 131075
+    set over_body to bytes.from_text(repeat_bytes(over_size - 6, "z"))
+    set over_frame to chain(header, over_body)
+    expect length(over_frame) to be over_size
+    set unchecked to F.try_parse_frame_header(over_frame, {frame_size: over_size, verify_crc16: no})
+    expect unchecked.ok to be yes
+    expect unchecked.structural_valid to be yes
+    expect unchecked.integrity_valid to be no
+    expect unchecked.valid to be no
+    expect unchecked.frame_size to be over_size
+    expect unchecked.frame_end to be over_size
+    expect unchecked.crc16_verified to be no
+    expect unchecked.crc16_ok to be nothing
+    expect unchecked.stored_crc16 to be nothing
+    expect unchecked.computed_crc16 to be nothing
+    // The default still verifies and fails closed on the work budget.
+    expect F.try_parse_frame_header(over_frame, {frame_size: over_size}).error_code to be "work_limit"
+    // Boundary failures remain active when verification is disabled.
+    expect F.try_parse_frame_header(over_frame, {frame_size: over_size + 1, verify_crc16: no}).error_code to be "truncated_frame"
+    expect F.try_parse_frame_header(chain(header, [0]), {frame_size: 7, verify_crc16: no}).error_code to be "bad_frame_size"
+    // When CRC-16 verification was declined, the declared boundary alone
+    // determines structural success; integrity validity must not be reported
+    // as verified, even for a checksum-corrupt frame.
+    set corrupt to [255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 28]
+    set skipped to F.try_parse_frame_header(corrupt, {frame_size: 12, verify_crc16: no})
+    expect skipped.ok to be yes
+    expect skipped.structural_valid to be yes
+    expect skipped.valid to be no
+    expect skipped.integrity_valid to be no
+    expect skipped.crc16_verified to be no
+    expect skipped.crc16_ok to be nothing
+end
+
+test "oversized raw record keys are rejected before membership or sanitization"
+    import media_flac_frame to F
+    set frame to [255, 248, 201, 24, 0, 194]
+    set huge_ascii to ""
+    set index to 0
+    while index < 2000
+        set huge_ascii to huge_ascii + "abcdefghij"
+        set index to index + 1
+    end
+    // 20,000 ASCII bytes exceeds the raw key byte cap.
+    set ascii_record to collections.namedtuple([huge_ascii], [1])
+    set ascii_options to F.try_parse_frame_header(frame, ascii_record)
+    expect ascii_options.ok to be no
+    expect ascii_options.error_code to be "bad_options"
+    expect ascii_options.reason to be "record keys could not be read"
+    expect ascii_options.message to be ascii_options.reason
+    set ascii_block to F.try_frame_sample_count(ascii_record)
+    expect ascii_block.ok to be no
+    expect ascii_block.error_code to be "bad_block_size_record"
+    expect ascii_block.reason to be "'keys' record keys could not be read"
+    expect ascii_block.message to be ascii_block.reason
+
+    // A key below the code-point cap but above the UTF-8 byte cap is also
+    // rejected before any membership comparison or sanitization.
+    set wide_key to ""
+    set index to 0
+    while index < 300
+        set wide_key to wide_key + "😀"
+        set index to index + 1
+    end
+    set wide_record to collections.namedtuple([wide_key], [1])
+    set wide_options to F.try_parse_frame_header(frame, wide_record)
+    expect wide_options.ok to be no
+    expect wide_options.error_code to be "bad_options"
+    expect wide_options.reason to be "record keys could not be read"
+    expect wide_options.message to be wide_options.reason
+    set wide_block to F.try_frame_sample_count(wide_record)
+    expect wide_block.ok to be no
+    expect wide_block.error_code to be "bad_block_size_record"
+    expect wide_block.reason to be "'keys' record keys could not be read"
+end
+
+test "high-offset small-window scans match byte-list windows under the span budget"
+    import media_flac_frame to F
+    to mff_repeat_text(count, unit)
+        set piece to unit
+        while length(piece) < count
+            set piece to piece + piece
+        end
+        give back text.slice(piece, 0, count)
+    end
+    set big_text to mff_repeat_text(1048576, "q")
+    expect length(big_text) to be 1048576
+    set high_offset to 1048570
+    // Text windows are charged for the whole converted prefix as well as the
+    // requested span; a high-offset query on a 1 MiB text must fail closed
+    // instead of burning full-input conversion work per call.
+    set high_text_crc8 to F.try_crc8(big_text, high_offset, 1)
+    expect high_text_crc8.ok to be no
+    expect high_text_crc8.error_code to be "work_limit"
+    set high_text_crc16 to F.try_crc16(big_text, high_offset, 4)
+    expect high_text_crc16.ok to be no
+    expect high_text_crc16.error_code to be "work_limit"
+    set high_text_utf8 to F.decode_utf8_number_at(big_text, high_offset)
+    expect high_text_utf8.ok to be no
+    expect high_text_utf8.error_code to be "work_limit"
+    // Within the budget, the same span-charged text window still works.
+    set in_budget_offset to 131060
+    set in_budget_text to F.try_crc8(big_text, in_budget_offset, 8)
+    expect in_budget_text.ok to be yes
+    expect in_budget_text.value to be F.crc8("qqqqqqqq")
+    // Lists slice directly from the requested offset and still allow a tiny
+    // high-offset window without converting the whole input.
+    set big_list to bytes.from_text(big_text)
+    expect length(big_list) to be 1048576
+    set high_list_crc8 to F.try_crc8(big_list, high_offset, 1)
+    expect high_list_crc8.ok to be yes
+    expect high_list_crc8.value to be F.crc8([113])
+    set high_list_crc16 to F.try_crc16(big_list, high_offset, 4)
+    expect high_list_crc16.ok to be yes
+    expect high_list_crc16.value to be F.crc16("qqqq")
+end
+
+test "deeply nested values under every known option and block-size field fail closed"
+    import media_flac_frame to F
+    set frame to [255, 248, 201, 24, 0, 194]
+    set deep_value to {leaf: 0}
+    set depth to 0
+    while depth < 512
+        set deep_value to {next: deep_value}
+        set depth to depth + 1
+    end
+    set option_fields to [
+        "offset",
+        "verify_crc8",
+        "verify_crc",
+        "verify",
+        "verify_crc16",
+        "verify_frame_crc16",
+        "verify_frame",
+        "frame_size"
+    ]
+    for each field in option_fields
+        set option_record to collections.namedtuple([field], [deep_value])
+        set result to F.try_parse_frame_header(frame, option_record)
+        expect result.ok to be no
+        expect result.error_code to be "bad_options"
+        expect result.reason to be "record keys could not be read"
+        expect result.message to be result.reason
+    end
+    set block_fields to [
+        "block_size_code",
+        "blocksize_code",
+        "size_code",
+        "code",
+        "block_size_minus_one",
+        "extra",
+        "value",
+        "raw",
+        "offset_value",
+        "block_size"
+    ]
+    for each field in block_fields
+        set block_record to collections.namedtuple([field], [deep_value])
+        set result to F.try_frame_sample_count(block_record)
+        expect result.ok to be no
+        expect result.error_code to be "bad_block_size_record"
+        expect result.reason to be "'keys' record keys could not be read"
+        expect result.message to be result.reason
+    end
+    // Scalar values in every known field still reach the normal validators.
+    expect F.try_frame_sample_count({block_size: 4096}).value to be 4096
+    expect F.try_parse_frame_header(frame, {offset: 0}).ok to be yes
 end

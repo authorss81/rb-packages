@@ -99,6 +99,53 @@ test "parse_frame_header maps every bit-depth code and rejects the reserved code
     expect reserved.ok to be no
     expect reserved.error_code to be "reserved_sample_size"
 end
+test "parse_frame_header rejects 32-bit samples with side-channel stereo decorrelation"
+    import media_flac_frame to F
+    // RFC 9639: side-channel decorrelation needs bits + 1 (33 bits) for
+    // 32-bit frames, so channel assignments 8, 9, and 10 are invalid with
+    // sample-size code 7.
+    set code to 8
+    while code <= 10
+        set base to [255, 248, 201, code * 16 + 7 * 2, 0]
+        set header to push(base, F.crc8(base))
+        set result to F.try_parse_frame_header(header)
+        expect result.ok to be no
+        expect result.valid to be no
+        expect result.structural_valid to be no
+        expect result.error_code to be "bad_sample_size"
+        set raised to no
+        try
+            F.parse_frame_header(header)
+        catch error
+            set raised to yes
+        end
+        expect raised to be yes
+        set code to code + 1
+    end
+    // Independent channels and all other bit depths remain valid with the
+    // same side-channel assignments.
+    set size_codes to [0, 1, 2, 4, 5, 6]
+    for each size_code in size_codes
+        set code to 8
+        while code <= 10
+            set base to [255, 248, 201, code * 16 + size_code * 2, 0]
+            set header to F.parse_frame_header(push(base, F.crc8(base)))
+            expect header.ok to be yes
+            expect header.channel_assignment to be code
+            expect header.sample_size_code to be size_code
+            set code to code + 1
+        end
+    end
+    // 32-bit samples remain valid with independent channel assignments.
+    set independent to 7
+    while independent >= 0
+        set base to [255, 248, 201, independent * 16 + 7 * 2, 0]
+        set header to F.parse_frame_header(push(base, F.crc8(base)))
+        expect header.ok to be yes
+        expect header.bits_per_sample to be 32
+        set independent to independent - 1
+    end
+end
 test "parse_frame_header maps every block-size code and rejects the reserved code"
     import media_flac_frame to F
     set expected_counts to [192, 576, 1152, 2304, 4608, 256, 65535, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768]

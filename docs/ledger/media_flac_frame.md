@@ -7,9 +7,10 @@ reserved-code rejection, truncation handling, and block-size sample counts.
 
 ## Implementation
 
-Source (`src/media_flac_frame.rb`, mirrored by
-`modules/media_flac_frame.rb`, with a root `modules/media_flac_frame.rb`
-symlink for repository-level imports):
+Source (`src/media_flac_frame.rbl`, the single canonical implementation;
+`modules/media_flac_frame.rbl` and `tests/modules/media_flac_frame.rbl` are
+symlinks to it for package and test imports, verified by digest-equality
+source tests; no legacy `.rb` duplicate ships):
 
 - `parse_frame_header` parses the two-byte sync/reserved/blocking word, the
   block-size and sample-rate codes, the channel assignment, the sample-size
@@ -98,14 +99,17 @@ covering:
 
 ## Verification
 
-- `rb test tests/media_flac_frame_test.rb` from the package directory:
-  23/23 passing, exit 0.
+- `rb test tests/media_flac_frame_test.rbl` from the package directory:
+  6/6 passing, exit 0 (the legacy `.rb` test file has been retired).
 - `rb test tests/media_flac_frame_hardening_test.rbl` from the package
   directory: 6/6 passing, exit 0.
 - `rb test tests/media_flac_frame_edge_test.rbl` from the package directory:
   7/7 passing, exit 0.
-- `bash ops-core/verify.sh media_flac_frame` (run from `ops-core/`): 4 test
-  files, 42 assertions-tests passing, exit 0.
+- `ops-core/verify.sh media_flac_frame`: all test files passing, exit 0,
+  including black-box UTF-8 chunk-seam, malformed text, exact input cap,
+  single-sourced module identity, bounded record probing, canonical byte
+  outputs, and exact 131072-byte work-budget/zero-length/end-offset boundary
+  coverage.
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution

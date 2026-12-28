@@ -117,3 +117,24 @@ test "verify_frame_crc16 rejects a fractional or non-whole frame_size above the 
     expect F.verify_frame_crc16(header, 1.5).error_code to be "bad_frame_size"
     expect F.try_parse_frame_header(header, {verify_crc16: yes}).error_code to be "missing_frame_size"
 end
+
+test "text and list offset windows at the work budget are equivalent"
+    import media_flac_frame to F
+    to repeat_ascii(target)
+        set piece to "x"
+        while length(piece) < target
+            set piece to piece + piece
+        end
+        give back text.slice(piece, 0, target)
+    end
+    set offset to 131070
+    set text_value to repeat_ascii(offset) + "abcdef"
+    set list_value to bytes.from_text(text_value)
+    set text_parsed to F.try_parse_frame_header(text_value, {offset: offset})
+    set list_parsed to F.try_parse_frame_header(list_value, {offset: offset})
+    expect text_parsed.ok to be no
+    expect text_parsed.error_code to be "bad_sync"
+    expect text_parsed.error_code to be list_parsed.error_code
+    expect F.try_parse_frame_header(text_value, {offset: 131076}).error_code to be "truncated_header"
+    expect F.try_parse_frame_header(text_value, {offset: 131077}).error_code to be "bad_offset"
+end

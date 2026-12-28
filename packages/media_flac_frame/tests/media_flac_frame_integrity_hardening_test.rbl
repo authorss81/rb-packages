@@ -30,9 +30,13 @@ test "unchecked corrupt CRC-16 distinguishes structural validity from integrity"
     set unchecked to F.try_parse_frame_header(frame, {frame_size: 12, verify_crc16: no})
     expect unchecked.ok to be yes
     expect unchecked.crc8_ok to be yes
-    expect unchecked.crc16_ok to be no
+    // CRC-16 is not computed when verification is disabled; the declared
+    // boundary is enforced without scanning the payload.
+    expect unchecked.crc16_ok to be nothing
     expect unchecked.crc16_verified to be no
     expect unchecked.structural_valid to be yes
+    // A declared frame whose CRC-16 was not verified cannot claim integrity
+    // validity; only structural validity is established.
     expect unchecked.integrity_valid to be no
     expect unchecked.valid to be no
     set verified to F.try_parse_frame_header(frame, {frame_size: 12})
@@ -41,12 +45,16 @@ test "unchecked corrupt CRC-16 distinguishes structural validity from integrity"
     expect verified.valid to be no
     set bad_verify to F.verify_frame_crc16(frame)
     expect bad_verify.ok to be no
+    expect bad_verify.error_code to be "bad_crc16"
+    expect bad_verify.code to be "bad_crc16"
     expect bad_verify.crc16_ok to be no
     expect bad_verify.structural_valid to be yes
     expect bad_verify.integrity_valid to be no
     expect bad_verify.valid to be no
     set good_verify to F.verify_frame_crc16([255, 248, 201, 24, 0, 194, 1, 2, 3, 4, 42, 29])
     expect good_verify.ok to be yes
+    expect good_verify.error_code to be ""
+    expect good_verify.code to be ""
     expect good_verify.valid to be yes
     expect good_verify.structural_valid to be yes
     expect good_verify.integrity_valid to be yes
@@ -133,6 +141,17 @@ test "cheap argument and option validation rejects before scanning large inputs"
     expect F.try_crc8(big, 1048577).error_code to be "bad_offset"
     expect F.try_crc16(big, 0, 1048578).error_code to be "bad_count"
     expect F.try_crc8(big, 0, -1).error_code to be "bad_count"
+    // Text inputs must reject provable cap violations before converting.
+    set utf8_piece to "\u00e9"
+    while length(utf8_piece) < 900000
+        set utf8_piece to utf8_piece + utf8_piece
+    end
+    set huge_utf8 to text.slice(utf8_piece, 0, 900000)
+    expect F.try_crc8(huge_utf8, 1048577).error_code to be "bad_offset"
+    expect F.try_crc16(huge_utf8, 0, 1048577).error_code to be "bad_count"
+    expect F.decode_utf8_number_at(huge_utf8, -1).error_code to be "bad_offset"
+    expect F.decode_utf8_number_at(huge_utf8, 1.5).error_code to be "bad_offset"
+    expect F.decode_utf8_number_at(huge_utf8, 1048577).error_code to be "bad_offset"
     // Bad options are rejected before converting the frame input.
     set huge_piece to "x"
     while length(huge_piece) < 1048577
@@ -140,6 +159,8 @@ test "cheap argument and option validation rejects before scanning large inputs"
     end
     set huge_text to text.slice(huge_piece, 0, 1048577)
     expect F.try_parse_frame_header(huge_text, {not_an_option: 1}).error_code to be "bad_options"
+    expect F.try_parse_frame_header(huge_utf8, {offset: 1048577}).error_code to be "bad_offset"
+    expect F.try_parse_frame_header(huge_utf8, 1048577).error_code to be "bad_offset"
     expect F.try_parse_frame_header(big, {frame_size: 1}).error_code to be "bad_frame_size"
     expect F.verify_frame_crc16(big, 1).error_code to be "bad_frame_size"
     set compute_rejected to no
@@ -152,4 +173,71 @@ test "cheap argument and option validation rejects before scanning large inputs"
     // Invalid byte content still produces structured bad_type errors.
     expect F.try_crc8([1, 999]).error_code to be "bad_type"
     expect F.try_parse_frame_header([1, 2, 3, 999]).error_code to be "bad_type"
+end
+test "non-native byte lists are charged against the conversion work budget at the exact boundary"
+    import media_flac_frame to F
+    to repeat_to(target, unit)
+        set piece to unit
+        while length(piece) < target
+            set piece to piece + piece
+        end
+        give back text.slice(piece, 0, target)
+    end
+    to to_whole_number(value)
+        give back value + 0.0
+    end
+    to to_fractional_number(value)
+        give back value + 0.5
+    end
+    // Exactly at the work budget, conversion is allowed; whole-valued floats
+    // still produce the same bytes as the native byte list.
+    set base_at_budget to bytes.from_text(repeat_to(131072, "q"))
+    set floats_at_budget to map(base_at_budget, to_whole_number)
+    expect length(floats_at_budget) to be 131072
+    set allowed to F.try_crc8(floats_at_budget)
+    expect allowed.ok to be yes
+    expect allowed.value to be F.try_crc8(base_at_budget).value
+    // At the exact boundary a non-native list that fails validation still
+    // reports its content error rather than work_limit.
+    set invalid_at_budget to map(base_at_budget, to_fractional_number)
+    expect F.try_crc8(invalid_at_budget).error_code to be "bad_type"
+    // One byte beyond the work budget budgets each interpreted fallback by the
+    // requested window span: tiny windows still report their content error,
+    // while windows larger than the work budget fail closed with work_limit.
+    set base_over_budget to bytes.from_text(repeat_to(131073, "q"))
+    set invalid_over_budget to map(base_over_budget, to_fractional_number)
+    expect length(invalid_over_budget) to be 131073
+    expect F.try_crc8(invalid_over_budget, 0, 1).error_code to be "bad_type"
+    expect F.try_crc16(invalid_over_budget).error_code to be "work_limit"
+    expect F.decode_utf8_number_at(invalid_over_budget, 0).error_code to be "bad_type"
+    expect F.try_parse_frame_header(invalid_over_budget, {verify_crc16: no}).error_code to be "bad_type"
+    expect F.verify_frame_crc16(invalid_over_budget).error_code to be "bad_type"
+end
+test "numeric APIs preserve too_large for oversized text without full conversion"
+    import media_flac_frame to F
+    to repeat_to(target, unit)
+        set piece to unit
+        while length(piece) < target
+            set piece to piece + piece
+        end
+        give back text.slice(piece, 0, target)
+    end
+    set over_ascii to repeat_to(1048577, "x")
+    expect length(over_ascii) to be 1048577
+    expect F.try_frame_sample_count(over_ascii).error_code to be "too_large"
+    expect F.try_frame_sample_count(12, over_ascii).error_code to be "too_large"
+    expect F.try_frame_sample_count({code: over_ascii}).error_code to be "too_large"
+    expect F.try_frame_sample_count({block_size: over_ascii}).error_code to be "too_large"
+    // Multibyte text can exceed the byte cap while staying below the
+    // character cap, and numeric APIs must still classify it as too_large.
+    set over_multibyte to repeat_to(524289, "é")
+    expect length(over_multibyte) to be 524289
+    expect F.try_frame_sample_count(over_multibyte).error_code to be "too_large"
+    expect F.try_frame_sample_count(12, over_multibyte).error_code to be "too_large"
+    // A max-size valid text value is within the byte cap and remains a
+    // structured non-numeric value rather than a cap or encoding error.
+    set at_cap_multibyte to repeat_to(524288, "é")
+    expect F.try_frame_sample_count(at_cap_multibyte).error_code to be "bad_block_size_code"
+    expect F.try_frame_sample_count(12, at_cap_multibyte).error_code to be "bad_block_size"
+    expect F.try_frame_sample_count("1").error_code to be "bad_block_size_code"
 end

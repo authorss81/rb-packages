@@ -238,7 +238,7 @@ test "parse_frame_header can disable CRC-8 and CRC-16 verification independently
     expect skipped.ok to be yes
     expect skipped.frame_size to be length(bad_body)
     expect skipped.crc16_verified to be no
-    expect skipped.crc16_ok to be no
+    expect skipped.crc16_ok to be nothing
     expect F.try_parse_frame_header(bad_body, {verify_crc16: yes, frame_size: length(bad_body)}).error_code to be "bad_crc16"
 end
 test "parse_frame_header rejects conflicting verify aliases within one options record"
@@ -286,7 +286,7 @@ test "parse_frame_header rejects unknown option keys"
         expect result.error_code to be "bad_options"
     end
     set unknown to F.try_parse_frame_header(frame, {verify_crc_8: no})
-    expect unknown.error to be "[verify_crc_8] is not a supported option"
+    expect unknown.error to be "record keys could not be read"
 end
 test "crc helpers and verify_frame_crc16 reject negative offsets"
     import media_flac_frame to F
