@@ -857,9 +857,10 @@ module crypto_crc32_checksum
             give back nothing
         end
         set ccc_hd_ok to yes
-        set ccc_hd_value to decimal.from_text("0")
+        set ccc_hd_value to nothing
         set ccc_hd_index to 0
         try
+            set ccc_hd_value to decimal.from_text("0")
             set ccc_hd_sixteen to decimal.from_text("16")
             while ccc_hd_index < ccc_hd_length
                 set ccc_hd_digit to _ccc_safe_index_of("0123456789abcdef", _ccc_safe_slice(value, ccc_hd_index, 1, label), label)
@@ -869,7 +870,7 @@ module crypto_crc32_checksum
         catch ccc_hd_problem
             set ccc_hd_ok to no
         end
-        if ccc_hd_ok is no then
+        if ccc_hd_ok is no or ccc_hd_value is nothing then
             give back nothing
         end
         give back ccc_hd_value
