@@ -420,3 +420,34 @@ tests remain untouched.
 - Aligned the two legacy `.rb` numeric-token field assertions with the
   documented injective escaped field-name contract (`x3432`, `x313233`); test
   strength (keys and counts) is preserved and all 92 legacy assertions pass.
+
+## Slice 45 review hardening (pkg-fix-345)
+
+- Hardened `_bm25_bytes_from_text` to resolve request-local host shadows,
+  reject non-list conversion results, and fully validate byte values, actual
+  element counts, and UTF-8 decoding when a shadowed converter is present while
+  preserving the canonical-host fast path.
+- Added `_bm25_safe_list_length` and `_bm25_checked_list_length`, using
+  metadata validation for hot-path list caps and independent element-count
+  validation for option keys, stopword lists, token lists, and corpus/document
+  snapshots so hostile host `length` overrides fail closed with catchable
+  Runtime errors.
+- Verified `tokenize`, `term_freq`, `idf`, `score_doc`, and `rank_corpus`
+  reject malformed `bytes.from_text` outputs and hostile list lengths without
+  regressing the existing step-budget performance suites.
+
+## Slice 46 adversarial hardening (pkg-fix-345)
+
+- Removed the cached ambient `length` intrinsic; `_bm25_safe_length` and
+  `_bm25_safe_list_length` now compare ambient `length` results against
+  canonical `text.length`/`list.length` and fail closed on forged constants,
+  zero, non-number, negative, fractional, NaN, oversized, or mismatched values.
+- Pinned canonical module-qualified calls for `collections`, `list`, `text`,
+  `bytes`, and `json` so caller-pre-import shadows cannot bypass `_bm25_fail`,
+  option validation, record-integrity checks, UTF-8 conversion, or list caps.
+- Added JSON-backed option-key recovery and named-record integrity checks that
+  do not trust shadowed ambient `keys`, and validated caller `bytes` shadows
+  against canonical UTF-8 conversion results while ignoring malicious decoders.
+- Added `ai_bm25_rank_slice46_review_hardening_test.rbl` covering forged
+  `length` modes, shadowed module/builtin impersonation, malformed and oversized
+  UTF-8 under combined shadows, and post-error module usability.

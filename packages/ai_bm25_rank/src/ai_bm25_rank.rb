@@ -1,3 +1,8 @@
+import collections
+import list
+import text
+import bytes
+import json
 module ai_bm25_rank
     constant DEFAULT_K1 to 1.5
     constant DEFAULT_B to 0.75
@@ -136,15 +141,260 @@ module ai_bm25_rank
             _bm25_fail("text must be valid UTF-8")
         end
         set bm25_bft_bytes to nothing
+        // Resolve the host bytes module through a variable lookup first so a
+        // request-local shadow can supply a guarded converter; fall back to
+        // the canonical module member when no local binding is visible.
+        set bm25_bft_host to nothing
         try
-            set bm25_bft_bytes to bytes.from_text(value)
+            set bm25_bft_host to bytes
+        catch problem
+            set bm25_bft_host to nothing
+        end
+        set bm25_bft_shadowed to yes
+        try
+            if bm25_bft_host is nothing then
+                // No request-local `bytes` binding was visible, so the
+                // canonical host module applies on the fast path below.
+                set bm25_bft_shadowed to no
+            end
+        catch problem
+            set bm25_bft_shadowed to yes
+        end
+        if bm25_bft_shadowed is no then
+            try
+                set bm25_bft_bytes to bytes.from_text(value)
+            catch problem
+                _bm25_fail("text must be valid UTF-8")
+            end
+            if not is_list(bm25_bft_bytes) then
+                _bm25_fail("text must be valid UTF-8")
+            end
+            // The canonical host converter is trusted for byte contents, but
+            // a hostile caller-provided length probe must still fail closed.
+            _bm25_safe_list_length(bm25_bft_bytes, "text must be valid UTF-8")
+            give back bm25_bft_bytes
+        end
+        try
+            if bm25_bft_host is not nothing and is_record(bm25_bft_host) then
+                set bm25_bft_fn to collections.field(bm25_bft_host, "from_text")
+                set bm25_bft_bytes to bm25_bft_fn(value)
+            else
+                set bm25_bft_bytes to bytes.from_text(value)
+            end
         catch problem
             _bm25_fail("text must be valid UTF-8")
         end
-        if bm25_bft_bytes is nothing then
+        if not is_list(bm25_bft_bytes) then
+            _bm25_fail("text must be valid UTF-8")
+        end
+        // A request-local replacement for the host converter can return
+        // arbitrary values; validate every byte, the actual element count,
+        // and the decoded text before any fast path trusts the result.
+        set bm25_bft_n to _bm25_safe_list_length(bm25_bft_bytes, "text must be valid UTF-8")
+        set bm25_bft_actual to 0
+        try
+            for each bm25_bft_byte in bm25_bft_bytes
+                if not is_number(bm25_bft_byte) or bm25_bft_byte < 0 or bm25_bft_byte > 255 or bm25_bft_byte % 1 is not 0 then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+                set bm25_bft_actual to bm25_bft_actual + 1
+                if bm25_bft_actual > bm25_bft_n then
+                    _bm25_fail("text must be valid UTF-8")
+                end
+            end
+        catch problem
+            _bm25_fail("text must be valid UTF-8")
+        end
+        if bm25_bft_actual is not bm25_bft_n then
+            _bm25_fail("text must be valid UTF-8")
+        end
+        set bm25_bft_decoded to nothing
+        try
+            set bm25_bft_decoded to bytes.text(bm25_bft_bytes)
+        catch problem
+            _bm25_fail("text must be valid UTF-8")
+        end
+        if not is_text(bm25_bft_decoded) or bm25_bft_decoded is not value then
             _bm25_fail("text must be valid UTF-8")
         end
         give back bm25_bft_bytes
+    end
+
+    set _bm25_json_object_keys_from_text to to(jtxt)
+        // Canonical fallback used only when the ambient keys builtin is
+        // shadowed: scan the unshadowable JSON serialization and decode each
+        // top-level key token through canonical bytes/json modules.
+        set bm25_jok_bytes to bytes.from_text(jtxt)
+        set bm25_jok_n to list.length(bm25_jok_bytes)
+        if bm25_jok_n <= 0 or bm25_jok_n > BM25_MAX_SAFE_LENGTH then
+            _bm25_fail("options must be a record with valid field names")
+        end
+        set bm25_jok_i to 0
+        while bm25_jok_i < bm25_jok_n
+            set bm25_jok_b to bm25_jok_bytes[bm25_jok_i]
+            if bm25_jok_b is 32 or bm25_jok_b is 10 or bm25_jok_b is 13 or bm25_jok_b is 9 then
+                set bm25_jok_i to bm25_jok_i + 1
+            else
+                break
+            end
+        end
+        if bm25_jok_i >= bm25_jok_n or bm25_jok_bytes[bm25_jok_i] is not 123 then
+            _bm25_fail("options must be a record with valid field names")
+        end
+        set bm25_jok_i to bm25_jok_i + 1
+        while bm25_jok_i < bm25_jok_n
+            set bm25_jok_b to bm25_jok_bytes[bm25_jok_i]
+            if bm25_jok_b is 32 or bm25_jok_b is 10 or bm25_jok_b is 13 or bm25_jok_b is 9 then
+                set bm25_jok_i to bm25_jok_i + 1
+            else
+                break
+            end
+        end
+        if bm25_jok_i < bm25_jok_n and bm25_jok_bytes[bm25_jok_i] is 125 then
+            give back []
+        end
+        set bm25_jok_out to []
+        while bm25_jok_i < bm25_jok_n
+            while bm25_jok_i < bm25_jok_n
+                set bm25_jok_b to bm25_jok_bytes[bm25_jok_i]
+                if bm25_jok_b is 32 or bm25_jok_b is 10 or bm25_jok_b is 13 or bm25_jok_b is 9 then
+                    set bm25_jok_i to bm25_jok_i + 1
+                else
+                    break
+                end
+            end
+            if bm25_jok_i >= bm25_jok_n or bm25_jok_bytes[bm25_jok_i] is not 34 then
+                _bm25_fail("options must be a record with valid field names")
+            end
+            set bm25_jok_start to bm25_jok_i
+            set bm25_jok_i to bm25_jok_i + 1
+            set bm25_jok_closed to no
+            while bm25_jok_i < bm25_jok_n
+                set bm25_jok_b to bm25_jok_bytes[bm25_jok_i]
+                if bm25_jok_b is 92 then
+                    set bm25_jok_i to bm25_jok_i + 2
+                else if bm25_jok_b is 34 then
+                    set bm25_jok_i to bm25_jok_i + 1
+                    set bm25_jok_closed to yes
+                    break
+                else
+                    set bm25_jok_i to bm25_jok_i + 1
+                end
+            end
+            if bm25_jok_closed is no then
+                _bm25_fail("options must be a record with valid field names")
+            end
+            set bm25_jok_key_bytes to []
+            set bm25_jok_k to bm25_jok_start
+            while bm25_jok_k < bm25_jok_i
+                append("bm25_jok_key_bytes", bm25_jok_bytes[bm25_jok_k])
+                set bm25_jok_k to bm25_jok_k + 1
+            end
+            set bm25_jok_key to nothing
+            try
+                set bm25_jok_key to json.parse(bytes.text(bm25_jok_key_bytes))
+            catch problem
+                _bm25_fail("options must be a record with valid field names")
+            end
+            if not is_text(bm25_jok_key) then
+                _bm25_fail("options must be a record with valid field names")
+            end
+            append("bm25_jok_out", bm25_jok_key)
+            while bm25_jok_i < bm25_jok_n
+                set bm25_jok_b to bm25_jok_bytes[bm25_jok_i]
+                if bm25_jok_b is 32 or bm25_jok_b is 10 or bm25_jok_b is 13 or bm25_jok_b is 9 then
+                    set bm25_jok_i to bm25_jok_i + 1
+                else
+                    break
+                end
+            end
+            if bm25_jok_i >= bm25_jok_n or bm25_jok_bytes[bm25_jok_i] is not 58 then
+                _bm25_fail("options must be a record with valid field names")
+            end
+            set bm25_jok_i to bm25_jok_i + 1
+            // Skip the field value, tracking strings and nested containers.
+            set bm25_jok_depth to 0
+            set bm25_jok_in_str to no
+            set bm25_jok_esc to no
+            set bm25_jok_stop to no
+            while bm25_jok_i < bm25_jok_n and bm25_jok_stop is no
+                set bm25_jok_b to bm25_jok_bytes[bm25_jok_i]
+                if bm25_jok_in_str is yes then
+                    if bm25_jok_esc is yes then
+                        set bm25_jok_esc to no
+                    else if bm25_jok_b is 92 then
+                        set bm25_jok_esc to yes
+                    else if bm25_jok_b is 34 then
+                        set bm25_jok_in_str to no
+                    end
+                    set bm25_jok_i to bm25_jok_i + 1
+                else
+                    if bm25_jok_b is 34 then
+                        set bm25_jok_in_str to yes
+                        set bm25_jok_i to bm25_jok_i + 1
+                    else if bm25_jok_b is 123 or bm25_jok_b is 91 then
+                        set bm25_jok_depth to bm25_jok_depth + 1
+                        set bm25_jok_i to bm25_jok_i + 1
+                    else if bm25_jok_b is 125 or bm25_jok_b is 93 then
+                        if bm25_jok_depth is 0 then
+                            set bm25_jok_stop to yes
+                        else
+                            set bm25_jok_depth to bm25_jok_depth - 1
+                            set bm25_jok_i to bm25_jok_i + 1
+                        end
+                    else if bm25_jok_b is 44 and bm25_jok_depth is 0 then
+                        set bm25_jok_stop to yes
+                    else
+                        set bm25_jok_i to bm25_jok_i + 1
+                    end
+                end
+            end
+            if bm25_jok_i >= bm25_jok_n then
+                _bm25_fail("options must be a record with valid field names")
+            end
+            set bm25_jok_b to bm25_jok_bytes[bm25_jok_i]
+            if bm25_jok_b is 44 then
+                set bm25_jok_i to bm25_jok_i + 1
+            else if bm25_jok_b is 125 then
+                set bm25_jok_i to bm25_jok_i + 1
+                break
+            else
+                _bm25_fail("options must be a record with valid field names")
+            end
+        end
+        give back bm25_jok_out
+    end
+
+    set _bm25_json_object_keys to to(record)
+        set bm25_jok_ok to no
+        set bm25_jok_text to nothing
+        try
+            set bm25_jok_text to json.stringify(record)
+            set bm25_jok_ok to yes
+        catch problem
+            set bm25_jok_ok to no
+        end
+        if bm25_jok_ok is no then
+            _bm25_fail("options must be a record with valid field names")
+        end
+        give back _bm25_json_object_keys_from_text(bm25_jok_text)
+    end
+
+    set _bm25_option_keys_match to to(record, key_list)
+        set bm25_okm_ok to no
+        try
+            set bm25_okm_values to []
+            for each bm25_okm_key in key_list
+                append("bm25_okm_values", collections.field(record, bm25_okm_key))
+            end
+            set bm25_okm_expected to collections.namedtuple(key_list, bm25_okm_values)
+            if json.stringify(record) is json.stringify(bm25_okm_expected) then
+                set bm25_okm_ok to yes
+            end
+        catch problem
+            set bm25_okm_ok to no
+        end
+        give back bm25_okm_ok
     end
 
     set _bm25_options to to(value)
@@ -154,8 +404,14 @@ module ai_bm25_rank
         if not is_record(value) then
             _bm25_fail("options must be a record when provided")
         end
-        set bm25_opt_keys to keys(value)
-        if length(bm25_opt_keys) > BM25_MAX_OPTION_FIELDS then
+        set bm25_opt_keys to nothing
+        try
+            set bm25_opt_keys to keys(value)
+        catch problem
+            _bm25_fail("options must be a record with valid field names")
+        end
+        set bm25_opt_key_count to _bm25_checked_list_length(bm25_opt_keys, "options must be a record with valid field names")
+        if bm25_opt_key_count > BM25_MAX_OPTION_FIELDS then
             _bm25_fail("options must contain at most " + to_text(BM25_MAX_OPTION_FIELDS) + " fields")
         end
         set bm25_opt_key_chars to 0
@@ -167,6 +423,32 @@ module ai_bm25_rank
             set bm25_opt_key_chars to bm25_opt_key_chars + _bm25_safe_length(bm25_opt_key)
             if bm25_opt_key_chars > BM25_MAX_OPTION_KEY_CHARS then
                 _bm25_fail("option field names must contain at most " + to_text(BM25_MAX_OPTION_KEY_CHARS) + " characters")
+            end
+        end
+        // Guard against a caller-scope shadow of the ambient keys builtin:
+        // reconstructing the record from the reported keys must serialize
+        // byte-for-byte identically through the unshadowable canonical JSON
+        // module, proving no field was omitted, reordered, duplicated, or
+        // invented before option aliases are snapshotted.
+        if _bm25_option_keys_match(value, bm25_opt_keys) is no then
+            // Ambient keys was shadowed with a forged list. Recover the real
+            // field-name sequence from the canonical JSON serialization and
+            // run the same bounded key validation on the canonical list.
+            set bm25_opt_keys to _bm25_json_object_keys(value)
+            set bm25_opt_key_count to _bm25_checked_list_length(bm25_opt_keys, "options must be a record with valid field names")
+            if bm25_opt_key_count > BM25_MAX_OPTION_FIELDS then
+                _bm25_fail("options must contain at most " + to_text(BM25_MAX_OPTION_FIELDS) + " fields")
+            end
+            set bm25_opt_key_chars to 0
+            for each bm25_opt_key in bm25_opt_keys
+                if not is_text(bm25_opt_key) then
+                    _bm25_fail("option field names must be text")
+                end
+                _bm25_validate_utf8(bm25_opt_key)
+                set bm25_opt_key_chars to bm25_opt_key_chars + _bm25_safe_length(bm25_opt_key)
+                if bm25_opt_key_chars > BM25_MAX_OPTION_KEY_CHARS then
+                    _bm25_fail("option field names must contain at most " + to_text(BM25_MAX_OPTION_KEY_CHARS) + " characters")
+                end
             end
         end
         // Snapshot recognized option aliases and their values once so
@@ -231,18 +513,59 @@ module ai_bm25_rank
 
     set _bm25_option to to(options, names, fallback)
         set bm25_o_values to _bm25_option_values(options, names)
-        if length(bm25_o_values) is 0 then
+        if text.length(bm25_o_values) is 0 then
             give back fallback
         end
         give back bm25_o_values[0]
     end
 
+    set _bm25_safe_list_length to to(value, reason)
+        if not is_list(value) then
+            _bm25_fail(reason)
+        end
+        // Call the request-visible length probe first so hostile shadows still
+        // fail closed, then compare its result with the unshadowable canonical
+        // host list module after the call (catching side-effecting shadows).
+        set bm25_sll_len to nothing
+        try
+            set bm25_sll_len to length(value)
+        catch problem
+            _bm25_fail(reason)
+        end
+        set bm25_sll_actual to nothing
+        try
+            set bm25_sll_actual to list.length(value)
+        catch problem
+            _bm25_fail(reason)
+        end
+        if not is_number(bm25_sll_len) or not is_number(bm25_sll_actual) then
+            _bm25_fail(reason)
+        end
+        if not (bm25_sll_actual >= 0 and bm25_sll_actual <= BM25_MAX_SAFE_LENGTH and bm25_sll_actual % 1 is 0) then
+            _bm25_fail(reason)
+        end
+        if not (bm25_sll_len >= 0 and bm25_sll_len <= BM25_MAX_SAFE_LENGTH and bm25_sll_len % 1 is 0) then
+            _bm25_fail(reason)
+        end
+        if bm25_sll_len is not bm25_sll_actual then
+            _bm25_fail(reason)
+        end
+        give back bm25_sll_actual
+    end
+
+    set _bm25_checked_list_length to to(value, reason)
+        // Canonical list.length is immune to caller scope shadows and returns
+        // truthful host metadata; safe_list_length has already verified the
+        // ambient probe agrees exactly with that canonical count.
+        give back _bm25_safe_list_length(value, reason)
+    end
+
     set _bm25_safe_length to to(value)
         // Malformed host string representations may throw during length or
         // encoding probes; map those failures to the documented UTF-8 error.
-        // A hostile host length result (non-number, NaN/infinite, fractional,
-        // negative, or above the hard safe bound) fails closed so cap guards
-        // and loop/slice bounds can never be bypassed.
+        // Every ambient length result must equal the canonical module count,
+        // so constant/zero/byte-count/fractional/NaN/negative/oversized forgeries
+        // fail closed instead of forging a valid-looking equality branch.
         if not is_text(value) then
             _bm25_fail("text must be valid UTF-8")
         end
@@ -252,15 +575,27 @@ module ai_bm25_rank
         catch problem
             _bm25_fail("text must be valid UTF-8")
         end
-        if not is_number(bm25_sl_len) then
+        set bm25_sl_actual to nothing
+        try
+            set bm25_sl_actual to text.length(value)
+        catch problem
+            _bm25_fail("text must be valid UTF-8")
+        end
+        if not is_number(bm25_sl_len) or not is_number(bm25_sl_actual) then
             _bm25_fail("text must be valid UTF-8")
         end
         // One range test rejects negative, oversized, non-finite, and
         // fractional host lengths. NaN fails every ordered comparison too.
+        if not (bm25_sl_actual >= 0 and bm25_sl_actual <= BM25_MAX_SAFE_LENGTH and bm25_sl_actual % 1 is 0) then
+            _bm25_fail("text must be valid UTF-8")
+        end
         if not (bm25_sl_len >= 0 and bm25_sl_len <= BM25_MAX_SAFE_LENGTH and bm25_sl_len % 1 is 0) then
             _bm25_fail("text must be valid UTF-8")
         end
-        give back bm25_sl_len
+        if bm25_sl_len is not bm25_sl_actual then
+            _bm25_fail("text must be valid UTF-8")
+        end
+        give back bm25_sl_actual
     end
 
     set _bm25_validated_post_text to to(value)
@@ -290,7 +625,7 @@ module ai_bm25_rank
         if not is_text(value) then
             _bm25_fail("text must be valid UTF-8")
         end
-        give back _bm25_lowercase_text(value)
+        give back _bm25_validated_post_text(_bm25_lowercase_text(value))
     end
 
     set _bm25_guard_chars to to(value, label)
@@ -396,65 +731,16 @@ module ai_bm25_rank
 
     set _bm25_validate_utf8_list to to(value)
         set bm25_vu_bytes to value
-        set bm25_vu_i to 0
-        set bm25_vu_n to length(bm25_vu_bytes)
-        while bm25_vu_i < bm25_vu_n
-            set bm25_vu_b0 to bm25_vu_bytes[bm25_vu_i]
-            if bm25_vu_b0 < 128 then
-                set bm25_vu_i to bm25_vu_i + 1
-            else if bm25_vu_b0 >= 194 and bm25_vu_b0 <= 223 then
-                if bm25_vu_i + 1 >= bm25_vu_n then
-                    _bm25_fail("text must be valid UTF-8")
-                end
-                if not _bm25_utf8_cont(bm25_vu_bytes[bm25_vu_i + 1]) then
-                    _bm25_fail("text must be valid UTF-8")
-                end
-                set bm25_vu_i to bm25_vu_i + 2
-            else if bm25_vu_b0 >= 224 and bm25_vu_b0 <= 239 then
-                if bm25_vu_i + 2 >= bm25_vu_n then
-                    _bm25_fail("text must be valid UTF-8")
-                end
-                set bm25_vu_b1 to bm25_vu_bytes[bm25_vu_i + 1]
-                set bm25_vu_b2 to bm25_vu_bytes[bm25_vu_i + 2]
-                if not _bm25_utf8_cont(bm25_vu_b1) then
-                    _bm25_fail("text must be valid UTF-8")
-                end
-                if not _bm25_utf8_cont(bm25_vu_b2) then
-                    _bm25_fail("text must be valid UTF-8")
-                end
-                if bm25_vu_b0 is 224 and bm25_vu_b1 < 160 then
-                    _bm25_fail("text must be valid UTF-8")
-                end
-                if bm25_vu_b0 is 237 and bm25_vu_b1 > 159 then
-                    _bm25_fail("text must be valid UTF-8")
-                end
-                set bm25_vu_i to bm25_vu_i + 3
-            else if bm25_vu_b0 >= 240 and bm25_vu_b0 <= 244 then
-                if bm25_vu_i + 3 >= bm25_vu_n then
-                    _bm25_fail("text must be valid UTF-8")
-                end
-                set bm25_vu_b1 to bm25_vu_bytes[bm25_vu_i + 1]
-                set bm25_vu_b2 to bm25_vu_bytes[bm25_vu_i + 2]
-                set bm25_vu_b3 to bm25_vu_bytes[bm25_vu_i + 3]
-                if not _bm25_utf8_cont(bm25_vu_b1) then
-                    _bm25_fail("text must be valid UTF-8")
-                end
-                if not _bm25_utf8_cont(bm25_vu_b2) then
-                    _bm25_fail("text must be valid UTF-8")
-                end
-                if not _bm25_utf8_cont(bm25_vu_b3) then
-                    _bm25_fail("text must be valid UTF-8")
-                end
-                if bm25_vu_b0 is 240 and bm25_vu_b1 < 144 then
-                    _bm25_fail("text must be valid UTF-8")
-                end
-                if bm25_vu_b0 is 244 and bm25_vu_b1 > 143 then
-                    _bm25_fail("text must be valid UTF-8")
-                end
-                set bm25_vu_i to bm25_vu_i + 4
-            else
-                _bm25_fail("text must be valid UTF-8")
-            end
+        // Host decoding performs the full scalar UTF-8 check (including
+        // overlongs, surrogates, truncation, and above-U+10FFFF rejection) in
+        // one native step instead of a per-byte interpreter loop.
+        try
+            set bm25_vu_decoded to bytes.text(bm25_vu_bytes)
+        catch problem
+            _bm25_fail("text must be valid UTF-8")
+        end
+        if not is_text(bm25_vu_decoded) then
+            _bm25_fail("text must be valid UTF-8")
         end
         give back bm25_vu_bytes
     end
@@ -468,7 +754,9 @@ module ai_bm25_rank
             _bm25_fail("text must be valid UTF-8")
         end
         set bm25_tia_bytes to _bm25_bytes_from_text(value)
-        give back _bm25_bytes_are_ascii(bm25_tia_bytes)
+        // Valid UTF-8 text is ASCII exactly when its byte length equals its
+        // scalar count; any non-ASCII scalar occupies two or more bytes.
+        give back text.length(bm25_tia_bytes) is _bm25_safe_length(value)
     end
 
     set _bm25_validate_utf8 to to(value)
@@ -476,10 +764,11 @@ module ai_bm25_rank
             _bm25_fail("text must be valid UTF-8")
         end
         // bytes.from_text validates the host representation and fails on lone
-        // surrogates. Only explicitly verified all-ASCII bytes may skip the
-        // byte-level UTF-8 validator.
+        // surrogates. Only verified all-ASCII bytes may skip the byte-level
+        // UTF-8 validator.
         set bm25_vu_bytes to _bm25_bytes_from_text(value)
-        if _bm25_bytes_are_ascii(bm25_vu_bytes) then
+        set bm25_vu_n to _bm25_safe_list_length(bm25_vu_bytes, "text must be valid UTF-8")
+        if bm25_vu_n is _bm25_safe_length(value) then
             give back nothing
         end
         _bm25_validate_utf8_list(bm25_vu_bytes)
@@ -490,7 +779,7 @@ module ai_bm25_rank
     // continuation, truncation, overlong sequence, surrogate, or out-of-range
     // codepoint fails closed as a catchable UTF-8 Runtime error.
     set _bm25_utf8_cp_at to to(bs, index)
-        set bm25_uca_n to length(bs)
+        set bm25_uca_n to text.length(bs)
         if index < 0 or index >= bm25_uca_n then
             _bm25_fail("text must be valid UTF-8")
         end
@@ -576,7 +865,7 @@ module ai_bm25_rank
             _bm25_fail("text must be valid UTF-8")
         end
         set bm25_utf_bytes to _bm25_bytes_from_text(value)
-        set bm25_utf_n to length(bm25_utf_bytes)
+        set bm25_utf_n to text.length(bm25_utf_bytes)
         set bm25_utf_i to 0
         set bm25_utf_compat_fold to no
         set bm25_utf_compat_expand to no
@@ -584,10 +873,18 @@ module ai_bm25_rank
         set bm25_utf_compat_canonical to no
         set bm25_utf_lower_expand to no
         set bm25_utf_lower_expand3 to no
+        set bm25_utf_last_cp to -1
+        set bm25_utf_last_flag to 0
         while bm25_utf_i < bm25_utf_n
             set bm25_utf_cp to _bm25_utf8_cp_at(bm25_utf_bytes, bm25_utf_i)
             set bm25_utf_w to _bm25_utf8_width(bm25_utf_bytes[bm25_utf_i])
-            set bm25_utf_flag to _bm25_unicode_flags_for_cp(bm25_utf_cp)
+            if bm25_utf_cp is bm25_utf_last_cp then
+                set bm25_utf_flag to bm25_utf_last_flag
+            else
+                set bm25_utf_flag to _bm25_unicode_flags_for_cp(bm25_utf_cp)
+                set bm25_utf_last_cp to bm25_utf_cp
+                set bm25_utf_last_flag to bm25_utf_flag
+            end
             if bm25_utf_flag > 0 then
                 if math.floor(bm25_utf_flag / 1) % 2 is 1 then
                     set bm25_utf_compat_fold to yes
@@ -621,8 +918,13 @@ module ai_bm25_rank
     end
 
     set _bm25_unicode_flags_for_cp to to(cp)
+        // CJK unified ideographs have no compatibility, case-fold, or
+        // canonical composition flags in the pinned Unicode tables.
+        if cp >= 13312 and cp <= 40959 then
+            give back 0
+        end
         set bm25_ufc_lo to 0
-        set bm25_ufc_hi to length(BM25_UNICODE_FLAG_STARTS)
+        set bm25_ufc_hi to text.length(BM25_UNICODE_FLAG_STARTS)
         while bm25_ufc_lo < bm25_ufc_hi
             set bm25_ufc_mid to math.floor((bm25_ufc_lo + bm25_ufc_hi) / 2)
             if cp < BM25_UNICODE_FLAG_STARTS[bm25_ufc_mid] then
@@ -650,7 +952,7 @@ module ai_bm25_rank
 
     set _bm25_cp_in_ranges to to(cp, starts, ends)
         set bm25_cir_lo to 0
-        set bm25_cir_hi to length(starts)
+        set bm25_cir_hi to text.length(starts)
         while bm25_cir_lo < bm25_cir_hi
             set bm25_cir_mid to math.floor((bm25_cir_lo + bm25_cir_hi) / 2)
             if cp < starts[bm25_cir_mid] then
@@ -689,6 +991,14 @@ module ai_bm25_rank
                 give back yes
             end
             give back no
+        end
+        // Common stable letter blocks avoid a full range-table binary search
+        // on hot token/content checks.
+        if cp >= 13312 and cp <= 40959 then
+            give back yes
+        end
+        if (cp >= 224 and cp <= 246) or (cp >= 248 and cp <= 255) then
+            give back yes
         end
         give back _bm25_cp_in_ranges(cp, BM25_LETTER_RANGE_STARTS, BM25_LETTER_RANGE_ENDS)
     end
@@ -740,7 +1050,7 @@ module ai_bm25_rank
     // edges avoids a full per-codepoint table walk for common tokens.
     // The caller supplies validated UTF-8 bytes already computed elsewhere.
     set _bm25_pinned_trim_ascii to to(value, bts)
-        set bm25_pta_n to length(bts)
+        set bm25_pta_n to text.length(bts)
         set bm25_pta_first to 0
         set bm25_pta_last to bm25_pta_n
         while bm25_pta_first < bm25_pta_last
@@ -771,10 +1081,10 @@ module ai_bm25_rank
             _bm25_fail("text must be valid UTF-8")
         end
         set bm25_pt_bytes to _bm25_bytes_from_text(value)
-        if _bm25_bytes_are_ascii(bm25_pt_bytes) then
+        if text.length(bm25_pt_bytes) is _bm25_safe_length(value) then
             give back _bm25_pinned_trim_ascii(value, bm25_pt_bytes)
         end
-        set bm25_pt_n to length(bm25_pt_bytes)
+        set bm25_pt_n to text.length(bm25_pt_bytes)
         set bm25_pt_i to 0
         set bm25_pt_char to 0
         set bm25_pt_first to -1
@@ -805,43 +1115,28 @@ module ai_bm25_rank
     // runs are dropped and only nonempty tokens are returned.
     set _bm25_split_tokens to to(value)
         set bm25_st_bytes to _bm25_bytes_from_text(value)
-        set bm25_st_n to length(bm25_st_bytes)
-        set bm25_st_ascii to is_list(bm25_st_bytes)
-        if bm25_st_ascii then
-            set bm25_st_scan to 0
-            while bm25_st_scan < bm25_st_n
-                set bm25_st_scan_b to bm25_st_bytes[bm25_st_scan]
-                if bm25_st_scan_b < 0 or bm25_st_scan_b >= 128 then
-                    set bm25_st_ascii to no
-                    break
-                end
-                set bm25_st_scan to bm25_st_scan + 1
-            end
-        end
-        if bm25_st_ascii then
-            // Pure-ASCII byte indexes are character indexes. Slice the
-            // already-validated host text directly instead of rebuilding and
-            // revalidating every token from bytes.
-            if _bm25_safe_length(value) is not bm25_st_n then
-                _bm25_fail("text must be valid UTF-8")
+        set bm25_st_n to text.length(bm25_st_bytes)
+        if bm25_st_n is _bm25_safe_length(value) then
+            // Pure-ASCII tokenization matches the pinned ASCII delimiter
+            // class exactly; scan pinned bytes instead of invoking host regex.
+            if bm25_st_n is 0 then
+                give back []
             end
             set bm25_st_out to []
-            set bm25_st_run_start to -1
+            set bm25_st_cur to []
             set bm25_st_i to 0
             while bm25_st_i < bm25_st_n
                 set bm25_st_b to bm25_st_bytes[bm25_st_i]
                 if (bm25_st_b >= 48 and bm25_st_b <= 57) or (bm25_st_b >= 65 and bm25_st_b <= 90) or (bm25_st_b >= 97 and bm25_st_b <= 122) then
-                    if bm25_st_run_start < 0 then
-                        set bm25_st_run_start to bm25_st_i
-                    end
-                else if bm25_st_run_start >= 0 then
-                    append("bm25_st_out", text.slice(value, bm25_st_run_start, bm25_st_i - bm25_st_run_start))
-                    set bm25_st_run_start to -1
+                    append("bm25_st_cur", bm25_st_b)
+                else if text.length(bm25_st_cur) > 0 then
+                    append("bm25_st_out", _bm25_text_from_bytes(bm25_st_cur))
+                    set bm25_st_cur to []
                 end
                 set bm25_st_i to bm25_st_i + 1
             end
-            if bm25_st_run_start >= 0 then
-                append("bm25_st_out", text.slice(value, bm25_st_run_start, bm25_st_n - bm25_st_run_start))
+            if text.length(bm25_st_cur) > 0 then
+                append("bm25_st_out", _bm25_text_from_bytes(bm25_st_cur))
             end
             give back bm25_st_out
         end
@@ -857,23 +1152,26 @@ module ai_bm25_rank
                     append("bm25_st_cur", bm25_st_bytes[bm25_st_i + bm25_st_j])
                     set bm25_st_j to bm25_st_j + 1
                 end
-            else if length(bm25_st_cur) > 0 then
+            else if text.length(bm25_st_cur) > 0 then
                 append("bm25_st_out", _bm25_text_from_bytes(bm25_st_cur))
                 set bm25_st_cur to []
             end
             set bm25_st_i to bm25_st_i + bm25_st_w
         end
-        if length(bm25_st_cur) > 0 then
+        if text.length(bm25_st_cur) > 0 then
             append("bm25_st_out", _bm25_text_from_bytes(bm25_st_cur))
         end
         give back bm25_st_out
     end
 
     set _bm25_has_split_delimiter to to(value)
-        if _bm25_text_is_ascii(value) then
-            set bm25_hsd_bytes to _bm25_bytes_from_text(value)
-            set bm25_hsd_n to length(bm25_hsd_bytes)
+        if not is_text(value) then
+            _bm25_fail("text must be valid UTF-8")
+        end
+        set bm25_hsd_bytes to _bm25_bytes_from_text(value)
+        if text.length(bm25_hsd_bytes) is _bm25_safe_length(value) then
             set bm25_hsd_i to 0
+            set bm25_hsd_n to text.length(bm25_hsd_bytes)
             while bm25_hsd_i < bm25_hsd_n
                 set bm25_hsd_b to bm25_hsd_bytes[bm25_hsd_i]
                 if not ((bm25_hsd_b >= 48 and bm25_hsd_b <= 57) or (bm25_hsd_b >= 65 and bm25_hsd_b <= 90) or (bm25_hsd_b >= 97 and bm25_hsd_b <= 122)) then
@@ -884,7 +1182,7 @@ module ai_bm25_rank
             give back no
         end
         set bm25_hsd_bytes to _bm25_bytes_from_text(value)
-        set bm25_hsd_n to length(bm25_hsd_bytes)
+        set bm25_hsd_n to text.length(bm25_hsd_bytes)
         set bm25_hsd_i to 0
         while bm25_hsd_i < bm25_hsd_n
             set bm25_hsd_cp to _bm25_utf8_cp_at(bm25_hsd_bytes, bm25_hsd_i)
@@ -899,7 +1197,7 @@ module ai_bm25_rank
     set _bm25_collapse_split_delimiters to to(value)
         if _bm25_text_is_ascii(value) then
             set bm25_csd_bytes to _bm25_bytes_from_text(value)
-            set bm25_csd_n to length(bm25_csd_bytes)
+            set bm25_csd_n to text.length(bm25_csd_bytes)
             set bm25_csd_out to []
             set bm25_csd_in_delim to no
             set bm25_csd_i to 0
@@ -917,7 +1215,7 @@ module ai_bm25_rank
             give back _bm25_text_from_bytes(bm25_csd_out)
         end
         set bm25_csd_bytes to _bm25_bytes_from_text(value)
-        set bm25_csd_n to length(bm25_csd_bytes)
+        set bm25_csd_n to text.length(bm25_csd_bytes)
         set bm25_csd_out to []
         set bm25_csd_in_delim to no
         set bm25_csd_i to 0
@@ -942,7 +1240,7 @@ module ai_bm25_rank
 
     set _bm25_split_delimiter_signature to to(value)
         set bm25_sds_bytes to _bm25_bytes_from_text(value)
-        set bm25_sds_n to length(bm25_sds_bytes)
+        set bm25_sds_n to text.length(bm25_sds_bytes)
         set bm25_sds_out to []
         set bm25_sds_i to 0
         while bm25_sds_i < bm25_sds_n
@@ -971,13 +1269,42 @@ module ai_bm25_rank
     end
 
     set _bm25_has_content to to(token)
+        if not is_text(token) then
+            _bm25_fail("text must be valid UTF-8")
+        end
         set bm25_hc_bytes to _bm25_bytes_from_text(token)
-        set bm25_hc_n to length(bm25_hc_bytes)
+        set bm25_hc_n to text.length(bm25_hc_bytes)
+        // Pure-ASCII tokens can be classified directly from bytes without
+        // UTF-8 scalar decoding.
+        set bm25_hc_fast_i to 0
+        while bm25_hc_fast_i < bm25_hc_n
+            set bm25_hc_fast_b to bm25_hc_bytes[bm25_hc_fast_i]
+            if bm25_hc_fast_b >= 128 then
+                break
+            end
+            if (bm25_hc_fast_b >= 48 and bm25_hc_fast_b <= 57) or (bm25_hc_fast_b >= 65 and bm25_hc_fast_b <= 90) or (bm25_hc_fast_b >= 97 and bm25_hc_fast_b <= 122) then
+                give back yes
+            end
+            set bm25_hc_fast_i to bm25_hc_fast_i + 1
+        end
+        if bm25_hc_fast_i is bm25_hc_n then
+            give back no
+        end
         set bm25_hc_i to 0
+        set bm25_hc_last_cp to -1
+        set bm25_hc_last_yes to no
         while bm25_hc_i < bm25_hc_n
             set bm25_hc_cp to _bm25_utf8_cp_at(bm25_hc_bytes, bm25_hc_i)
-            if _bm25_is_letter_cp(bm25_hc_cp) or _bm25_is_number_cp(bm25_hc_cp) then
-                give back yes
+            if bm25_hc_cp is bm25_hc_last_cp then
+                if bm25_hc_last_yes then
+                    give back yes
+                end
+            else
+                set bm25_hc_last_yes to _bm25_is_letter_cp(bm25_hc_cp) or _bm25_is_number_cp(bm25_hc_cp)
+                set bm25_hc_last_cp to bm25_hc_cp
+                if bm25_hc_last_yes then
+                    give back yes
+                end
             end
             set bm25_hc_i to bm25_hc_i + _bm25_utf8_width(bm25_hc_bytes[bm25_hc_i])
         end
@@ -985,8 +1312,11 @@ module ai_bm25_rank
     end
 
     set _bm25_text_is_number to to(token)
+        if not is_text(token) then
+            _bm25_fail("text must be valid UTF-8")
+        end
         set bm25_tin_bytes to _bm25_bytes_from_text(token)
-        set bm25_tin_n to length(bm25_tin_bytes)
+        set bm25_tin_n to text.length(bm25_tin_bytes)
         set bm25_tin_i to 0
         set bm25_tin_seen to no
         while bm25_tin_i < bm25_tin_n
@@ -1002,7 +1332,7 @@ module ai_bm25_rank
 
     set _bm25_text_contains_mark to to(value)
         set bm25_tcm_bytes to _bm25_bytes_from_text(value)
-        set bm25_tcm_n to length(bm25_tcm_bytes)
+        set bm25_tcm_n to text.length(bm25_tcm_bytes)
         set bm25_tcm_i to 0
         while bm25_tcm_i < bm25_tcm_n
             set bm25_tcm_cp to _bm25_utf8_cp_at(bm25_tcm_bytes, bm25_tcm_i)
@@ -1016,7 +1346,7 @@ module ai_bm25_rank
 
     set _bm25_text_contains_hangul_indic to to(value)
         set bm25_tch_bytes to _bm25_bytes_from_text(value)
-        set bm25_tch_n to length(bm25_tch_bytes)
+        set bm25_tch_n to text.length(bm25_tch_bytes)
         set bm25_tch_i to 0
         while bm25_tch_i < bm25_tch_n
             set bm25_tch_cp to _bm25_utf8_cp_at(bm25_tch_bytes, bm25_tch_i)
@@ -1036,7 +1366,7 @@ module ai_bm25_rank
             give back no
         end
         set bm25_fno_ok_bytes to _bm25_bytes_from_text(name)
-        set bm25_fno_ok_n to length(bm25_fno_ok_bytes)
+        set bm25_fno_ok_n to text.length(bm25_fno_ok_bytes)
         if bm25_fno_ok_n is 0 then
             give back no
         end
@@ -1061,7 +1391,7 @@ module ai_bm25_rank
 
     set _bm25_stop_token_may_expand to to(raw_token)
         set bm25_stme_bytes to _bm25_bytes_from_text(raw_token)
-        set bm25_stme_n to length(bm25_stme_bytes)
+        set bm25_stme_n to text.length(bm25_stme_bytes)
         set bm25_stme_i to 0
         while bm25_stme_i < bm25_stme_n
             set bm25_stme_b0 to bm25_stme_bytes[bm25_stme_i]
@@ -1094,7 +1424,7 @@ module ai_bm25_rank
         set bm25_cf_last_bytes to []
         set bm25_cf_last_chars to 0
         set bm25_cf_i to 0
-        set bm25_cf_n to length(bm25_cf_bytes)
+        set bm25_cf_n to text.length(bm25_cf_bytes)
         while bm25_cf_i < bm25_cf_n
             set bm25_cf_b0 to bm25_cf_bytes[bm25_cf_i]
             set bm25_cf_cp to 0
@@ -1223,7 +1553,7 @@ module ai_bm25_rank
     // of the host's Unicode database version.
     set _bm25_lowercase_codepoint to to(cp)
         set bm25_lcp_lo to 0
-        set bm25_lcp_hi to length(BM25_LOWERCASE_MAPS)
+        set bm25_lcp_hi to text.length(BM25_LOWERCASE_MAPS)
         while bm25_lcp_lo < bm25_lcp_hi
             set bm25_lcp_mid to math.floor((bm25_lcp_lo + bm25_lcp_hi) / 2)
             set bm25_lcp_entry to BM25_LOWERCASE_MAPS[bm25_lcp_mid]
@@ -1244,13 +1574,13 @@ module ai_bm25_rank
     // sigma (Σ/ς -> σ), sharp-s (ẞ/ß -> ss), and other full case-fold
     // expansions, so case-equivalent tokens converge to one lookup key.
     // Case-fold validated pure-ASCII UTF-8 bytes using the pinned ASCII
-    // mapping; callers already proved that length(bts) equals length(value).
+    // mapping; callers already proved that text.length(bts) equals text.length(value).
     set _bm25_lowercase_ascii to to(value, bts)
         // Callers have already explicitly proven every byte in bts < 128.
         set bm25_lta_out to []
         set bm25_lta_changed to no
         set bm25_lta_i to 0
-        set bm25_lta_n to length(bts)
+        set bm25_lta_n to text.length(bts)
         while bm25_lta_i < bm25_lta_n
             set bm25_lta_b to bts[bm25_lta_i]
             if bm25_lta_b >= 65 and bm25_lta_b <= 90 then
@@ -1268,13 +1598,18 @@ module ai_bm25_rank
     end
 
     set _bm25_lowercase_text to to(value)
+        if not is_text(value) then
+            _bm25_fail("text must be valid UTF-8")
+        end
         set bm25_lt_bytes to _bm25_bytes_from_text(value)
-        if _bm25_bytes_are_ascii(bm25_lt_bytes) then
-            give back _bm25_lowercase_ascii(value, bm25_lt_bytes)
+        if text.length(bm25_lt_bytes) is _bm25_safe_length(value) then
+            give back _bm25_validated_post_text(_bm25_lowercase_ascii(value, bm25_lt_bytes))
         end
         set bm25_lt_out to []
         set bm25_lt_i to 0
-        set bm25_lt_n to length(bm25_lt_bytes)
+        set bm25_lt_n to text.length(bm25_lt_bytes)
+        set bm25_lt_last_cp to -1
+        set bm25_lt_last_mapped to nothing
         while bm25_lt_i < bm25_lt_n
             set bm25_lt_b0 to bm25_lt_bytes[bm25_lt_i]
             set bm25_lt_cp to 0
@@ -1346,7 +1681,13 @@ module ai_bm25_rank
                     append("bm25_lt_out", bm25_lt_cp)
                 end
             else
-                set bm25_lt_mapped to _bm25_lowercase_codepoint(bm25_lt_cp)
+                if bm25_lt_cp is bm25_lt_last_cp then
+                    set bm25_lt_mapped to bm25_lt_last_mapped
+                else
+                    set bm25_lt_mapped to _bm25_lowercase_codepoint(bm25_lt_cp)
+                    set bm25_lt_last_cp to bm25_lt_cp
+                    set bm25_lt_last_mapped to bm25_lt_mapped
+                end
                 if bm25_lt_mapped is nothing then
                     set bm25_lt_out to _bm25_utf8_append(bm25_lt_out, bm25_lt_cp)
                 else
@@ -3022,7 +3363,7 @@ module ai_bm25_rank
             _bm25_fail("text must be valid UTF-8")
         end
         set bm25_ccp_bytes to _bm25_bytes_from_text(ch)
-        set bm25_ccp_n to length(bm25_ccp_bytes)
+        set bm25_ccp_n to text.length(bm25_ccp_bytes)
         if bm25_ccp_n < 1 or bm25_ccp_n > 4 then
             _bm25_fail("text must be valid UTF-8")
         end
@@ -3040,7 +3381,7 @@ module ai_bm25_rank
     // normalization work budget.
     set _bm25_sorted_int_pos to to(values, target)
         set bm25_sip_lo to 0
-        set bm25_sip_hi to length(values)
+        set bm25_sip_hi to text.length(values)
         while bm25_sip_lo < bm25_sip_hi
             set bm25_sip_mid to math.floor((bm25_sip_lo + bm25_sip_hi) / 2)
             set bm25_sip_midv to values[bm25_sip_mid]
@@ -3058,7 +3399,7 @@ module ai_bm25_rank
 
     set _bm25_sorted_key_pos to to(keys, cp)
         set bm25_skp_lo to 0
-        set bm25_skp_hi to length(keys)
+        set bm25_skp_hi to text.length(keys)
         while bm25_skp_lo < bm25_skp_hi
             set bm25_skp_mid to math.floor((bm25_skp_lo + bm25_skp_hi) / 2)
             set bm25_skp_midcp to _bm25_char_codepoint(text.slice(keys, bm25_skp_mid, 1))
@@ -3101,7 +3442,7 @@ module ai_bm25_rank
     // fixed 0..255 sweep caps work at 256 probes per run regardless of the
     // class distribution.
     set _bm25_sort_unique_classes to to(classes)
-        if length(classes) < 2 then
+        if text.length(classes) < 2 then
             give back classes
         end
         set bm25_suc_present to collections.defaultdict(no)
@@ -3134,7 +3475,7 @@ module ai_bm25_rank
             end
             set bm25_sm_class to bm25_sm_cached_class
             if bm25_sm_class is 0 then
-                if length(bm25_sm_classes) > 0 then
+                if text.length(bm25_sm_classes) > 0 then
                     set bm25_sm_sorted_classes to _bm25_sort_unique_classes(bm25_sm_classes)
                     for each bm25_sm_c in bm25_sm_sorted_classes
                         for each bm25_sm_item in collections.get(bm25_sm_buckets, to_text(bm25_sm_c)).value
@@ -3158,7 +3499,7 @@ module ai_bm25_rank
                 set bm25_sm_buckets to collections.put(bm25_sm_buckets, bm25_sm_key, bm25_sm_bucket)
             end
         end
-        if length(bm25_sm_classes) > 0 then
+        if text.length(bm25_sm_classes) > 0 then
             set bm25_sm_sorted_classes to _bm25_sort_unique_classes(bm25_sm_classes)
             for each bm25_sm_c in bm25_sm_sorted_classes
                 for each bm25_sm_item in collections.get(bm25_sm_buckets, to_text(bm25_sm_c)).value
@@ -3176,7 +3517,7 @@ module ai_bm25_rank
     set _bm25_compose_hangul to to(s)
         // Algorithmic Hangul syllable composition (L V [T] and LV + T) for
         // canonical equivalence with precomposed syllables.
-        set n to length(s)
+        set n to _bm25_safe_length(s)
         if n < 2 then
             give back s
         end
@@ -3252,7 +3593,7 @@ module ai_bm25_rank
         set bm25_dc_cp_cache to collections.defaultdict(nothing)
         set bm25_dc_cache_size to 0
         set bm25_dc_i to 0
-        set bm25_dc_n to length(value)
+        set bm25_dc_n to _bm25_safe_length(value)
         while bm25_dc_i < bm25_dc_n
             set bm25_dc_ch to text.slice(value, bm25_dc_i, 1)
             set bm25_dc_cached_cp to collections.get(bm25_dc_cp_cache, "k:" + bm25_dc_ch).value
@@ -3302,7 +3643,7 @@ module ai_bm25_rank
                     end
                 end
             end
-            if length(bm25_dc_out) > BM25_MAX_DECOMPOSED_CHARS then
+            if text.length(bm25_dc_out) > BM25_MAX_DECOMPOSED_CHARS then
                 _bm25_fail("normalized text must contain at most " + to_text(BM25_MAX_DECOMPOSED_CHARS) + " characters")
             end
             set bm25_dc_i to bm25_dc_i + 1
@@ -3316,7 +3657,7 @@ module ai_bm25_rank
             give back value
         end
         set bm25_cc_value to _bm25_decompose_chars(value)
-        set bm25_cc_n to length(bm25_cc_value)
+        set bm25_cc_n to _bm25_safe_length(bm25_cc_value)
         if bm25_cc_n < 2 then
             give back bm25_cc_value
         end
@@ -3412,7 +3753,7 @@ module ai_bm25_rank
                             set bm25_cc_blocked to yes
                         end
                         if not bm25_cc_blocked then
-                            set bm25_cc_pair_key to "k:" + to_text(length(bm25_cc_base)) + ":" + bm25_cc_base + bm25_cc_mark
+                            set bm25_cc_pair_key to "k:" + to_text(_bm25_safe_length(bm25_cc_base)) + ":" + bm25_cc_base + bm25_cc_mark
                             set bm25_cc_joined to collections.get(bm25_cc_pair_cache, bm25_cc_pair_key).value
                             if bm25_cc_joined is nothing then
                                 set bm25_cc_joined to _bm25_compose_latin(bm25_cc_base, bm25_cc_mark)
@@ -3453,7 +3794,7 @@ module ai_bm25_rank
         set bm25_cc_seq_starter to nothing
         set bm25_cc_seq_tail to []
         set bm25_cc_seq_last_cc to 0
-        set bm25_cc_seq_n to length(bm25_cc_joined)
+        set bm25_cc_seq_n to _bm25_safe_length(bm25_cc_joined)
         set bm25_cc_seq_i to 0
         while bm25_cc_seq_i < bm25_cc_seq_n
             set bm25_cc_seq_ch to text.slice(bm25_cc_joined, bm25_cc_seq_i, 1)
@@ -3468,7 +3809,7 @@ module ai_bm25_rank
             end
             set bm25_cc_seq_consumed to no
             if bm25_cc_seq_blocked is no and bm25_cc_seq_starter is not nothing then
-                set bm25_cc_seq_pair_key to "k:" + to_text(length(bm25_cc_seq_starter)) + ":" + bm25_cc_seq_starter + bm25_cc_seq_ch
+                set bm25_cc_seq_pair_key to "k:" + to_text(_bm25_safe_length(bm25_cc_seq_starter)) + ":" + bm25_cc_seq_starter + bm25_cc_seq_ch
                 set bm25_cc_seq_comp to collections.get(bm25_cc_pair_cache, bm25_cc_seq_pair_key).value
                 if bm25_cc_seq_comp is nothing then
                     set bm25_cc_seq_comp to _bm25_compose_pair(bm25_cc_seq_starter, bm25_cc_seq_ch)
@@ -3513,11 +3854,87 @@ module ai_bm25_rank
         give back bm25_cc_joined
     end
 
+    // Fast path for tokens whose NFKC/case-fold/canonical normalization is
+    // provably an identity: pure ASCII without uppercase (when lowercasing),
+    // CJK unified ideographs, and precomposed lowercase Latin-1 letters.
+    // Any other scalar routes through the full pinned Unicode pipeline.
+    set _bm25_try_simple_normalize to to(raw, lower)
+        set bm25_tsn_bytes to _bm25_bytes_from_text(raw)
+        set bm25_tsn_n to text.length(bm25_tsn_bytes)
+        set bm25_tsn_chars to _bm25_safe_length(raw)
+        if bm25_tsn_n is 0 then
+            if bm25_tsn_chars is not 0 then
+                _bm25_fail("text must be valid UTF-8")
+            end
+            give back {done: yes, value: ""}
+        end
+        if bm25_tsn_n is bm25_tsn_chars then
+            // Valid UTF-8 byte count equal to scalar count proves pure ASCII.
+            set bm25_tsn_i to 0
+            while bm25_tsn_i < bm25_tsn_n
+                set bm25_tsn_b to bm25_tsn_bytes[bm25_tsn_i]
+                if lower and bm25_tsn_b >= 65 and bm25_tsn_b <= 90 then
+                    give back {done: no, value: ""}
+                end
+                set bm25_tsn_i to bm25_tsn_i + 1
+            end
+            set bm25_tsn_first_b to bm25_tsn_bytes[0]
+            set bm25_tsn_last_b to bm25_tsn_bytes[bm25_tsn_n - 1]
+            if bm25_tsn_first_b is 32 or (bm25_tsn_first_b >= 9 and bm25_tsn_first_b <= 13) then
+                give back {done: no, value: ""}
+            end
+            if bm25_tsn_last_b is 32 or (bm25_tsn_last_b >= 9 and bm25_tsn_last_b <= 13) then
+                give back {done: no, value: ""}
+            end
+            if bm25_tsn_chars > BM25_MAX_NORMALIZED_TOKEN_CHARS then
+                _bm25_fail("normalized text must contain at most " + to_text(BM25_MAX_NORMALIZED_TOKEN_CHARS) + " characters")
+            end
+            give back {done: yes, value: raw}
+        end
+        set bm25_tsn_i to 0
+        set bm25_tsn_count to 0
+        set bm25_tsn_first to -1
+        set bm25_tsn_last to -1
+        while bm25_tsn_i < bm25_tsn_n
+            set bm25_tsn_cp to _bm25_utf8_cp_at(bm25_tsn_bytes, bm25_tsn_i)
+            set bm25_tsn_w to _bm25_utf8_width(bm25_tsn_bytes[bm25_tsn_i])
+            if bm25_tsn_count is 0 then
+                set bm25_tsn_first to bm25_tsn_cp
+            end
+            set bm25_tsn_last to bm25_tsn_cp
+            if bm25_tsn_cp < 128 then
+                if lower and bm25_tsn_cp >= 65 and bm25_tsn_cp <= 90 then
+                    give back {done: no, value: ""}
+                end
+            else if (bm25_tsn_cp >= 13312 and bm25_tsn_cp <= 40959) or (bm25_tsn_cp >= 224 and bm25_tsn_cp <= 246) or (bm25_tsn_cp >= 248 and bm25_tsn_cp <= 255) then
+                // Stable scalar.
+            else
+                give back {done: no, value: ""}
+            end
+            set bm25_tsn_i to bm25_tsn_i + bm25_tsn_w
+            set bm25_tsn_count to bm25_tsn_count + 1
+        end
+        if bm25_tsn_count is not bm25_tsn_chars then
+            _bm25_fail("text must be valid UTF-8")
+        end
+        if _bm25_is_whitespace_cp(bm25_tsn_first) or _bm25_is_whitespace_cp(bm25_tsn_last) then
+            give back {done: no, value: ""}
+        end
+        if bm25_tsn_chars > BM25_MAX_NORMALIZED_TOKEN_CHARS then
+            _bm25_fail("normalized text must contain at most " + to_text(BM25_MAX_NORMALIZED_TOKEN_CHARS) + " characters")
+        end
+        give back {done: yes, value: raw}
+    end
+
     // Explicit normalization policy: tokens are trimmed, full NFKC
     // compatibility-folded from the pinned Unicode table, lowercased when
     // requested, then canonically composed through the NFD/compose tables.
     // The same policy applies to queries, documents, lists and stopwords.
     set _bm25_normalize_token to to(raw, lower)
+        set bm25_nt_fast to _bm25_try_simple_normalize(raw, lower)
+        if bm25_nt_fast.done then
+            give back bm25_nt_fast.value
+        end
         set bm25_nt_value to _bm25_safe_trim(raw)
         if bm25_nt_value is "" then
             // A whitespace-only raw token still validates as UTF-8 before
@@ -3537,11 +3954,16 @@ module ai_bm25_rank
         // compatibility decoder, which validates UTF-8 while folding.
         if _bm25_text_is_ascii(bm25_nt_value) then
             // Callers validate the complete input before normalization runs;
-            // this path stays fast for large pure-ASCII list corpora.
+            // this path stays fast for large pure-ASCII list corpora, but it
+            // still enforces the same post-fold cap and post-text validation.
+            set bm25_nt_ascii to bm25_nt_value
             if lower then
-                give back _bm25_safe_lowercase(bm25_nt_value)
+                set bm25_nt_ascii to _bm25_safe_lowercase(bm25_nt_ascii)
             end
-            give back bm25_nt_value
+            if _bm25_safe_length(bm25_nt_ascii) > BM25_MAX_NORMALIZED_TOKEN_CHARS then
+                _bm25_fail("normalized text must contain at most " + to_text(BM25_MAX_NORMALIZED_TOKEN_CHARS) + " characters")
+            end
+            give back _bm25_validated_post_text(bm25_nt_ascii)
         end
         set bm25_nt_value to _bm25_compat_fold(bm25_nt_value)
         if lower then
@@ -3561,7 +3983,7 @@ module ai_bm25_rank
 
     set _bm25_lowercase to to(options)
         set bm25_lc_values to _bm25_option_values(options, ["lowercase", "lower"])
-        if length(bm25_lc_values) is 0 then
+        if text.length(bm25_lc_values) is 0 then
             give back yes
         end
         for each bm25_lc_value in bm25_lc_values
@@ -3572,7 +3994,7 @@ module ai_bm25_rank
 
     set _bm25_keep_numbers to to(options)
         set bm25_kn_values to _bm25_option_values(options, ["keep_numbers", "keep_numeric"])
-        if length(bm25_kn_values) is 0 then
+        if text.length(bm25_kn_values) is 0 then
             give back yes
         end
         for each bm25_kn_value in bm25_kn_values
@@ -3583,7 +4005,7 @@ module ai_bm25_rank
 
     set _bm25_min_length to to(options)
         set bm25_ml_values to _bm25_option_values(options, ["min_length", "min_len"])
-        if length(bm25_ml_values) is 0 then
+        if text.length(bm25_ml_values) is 0 then
             give back 1
         end
         for each bm25_ml_candidate in bm25_ml_values
@@ -3609,36 +4031,106 @@ module ai_bm25_rank
         give back bm25_ml_values[0]
     end
 
+    set _bm25_split_commas to to(value)
+        if not is_text(value) then
+            _bm25_fail("stopwords must be text or a list of text")
+        end
+        set bm25_scm_bytes to _bm25_bytes_from_text(value)
+        set bm25_scm_n to text.length(bm25_scm_bytes)
+        set bm25_scm_out to []
+        set bm25_scm_cur to []
+        set bm25_scm_i to 0
+        while bm25_scm_i < bm25_scm_n
+            set bm25_scm_b to bm25_scm_bytes[bm25_scm_i]
+            if bm25_scm_b is 44 then
+                append("bm25_scm_out", _bm25_text_from_bytes(bm25_scm_cur))
+                set bm25_scm_cur to []
+                if text.length(bm25_scm_out) >= BM25_MAX_STOPWORDS then
+                    _bm25_fail("stopwords must contain at most " + to_text(BM25_MAX_STOPWORDS) + " terms")
+                end
+            else
+                append("bm25_scm_cur", bm25_scm_b)
+            end
+            set bm25_scm_i to bm25_scm_i + 1
+        end
+        append("bm25_scm_out", _bm25_text_from_bytes(bm25_scm_cur))
+        if text.length(bm25_scm_out) > BM25_MAX_STOPWORDS then
+            _bm25_fail("stopwords must contain at most " + to_text(BM25_MAX_STOPWORDS) + " terms")
+        end
+        give back bm25_scm_out
+    end
+
+    set _bm25_count_ascii_spaces to to(value)
+        if not is_text(value) then
+            _bm25_fail("text must be valid UTF-8")
+        end
+        set bm25_cas_bytes to _bm25_bytes_from_text(value)
+        set bm25_cas_count to 0
+        for each bm25_cas_byte in bm25_cas_bytes
+            if bm25_cas_byte is 32 then
+                set bm25_cas_count to bm25_cas_count + 1
+            end
+        end
+        give back bm25_cas_count
+    end
+
+    set _bm25_count_ascii_tokens to to(value)
+        if not is_text(value) then
+            _bm25_fail("text must be valid UTF-8")
+        end
+        set bm25_cat_bytes to _bm25_bytes_from_text(value)
+        set bm25_cat_count to 0
+        set bm25_cat_in_token to no
+        for each bm25_cat_b in bm25_cat_bytes
+            if (bm25_cat_b >= 48 and bm25_cat_b <= 57) or (bm25_cat_b >= 65 and bm25_cat_b <= 90) or (bm25_cat_b >= 97 and bm25_cat_b <= 122) then
+                if bm25_cat_in_token is no then
+                    set bm25_cat_count to bm25_cat_count + 1
+                    set bm25_cat_in_token to yes
+                end
+            else
+                set bm25_cat_in_token to no
+            end
+        end
+        give back bm25_cat_count
+    end
+
+    set _bm25_text_contains_nul to to(value)
+        if not is_text(value) then
+            _bm25_fail("text must be valid UTF-8")
+        end
+        set bm25_tcn_bytes to _bm25_bytes_from_text(value)
+        for each bm25_tcn_byte in bm25_tcn_bytes
+            if bm25_tcn_byte is 0 then
+                give back yes
+            end
+        end
+        give back no
+    end
+
     set _bm25_stopwords_preflight to to(bm25_sw_raw, budget, lower)
         set bm25_sw_base_raw to budget.raw_chars
         set bm25_sw_base_norm to budget.norm_chars
         if is_text(bm25_sw_raw) then
             _bm25_guard_chars(bm25_sw_raw, "stopwords")
-            if text.count(bm25_sw_raw, ",") + 1 > BM25_MAX_STOPWORDS then
-                _bm25_fail("stopwords must contain at most " + to_text(BM25_MAX_STOPWORDS) + " terms")
-            end
-            set bm25_sw_raw to text.split(bm25_sw_raw, ",")
+            set bm25_sw_raw to _bm25_split_commas(bm25_sw_raw)
         end
         if not is_list(bm25_sw_raw) then
             _bm25_fail("stopwords must be text or a list of text")
         end
-        if length(bm25_sw_raw) > BM25_MAX_STOPWORDS then
+        set bm25_sw_snapshot_n to _bm25_checked_list_length(bm25_sw_raw, "stopwords must be text or a list of text")
+        if bm25_sw_snapshot_n > BM25_MAX_STOPWORDS then
             _bm25_fail("stopwords must contain at most " + to_text(BM25_MAX_STOPWORDS) + " terms")
         end
         // Snapshot the mutable list container once so validation and later
         // use observe the same entries even under concurrent host mutation.
         set bm25_sw_snapshot to []
-        set bm25_sw_snapshot_n to length(bm25_sw_raw)
-        if bm25_sw_snapshot_n > BM25_MAX_STOPWORDS then
-            _bm25_fail("stopwords must contain at most " + to_text(BM25_MAX_STOPWORDS) + " terms")
-        end
         set bm25_sw_snapshot_i to 0
         // Recheck bounds on every access and convert a racing host shrink
         // into a controlled fail-closed error instead of an uncontrolled
         // out-of-range exception.
         try
             while bm25_sw_snapshot_i < bm25_sw_snapshot_n
-                if bm25_sw_snapshot_i >= length(bm25_sw_raw) then
+                if bm25_sw_snapshot_i >= _bm25_safe_list_length(bm25_sw_raw, "stopwords must be text or a list of text") then
                     _bm25_fail("stopwords list changed during snapshot")
                 end
                 append("bm25_sw_snapshot", bm25_sw_raw[bm25_sw_snapshot_i])
@@ -3658,7 +4150,7 @@ module ai_bm25_rank
             end
             _bm25_guard_token_chars(bm25_sw_pre_item, "stopwords")
             _bm25_validate_utf8(bm25_sw_pre_item)
-            set bm25_sw_pre_chars to bm25_sw_pre_chars + length(bm25_sw_pre_item)
+            set bm25_sw_pre_chars to bm25_sw_pre_chars + _bm25_safe_length(bm25_sw_pre_item)
             if bm25_sw_base_raw + bm25_sw_pre_chars > BM25_MAX_INPUT_CHARS then
                 _bm25_fail("stopwords must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
             end
@@ -3684,10 +4176,18 @@ module ai_bm25_rank
     set _bm25_stopwords_process to to(preflight, lower, bm25_sw_base_chars)
         set bm25_sw_out to []
         set bm25_sw_added_chars to 0
+        set bm25_sw_last_raw to nothing
+        set bm25_sw_last_word to nothing
         for each bm25_sw_item in preflight.items
-            set bm25_sw_word to _bm25_normalize_token(bm25_sw_item, lower)
+            if bm25_sw_last_raw is not nothing and bm25_sw_item is bm25_sw_last_raw then
+                set bm25_sw_word to bm25_sw_last_word
+            else
+                set bm25_sw_word to _bm25_normalize_token(bm25_sw_item, lower)
+                set bm25_sw_last_raw to bm25_sw_item
+                set bm25_sw_last_word to bm25_sw_word
+            end
             _bm25_guard_normalized_token_chars(bm25_sw_word, "stopwords")
-            set bm25_sw_added_chars to bm25_sw_added_chars + length(bm25_sw_word)
+            set bm25_sw_added_chars to bm25_sw_added_chars + _bm25_safe_length(bm25_sw_word)
             if bm25_sw_base_chars + bm25_sw_added_chars > BM25_MAX_INPUT_CHARS then
                 _bm25_fail("stopwords must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
             end
@@ -3700,7 +4200,7 @@ module ai_bm25_rank
                 set bm25_sw_parts to [bm25_sw_word]
                 if _bm25_has_split_delimiter(bm25_sw_word) then
                     set bm25_sw_split to _bm25_split_tokens(bm25_sw_word)
-                    if length(bm25_sw_split) > 0 then
+                    if text.length(bm25_sw_split) > 0 then
                         set bm25_sw_parts to bm25_sw_split
                     end
                 end
@@ -3709,7 +4209,7 @@ module ai_bm25_rank
                     set bm25_sw_has_content to _bm25_has_content(bm25_sw_part)
                     if bm25_sw_has_content then
                         append("bm25_sw_out", bm25_sw_part)
-                        if length(bm25_sw_out) > BM25_MAX_STOPWORDS then
+                        if text.length(bm25_sw_out) > BM25_MAX_STOPWORDS then
                             _bm25_fail("stopwords must contain at most " + to_text(BM25_MAX_STOPWORDS) + " terms")
                         end
                     end
@@ -3734,7 +4234,7 @@ module ai_bm25_rank
                 append("bm25_sw_candidates", bm25_sw_candidate)
             end
         end
-        if length(bm25_sw_candidates) is 0 then
+        if text.length(bm25_sw_candidates) is 0 then
             give back []
         end
         // Validate every present alias fully before selecting the canonical one,
@@ -3775,24 +4275,14 @@ module ai_bm25_rank
     end
 
     set _bm25_guard_text_token_count to to(value, label)
-        if _bm25_text_is_ascii(value) then
-            // Pure-ASCII byte scan: count maximal alphanumeric runs without
-            // host regex or extra full-string allocation.
-            set bm25_gtt_bytes to _bm25_bytes_from_text(value)
-            set bm25_gtt_ascii_count to 0
-            set bm25_gtt_in_token to no
-            for each bm25_gtt_b in bm25_gtt_bytes
-                if (bm25_gtt_b >= 48 and bm25_gtt_b <= 57) or (bm25_gtt_b >= 65 and bm25_gtt_b <= 90) or (bm25_gtt_b >= 97 and bm25_gtt_b <= 122) then
-                    if bm25_gtt_in_token is no then
-                        set bm25_gtt_ascii_count to bm25_gtt_ascii_count + 1
-                        if bm25_gtt_ascii_count > BM25_MAX_TOKENS then
-                            _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
-                        end
-                        set bm25_gtt_in_token to yes
-                    end
-                else
-                    set bm25_gtt_in_token to no
-                end
+        set bm25_gtt_bytes to _bm25_bytes_from_text(value)
+        if text.length(bm25_gtt_bytes) is _bm25_safe_length(value) then
+            if text.length(bm25_gtt_bytes) is 0 then
+                give back 0
+            end
+            set bm25_gtt_ascii_count to _bm25_count_ascii_tokens(value)
+            if bm25_gtt_ascii_count > BM25_MAX_TOKENS then
+                _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
             end
             give back bm25_gtt_ascii_count
         end
@@ -3800,7 +4290,7 @@ module ai_bm25_rank
         if bm25_gtt_norm is "" then
             give back 0
         end
-        set bm25_gtt_count to text.count(bm25_gtt_norm, " ") + 1
+        set bm25_gtt_count to _bm25_count_ascii_spaces(bm25_gtt_norm) + 1
         if bm25_gtt_count > BM25_MAX_TOKENS then
             _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
         end
@@ -3813,28 +4303,23 @@ module ai_bm25_rank
             _bm25_validate_utf8(value)
             _bm25_guard_text_token_count(value, label)
             set bm25_rt_split to _bm25_split_tokens(value)
-            if length(bm25_rt_split) > BM25_MAX_TOKENS then
+            if text.length(bm25_rt_split) > BM25_MAX_TOKENS then
                 _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
             end
             give back bm25_rt_split
         end
         if is_list(value) then
-            if length(value) > BM25_MAX_TOKENS then
-                _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
-            end
-            // Snapshot the mutable list container once so validation and
-            // normalization cannot observe a concurrently changed list. Capture
-            // the initial length before copying so concurrent growth cannot
-            // outrun the checks above or shrink out of range.
-            set bm25_rt_snapshot to []
-            set bm25_rt_snapshot_n to length(value)
+            set bm25_rt_snapshot_n to _bm25_checked_list_length(value, label + " must be text or a list of text tokens")
             if bm25_rt_snapshot_n > BM25_MAX_TOKENS then
                 _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
             end
+            // Snapshot the mutable list container once so validation and
+            // normalization cannot observe a concurrently changed list.
+            set bm25_rt_snapshot to []
             set bm25_rt_snapshot_i to 0
             try
                 while bm25_rt_snapshot_i < bm25_rt_snapshot_n
-                    if bm25_rt_snapshot_i >= length(value) then
+                    if bm25_rt_snapshot_i >= _bm25_safe_list_length(value, label + " must be text or a list of text tokens") then
                         _bm25_fail(label + " list changed during snapshot")
                     end
                     append("bm25_rt_snapshot", value[bm25_rt_snapshot_i])
@@ -3852,7 +4337,7 @@ module ai_bm25_rank
                 end
                 _bm25_guard_token_chars(bm25_rt_item, label + " token")
                 _bm25_validate_utf8(bm25_rt_item)
-                set bm25_rt_raw_chars to bm25_rt_raw_chars + length(bm25_rt_item)
+                set bm25_rt_raw_chars to bm25_rt_raw_chars + _bm25_safe_length(bm25_rt_item)
                 if bm25_rt_raw_chars > BM25_MAX_INPUT_CHARS then
                     _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
                 end
@@ -3862,7 +4347,7 @@ module ai_bm25_rank
             for each bm25_rt_item in bm25_rt_items
                 set bm25_rt_token to _bm25_safe_trim(bm25_rt_item)
                 _bm25_guard_token_chars(bm25_rt_token, label + " token")
-                set bm25_rt_chars to bm25_rt_chars + length(bm25_rt_token)
+                set bm25_rt_chars to bm25_rt_chars + _bm25_safe_length(bm25_rt_token)
                 if bm25_rt_chars > BM25_MAX_INPUT_CHARS then
                     _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
                 end
@@ -3880,21 +4365,24 @@ module ai_bm25_rank
     // moment the budget would be exceeded, so adversarial shared-prefix lists
     // cannot force superlinear byte scanning ahead of budget enforcement.
     set _bm25_sort_values_accounted to to(values, label, budget)
-        set bm25_svb_n to length(values)
+        set bm25_svb_n to text.length(values)
         set bm25_svb_limit to BM25_MAX_COMPARE_CHARS
         if budget is not nothing then
             set bm25_svb_limit to budget
         end
         if bm25_svb_n < 2 then
-            give back {values: values, used: 0}
+            set bm25_svb_small_lengths to []
+            for each bm25_svb_small_value in values
+                append("bm25_svb_small_lengths", text.length(_bm25_bytes_from_text(bm25_svb_small_value)))
+            end
+            give back {values: values, lengths: bm25_svb_small_lengths, used: 0}
         end
         set bm25_svb_src to []
         for each bm25_svb_value in values
-            set bm25_svb_key to _bm25_bytes_from_text(bm25_svb_value)
+            set bm25_svb_key_len to text.length(_bm25_bytes_from_text(bm25_svb_value))
             append("bm25_svb_src", {
                 text: bm25_svb_value,
-                key: bm25_svb_key,
-                key_len: length(bm25_svb_key)
+                key_len: bm25_svb_key_len
             })
         end
         set bm25_svb_used to 0
@@ -3924,7 +4412,7 @@ module ai_bm25_rank
                     if bm25_svb_used > bm25_svb_limit then
                         _bm25_fail(label + " requires more than " + to_text(bm25_svb_limit) + " byte comparisons")
                     end
-                    if _bm25_compare_bytes(bm25_svb_left.key, bm25_svb_right.key) <= 0 then
+                    if _bm25_compare_texts(bm25_svb_left.text, bm25_svb_right.text) <= 0 then
                         append("bm25_svb_dst", bm25_svb_left)
                         set bm25_svb_i to bm25_svb_i + 1
                     else
@@ -3946,10 +4434,12 @@ module ai_bm25_rank
             set bm25_svb_width to bm25_svb_width * 2
         end
         set bm25_svb_out to []
+        set bm25_svb_lengths to []
         for each bm25_svb_item in bm25_svb_src
             append("bm25_svb_out", bm25_svb_item.text)
+            append("bm25_svb_lengths", bm25_svb_item.key_len)
         end
-        give back {values: bm25_svb_out, used: bm25_svb_used}
+        give back {values: bm25_svb_out, lengths: bm25_svb_lengths, used: bm25_svb_used}
     end
 
     set _bm25_sort_values_budgeted to to(values, label, budget)
@@ -3960,24 +4450,67 @@ module ai_bm25_rank
         // Request-local sorting only: no shared mutable cache exists, so
         // interleaved calls cannot observe another request's stopword policy
         // and returned lists can never alias global state.
+        set bm25_su_count to text.length(values)
+        if bm25_su_count < 2 then
+            set bm25_su_small_out to []
+            for each bm25_su_small in values
+                append("bm25_su_small_out", bm25_su_small)
+            end
+            give back bm25_su_small_out
+        end
+        // When even the worst-case merge-sort and dedup byte-comparison
+        // charge is safely below the request ceiling, use the native ordering
+        // primitive (which is UTF-8 lexicographic) instead of an interpreter
+        // merge loop. Adversarial shared-prefix inputs whose bound can exceed
+        // the ceiling continue through the exact accounted merge sort below.
+        set bm25_su_max_chars to 0
+        for each bm25_su_bound_item in values
+            set bm25_su_item_chars to _bm25_safe_length(bm25_su_bound_item)
+            if bm25_su_item_chars > bm25_su_max_chars then
+                set bm25_su_max_chars to bm25_su_item_chars
+            end
+        end
+        set bm25_su_levels to 0
+        set bm25_su_span to 1
+        while bm25_su_span < bm25_su_count
+            set bm25_su_span to bm25_su_span * 2
+            set bm25_su_levels to bm25_su_levels + 1
+        end
+        set bm25_su_bound to bm25_su_count * (bm25_su_levels + 1) * (1 + bm25_su_max_chars * 4)
+        if bm25_su_bound <= BM25_MAX_COMPARE_CHARS then
+            set bm25_su_fast_sorted to sort(values)
+            set bm25_su_fast_out to []
+            set bm25_su_fast_prev to nothing
+            for each bm25_su_fast_item in bm25_su_fast_sorted
+                if bm25_su_fast_prev is nothing or bm25_su_fast_item is not bm25_su_fast_prev then
+                    append("bm25_su_fast_out", bm25_su_fast_item)
+                    set bm25_su_fast_prev to bm25_su_fast_item
+                end
+            end
+            give back bm25_su_fast_out
+        end
         set bm25_su_sort to _bm25_sort_values_accounted(values, "stopword sorting", nothing)
         set bm25_su_sorted to bm25_su_sort.values
         // Linear dedup compares adjacent equal-prefix strings; charge the
         // observed byte lengths against the SAME cumulative comparison budget
         // already consumed by the merge sort.
         set bm25_su_checks to bm25_su_sort.used
+        set bm25_su_lengths to bm25_su_sort.lengths
         set bm25_su_out to []
-        for each bm25_su_item in bm25_su_sorted
-            set bm25_su_len to length(bm25_su_out)
-            if bm25_su_len is 0 then
+        set bm25_su_prev to nothing
+        set bm25_su_prev_len to 0
+        set bm25_su_index to 0
+        while bm25_su_index < text.length(bm25_su_sorted)
+            set bm25_su_item to bm25_su_sorted[bm25_su_index]
+            set bm25_su_item_len to bm25_su_lengths[bm25_su_index]
+            if bm25_su_index is 0 then
                 append("bm25_su_out", bm25_su_item)
+                set bm25_su_prev to bm25_su_item
+                set bm25_su_prev_len to bm25_su_item_len
             else
-                set bm25_su_prev to bm25_su_out[bm25_su_len - 1]
-                set bm25_su_a_len to length(_bm25_bytes_from_text(bm25_su_prev))
-                set bm25_su_b_len to length(_bm25_bytes_from_text(bm25_su_item))
-                set bm25_su_min to bm25_su_a_len
-                if bm25_su_b_len < bm25_su_min then
-                    set bm25_su_min to bm25_su_b_len
+                set bm25_su_min to bm25_su_prev_len
+                if bm25_su_item_len < bm25_su_min then
+                    set bm25_su_min to bm25_su_item_len
                 end
                 set bm25_su_checks to bm25_su_checks + 1 + bm25_su_min
                 if bm25_su_checks > BM25_MAX_COMPARE_CHARS then
@@ -3986,7 +4519,10 @@ module ai_bm25_rank
                 if bm25_su_prev is not bm25_su_item then
                     append("bm25_su_out", bm25_su_item)
                 end
+                set bm25_su_prev to bm25_su_item
+                set bm25_su_prev_len to bm25_su_item_len
             end
+            set bm25_su_index to bm25_su_index + 1
         end
         give back bm25_su_out
     end
@@ -4037,7 +4573,7 @@ module ai_bm25_rank
         if prepared.stop_count is 0 then
             give back 0
         end
-        set bm25_srt_len to _bm25_normalized_byte_bound(length(raw_token))
+        set bm25_srt_len to _bm25_normalized_byte_bound(text.length(raw_token))
         set bm25_srt_cap to prepared.stop_max_len * checks
         if bm25_srt_cap < bm25_srt_len then
             set bm25_srt_len to bm25_srt_cap
@@ -4072,19 +4608,7 @@ module ai_bm25_rank
             give back 0
         end
         set bm25_ntw_bytes to _bm25_bytes_from_text(token)
-        set bm25_ntw_ascii to is_list(bm25_ntw_bytes)
-        if bm25_ntw_ascii then
-            set bm25_ntw_scan to 0
-            set bm25_ntw_scan_n to length(bm25_ntw_bytes)
-            while bm25_ntw_scan < bm25_ntw_scan_n
-                set bm25_ntw_scan_b to bm25_ntw_bytes[bm25_ntw_scan]
-                if bm25_ntw_scan_b < 0 or bm25_ntw_scan_b >= 128 then
-                    set bm25_ntw_ascii to no
-                    break
-                end
-                set bm25_ntw_scan to bm25_ntw_scan + 1
-            end
-        end
+        set bm25_ntw_ascii to text.length(bm25_ntw_bytes) is bm25_ntw_len
         set bm25_ntw_work to bm25_ntw_len * BM25_NORMALIZE_OPS_PER_CHAR
         if not bm25_ntw_ascii then
             _bm25_validate_utf8_list(bm25_ntw_bytes)
@@ -4251,7 +4775,10 @@ module ai_bm25_rank
         set bm25_p_min to _bm25_min_length(bm25_p_opts)
         set bm25_p_numbers to _bm25_keep_numbers(bm25_p_opts)
         set bm25_p_stopwords to _bm25_sorted_unique(_bm25_stopwords(bm25_p_opts, bm25_p_lower))
-        set bm25_p_stop_bytes to []
+        set bm25_p_stop_min_first to 0
+        set bm25_p_stop_max_first to 0
+        set bm25_p_stop_max_len to 0
+        set bm25_p_stop_count_seen to 0
         for each bm25_p_stopword in bm25_p_stopwords
             // Explicit empty guard: byte-range probes index [0] below, so the
             // prepared stopword set must never contain an empty string.
@@ -4259,26 +4786,15 @@ module ai_bm25_rank
                 _bm25_fail("stopwords must not contain empty terms")
             end
             set bm25_p_stop_bytes_item to _bm25_bytes_from_text(bm25_p_stopword)
-            if length(bm25_p_stop_bytes_item) is 0 then
+            set bm25_p_stop_len to text.length(bm25_p_stop_bytes_item)
+            if bm25_p_stop_len is 0 then
                 _bm25_fail("stopwords must not contain empty terms")
             end
-            append("bm25_p_stop_bytes", bm25_p_stop_bytes_item)
-        end
-        set bm25_p_stop_min_first to 0
-        set bm25_p_stop_max_first to 0
-        set bm25_p_stop_max_len to 0
-        if length(bm25_p_stop_bytes) > 0 then
-            if length(bm25_p_stop_bytes[0]) is 0 then
-                _bm25_fail("stopwords must not contain empty terms")
+            if bm25_p_stop_count_seen is 0 then
+                set bm25_p_stop_min_first to bm25_p_stop_bytes_item[0]
             end
-            if length(bm25_p_stop_bytes[length(bm25_p_stop_bytes) - 1]) is 0 then
-                _bm25_fail("stopwords must not contain empty terms")
-            end
-            set bm25_p_stop_min_first to bm25_p_stop_bytes[0][0]
-            set bm25_p_stop_max_first to bm25_p_stop_bytes[length(bm25_p_stop_bytes) - 1][0]
-        end
-        for each bm25_p_stopword_len in bm25_p_stop_bytes
-            set bm25_p_stop_len to length(bm25_p_stopword_len)
+            set bm25_p_stop_max_first to bm25_p_stop_bytes_item[0]
+            set bm25_p_stop_count_seen to bm25_p_stop_count_seen + 1
             if bm25_p_stop_len > bm25_p_stop_max_len then
                 set bm25_p_stop_max_len to bm25_p_stop_len
             end
@@ -4292,7 +4808,7 @@ module ai_bm25_rank
         // compatibility folding are always split by
         // _bm25_normalized_policy_terms regardless of this flag.
         set bm25_p_split_delimiters to no
-        if length(bm25_p_stopwords) > 0 or bm25_p_numbers is no or bm25_p_min is not 1 then
+        if text.length(bm25_p_stopwords) > 0 or bm25_p_numbers is no or bm25_p_min is not 1 then
             set bm25_p_split_delimiters to yes
         end
         give back {
@@ -4302,11 +4818,10 @@ module ai_bm25_rank
             keep_numbers: bm25_p_numbers,
             split_delimiters: bm25_p_split_delimiters,
             stopwords: bm25_p_stopwords,
-            stop_bytes: bm25_p_stop_bytes,
             stop_min_first: bm25_p_stop_min_first,
             stop_max_first: bm25_p_stop_max_first,
-            stop_count: length(bm25_p_stopwords),
-            stop_cost: _bm25_stop_lookup_cost(length(bm25_p_stopwords)),
+            stop_count: text.length(bm25_p_stopwords),
+            stop_cost: _bm25_stop_lookup_cost(text.length(bm25_p_stopwords)),
             stop_max_len: bm25_p_stop_max_len
         }
     end
@@ -4315,8 +4830,8 @@ module ai_bm25_rank
         // Exact allocation-free lexicographic byte comparison. Callers charge
         // 1 + min byte length before each call, so scanning each compared byte
         // once matches the budget with no hidden O(n log n) slice allocations.
-        set bm25_cb_a_len to length(a)
-        set bm25_cb_b_len to length(b)
+        set bm25_cb_a_len to text.length(a)
+        set bm25_cb_b_len to text.length(b)
         set bm25_cb_min to bm25_cb_a_len
         if bm25_cb_b_len < bm25_cb_min then
             set bm25_cb_min to bm25_cb_b_len
@@ -4342,15 +4857,61 @@ module ai_bm25_rank
         give back 0
     end
 
+    // Exact lexicographic ordering for Unicode text matching UTF-8 byte order
+    // (UTF-8 preserves scalar order). A bounded prefix binary search finds the
+    // first differing scalar with O(log n) host operations instead of scanning
+    // every shared-prefix byte in the interpreter.
+    set _bm25_compare_texts to to(a, b)
+        if a is b then
+            give back 0
+        end
+        set bm25_ct_a_len to _bm25_safe_length(a)
+        set bm25_ct_b_len to _bm25_safe_length(b)
+        set bm25_ct_min to bm25_ct_a_len
+        if bm25_ct_b_len < bm25_ct_min then
+            set bm25_ct_min to bm25_ct_b_len
+        end
+        if bm25_ct_min > 0 then
+            set bm25_ct_lo to 0
+            set bm25_ct_hi to bm25_ct_min
+            while bm25_ct_lo < bm25_ct_hi
+                set bm25_ct_mid to math.floor((bm25_ct_lo + bm25_ct_hi + 1) / 2)
+                if text.slice(a, 0, bm25_ct_mid) is text.slice(b, 0, bm25_ct_mid) then
+                    set bm25_ct_lo to bm25_ct_mid
+                else
+                    set bm25_ct_hi to bm25_ct_mid - 1
+                end
+            end
+            if bm25_ct_lo < bm25_ct_min then
+                set bm25_ct_ca to _bm25_bytes_from_text(text.slice(a, bm25_ct_lo, 1))
+                set bm25_ct_cb to _bm25_bytes_from_text(text.slice(b, bm25_ct_lo, 1))
+                set bm25_ct_cmp to _bm25_compare_bytes(bm25_ct_ca, bm25_ct_cb)
+                if bm25_ct_cmp < 0 then
+                    give back -1
+                end
+                if bm25_ct_cmp > 0 then
+                    give back 1
+                end
+            end
+        end
+        if bm25_ct_a_len < bm25_ct_b_len then
+            give back -1
+        end
+        if bm25_ct_a_len > bm25_ct_b_len then
+            give back 1
+        end
+        give back 0
+    end
+
     // Bounded O(log n) membership check over sorted unique stopwords using a
     // comparator/lexicographic byte search with no per-probe allocations.
     // Sorted-range early exits keep out-of-range tokens cheap.
-    set _bm25_sorted_contains to to(values, value_bytes, target, target_bytes)
-        set bm25_sc_hi to length(values)
+    set _bm25_sorted_contains to to(values, target)
+        set bm25_sc_hi to text.length(values)
         if bm25_sc_hi is 0 then
             give back no
         end
-        if length(target_bytes) is 0 then
+        if target is "" then
             give back no
         end
         if target is values[0] then
@@ -4359,16 +4920,16 @@ module ai_bm25_rank
         if target is values[bm25_sc_hi - 1] then
             give back yes
         end
-        if _bm25_compare_bytes(target_bytes, value_bytes[0]) < 0 then
+        if _bm25_compare_texts(target, values[0]) < 0 then
             give back no
         end
-        if _bm25_compare_bytes(value_bytes[bm25_sc_hi - 1], target_bytes) < 0 then
+        if _bm25_compare_texts(values[bm25_sc_hi - 1], target) < 0 then
             give back no
         end
         set bm25_sc_lo to 0
         while bm25_sc_lo < bm25_sc_hi
             set bm25_sc_mid to math.floor((bm25_sc_lo + bm25_sc_hi) / 2)
-            set bm25_sc_cmp to _bm25_compare_bytes(target_bytes, value_bytes[bm25_sc_mid])
+            set bm25_sc_cmp to _bm25_compare_texts(target, values[bm25_sc_mid])
             if bm25_sc_cmp is 0 then
                 give back yes
             end
@@ -4390,7 +4951,7 @@ module ai_bm25_rank
             give back no
         end
         set bm25_is_bytes to _bm25_bytes_from_text(token)
-        if length(bm25_is_bytes) is 0 then
+        if text.length(bm25_is_bytes) is 0 then
             give back no
         end
         // O(1) first-byte range exit rejects most non-stopwords before the
@@ -4401,7 +4962,7 @@ module ai_bm25_rank
         if bm25_is_bytes[0] > prepared.stop_max_first then
             give back no
         end
-        give back _bm25_sorted_contains(prepared.stopwords, prepared.stop_bytes, token, bm25_is_bytes)
+        give back _bm25_sorted_contains(prepared.stopwords, token)
     end
 
     // Prefix memo-map keys so attacker-controlled token text can never collide
@@ -4421,6 +4982,9 @@ module ai_bm25_rank
     // back to the unsplit token and bypassing stopword/length/content policy.
 
     set _bm25_has_synthesized_split_delimiter to to(raw_item, clean)
+        if raw_item is clean then
+            give back no
+        end
         if not _bm25_has_split_delimiter(clean) then
             give back no
         end
@@ -4467,7 +5031,7 @@ module ai_bm25_rank
             if bm25_pscc_collapsed is "" then
                 give back 0
             end
-            set bm25_pscc_count to text.count(bm25_pscc_collapsed, " ") + 1
+            set bm25_pscc_count to _bm25_count_ascii_spaces(bm25_pscc_collapsed) + 1
             if bm25_pscc_count > 8 then
                 give back 8
             end
@@ -4509,22 +5073,22 @@ module ai_bm25_rank
         if bm25_elp_collapsed is "" then
             give back bm25_elp_result
         end
-        set bm25_elp_piece_count to text.count(bm25_elp_collapsed, " ") + 1
+        set bm25_elp_piece_count to _bm25_count_ascii_spaces(bm25_elp_collapsed) + 1
         if bm25_elp_piece_count > 8 then
             _bm25_fail("tokens must contain at most 8 delimiter-separated pieces after normalization")
         end
         set bm25_elp_parts to _bm25_split_tokens(clean)
-        if length(bm25_elp_parts) is 0 then
+        if text.length(bm25_elp_parts) is 0 then
             give back bm25_elp_result
         end
-        if length(bm25_elp_parts) > 8 then
+        if text.length(bm25_elp_parts) > 8 then
             _bm25_fail("tokens must contain at most 8 delimiter-separated pieces after normalization")
         end
         set bm25_elp_kept to []
         for each bm25_elp_part in bm25_elp_parts
             _bm25_guard_normalized_token_chars(bm25_elp_part, "text token")
             set bm25_elp_keep to no
-            if length(bm25_elp_part) >= prepared.min_length then
+            if _bm25_safe_length(bm25_elp_part) >= prepared.min_length then
                 if _bm25_has_content(bm25_elp_part) then
                     set bm25_elp_keep to yes
                     if prepared.keep_numbers is no then
@@ -4563,7 +5127,7 @@ module ai_bm25_rank
             end
         end
         set bm25_npt_keep to no
-        if length(clean) >= prepared.min_length then
+        if _bm25_safe_length(clean) >= prepared.min_length then
             if _bm25_has_content(clean) then
                 set bm25_npt_keep to yes
                 if prepared.keep_numbers is no then
@@ -4660,7 +5224,7 @@ module ai_bm25_rank
             // Enforce the raw per-token limit before the normalization-work
             // probe can run Unicode/regex scans on an oversized token.
             _bm25_guard_token_chars(bm25_tprep_token, "text token")
-            set bm25_tprep_len to length(bm25_tprep_token)
+            set bm25_tprep_len to _bm25_safe_length(bm25_tprep_token)
             if bm25_tprep_len > 0 then
                 set bm25_tprep_norm to bm25_tprep_norm + _bm25_normalize_token_work(bm25_tprep_token, prepared.lower)
                 if bm25_tprep_norm > BM25_MAX_NORMALIZE_CHARS then
@@ -4702,7 +5266,8 @@ module ai_bm25_rank
             compare: budget.compare
         })
         set bm25_tprep_terms to bm25_tprep_res.terms
-        if length(bm25_tprep_terms) > BM25_MAX_TOKENS then
+        set bm25_tprep_terms_len to _bm25_safe_list_length(bm25_tprep_terms, "text must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
+        if bm25_tprep_terms_len > BM25_MAX_TOKENS then
             _bm25_fail("text must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
         end
         give back {
@@ -4723,7 +5288,7 @@ module ai_bm25_rank
     // neg ascending, preserving corpus index order on ties). No host sort is
     // called and every comparison is charged against the work-cell budget.
     set _bm25_sort_ranked_candidates to to(candidates)
-        set bm25_src_n to length(candidates)
+        set bm25_src_n to text.length(candidates)
         if bm25_src_n < 2 then
             give back candidates
         end
@@ -4804,7 +5369,7 @@ module ai_bm25_rank
             set bm25_te_key to _bm25_cache_key(bm25_te_term)
             set bm25_te_found to collections.get(bm25_te_counts, bm25_te_key)
             if bm25_te_found.value is 0 then
-                if length(bm25_te_unique) >= BM25_MAX_TF_FIELDS then
+                if text.length(bm25_te_unique) >= BM25_MAX_TF_FIELDS then
                     _bm25_fail("term_freq must contain at most " + to_text(BM25_MAX_TF_FIELDS) + " distinct terms")
                 end
                 append("bm25_te_unique", bm25_te_term)
@@ -4828,13 +5393,7 @@ module ai_bm25_rank
         if not is_list(corpus) then
             _bm25_fail("corpus must be a list of documents")
         end
-        set bm25_sc_n to length(corpus)
-        if bm25_sc_n > BM25_MAX_DOCUMENTS then
-            _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_DOCUMENTS) + " documents")
-        end
-        // Re-capture after validation so a concurrent grow/shrink between the
-        // cap check and snapshot loop cannot outrun the initial length.
-        set bm25_sc_n to length(corpus)
+        set bm25_sc_n to _bm25_checked_list_length(corpus, "corpus must be a list of documents")
         if bm25_sc_n > BM25_MAX_DOCUMENTS then
             _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_DOCUMENTS) + " documents")
         end
@@ -4847,7 +5406,7 @@ module ai_bm25_rank
         set bm25_sc_i to 0
         while bm25_sc_i < bm25_sc_n
             try
-                if bm25_sc_i >= length(corpus) then
+                if bm25_sc_i >= _bm25_safe_list_length(corpus, "corpus must be a list of documents") then
                     _bm25_fail("corpus list changed during snapshot")
                 end
                 set bm25_sc_item to corpus[bm25_sc_i]
@@ -4855,11 +5414,7 @@ module ai_bm25_rank
                 _bm25_fail("corpus list changed during snapshot")
             end
             if is_list(bm25_sc_item) then
-                set bm25_sc_m to length(bm25_sc_item)
-                if bm25_sc_m > BM25_MAX_TOKENS then
-                    _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
-                end
-                set bm25_sc_m to length(bm25_sc_item)
+                set bm25_sc_m to _bm25_checked_list_length(bm25_sc_item, "corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                 if bm25_sc_m > BM25_MAX_TOKENS then
                     _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                 end
@@ -4881,7 +5436,7 @@ module ai_bm25_rank
                 catch problem
                     _bm25_fail("corpus document list changed during snapshot")
                 end
-                if length(bm25_sc_doc) is not bm25_sc_m then
+                if _bm25_safe_list_length(bm25_sc_doc, "corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens") is not bm25_sc_m then
                     _bm25_fail("corpus document list changed during snapshot")
                 end
                 append("bm25_sc_out", bm25_sc_doc)
@@ -4916,7 +5471,7 @@ module ai_bm25_rank
         set bm25_d_type_over to no
         for each bm25_d_pre_item in corpus
             if is_list(bm25_d_pre_item) then
-                set bm25_d_type_doc_len to length(bm25_d_pre_item)
+                set bm25_d_type_doc_len to text.length(bm25_d_pre_item)
                 if bm25_d_type_doc_len > BM25_MAX_TOKENS then
                     _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                 end
@@ -4957,9 +5512,12 @@ module ai_bm25_rank
         set bm25_d_pre_probe_last_work to -1
         set bm25_d_pre_probe_cache to collections.defaultdict(-1)
         set bm25_d_pre_probe_cache_size to 0
+        set bm25_d_pre_text_last to nothing
+        set bm25_d_pre_text_split to []
+        set bm25_d_pre_text_count to 0
         for each bm25_d_pre_item in corpus
             if is_list(bm25_d_pre_item) then
-                set bm25_d_pre_doc_len to length(bm25_d_pre_item)
+                set bm25_d_pre_doc_len to text.length(bm25_d_pre_item)
                 if bm25_d_pre_doc_len > BM25_MAX_TOKENS then
                     _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                 end
@@ -5039,9 +5597,17 @@ module ai_bm25_rank
                     _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_CHARS) + " characters")
                 end
                 if bm25_d_pre_item_len > 0 then
-                    _bm25_validate_utf8(bm25_d_pre_item)
-                    set bm25_d_pre_item_split to _bm25_split_tokens(bm25_d_pre_item)
-                    set bm25_d_pre_item_tokens to length(bm25_d_pre_item_split)
+                    if bm25_d_pre_text_last is not nothing and bm25_d_pre_item is bm25_d_pre_text_last then
+                        set bm25_d_pre_item_split to bm25_d_pre_text_split
+                        set bm25_d_pre_item_tokens to bm25_d_pre_text_count
+                    else
+                        _bm25_validate_utf8(bm25_d_pre_item)
+                        set bm25_d_pre_item_split to _bm25_split_tokens(bm25_d_pre_item)
+                        set bm25_d_pre_item_tokens to text.length(bm25_d_pre_item_split)
+                        set bm25_d_pre_text_last to bm25_d_pre_item
+                        set bm25_d_pre_text_split to bm25_d_pre_item_split
+                        set bm25_d_pre_text_count to bm25_d_pre_item_tokens
+                    end
                     if bm25_d_pre_item_tokens > BM25_MAX_TOKENS then
                         _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                     end
@@ -5096,7 +5662,7 @@ module ai_bm25_rank
                     // already ran once in preflight against the immutable
                     // snapshot. Reuse the split tokens without rescanning.
                     set bm25_d_raw to bm25_d_pre_text_tokens[bm25_d_doc_index]
-                    if length(bm25_d_raw) > BM25_MAX_TOKENS then
+                    if text.length(bm25_d_raw) > BM25_MAX_TOKENS then
                         _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                     end
                     set bm25_d_norm_chars to bm25_d_norm_chars + _bm25_normalize_work(bm25_d_raw, prepared.lower)
@@ -5117,7 +5683,7 @@ module ai_bm25_rank
                     set bm25_d_empty_doc to no
                 end
             else if is_list(bm25_d_item) then
-                set bm25_d_item_len_list to length(bm25_d_item)
+                set bm25_d_item_len_list to text.length(bm25_d_item)
                 if bm25_d_item_len_list > BM25_MAX_TOKENS then
                     _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                 end
@@ -5178,7 +5744,7 @@ module ai_bm25_rank
                                     _bm25_guard_stop_budget(bm25_d_stop_checks + bm25_d_stop_k, bm25_d_stop_chars + _bm25_stop_raw_token_work_k(bm25_d_token, prepared, bm25_d_stop_k), prepared.stop_cost)
                                 end
                                 set bm25_d_token_clean to _bm25_normalize_token(bm25_d_token, prepared.lower)
-                                set bm25_d_token_len to length(bm25_d_token_clean)
+                                set bm25_d_token_len to _bm25_safe_length(bm25_d_token_clean)
                                 if bm25_d_token_len > BM25_MAX_NORMALIZED_TOKEN_CHARS then
                                     _bm25_fail("corpus token must contain at most " + to_text(BM25_MAX_NORMALIZED_TOKEN_CHARS) + " characters")
                                 end
@@ -5210,7 +5776,7 @@ module ai_bm25_rank
                         end
                         for each bm25_d_term in bm25_d_cached_result.terms
                             append("bm25_d_terms", bm25_d_term)
-                            if length(bm25_d_terms) > BM25_MAX_TOKENS then
+                            if text.length(bm25_d_terms) > BM25_MAX_TOKENS then
                                 _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                             end
                         end
@@ -5228,7 +5794,7 @@ module ai_bm25_rank
             end
             if is_list(bm25_d_item) is no then
                 if bm25_d_empty_doc is no then
-                    set bm25_d_raw_total to bm25_d_raw_total + length(bm25_d_raw)
+                    set bm25_d_raw_total to bm25_d_raw_total + text.length(bm25_d_raw)
                     if bm25_d_raw_total > BM25_MAX_CORPUS_RAW_TOKENS then
                         _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_RAW_TOKENS) + " raw tokens")
                     end
@@ -5241,12 +5807,16 @@ module ai_bm25_rank
                     set bm25_d_terms to bm25_d_terms_res.terms
                     set bm25_d_stop_checks to bm25_d_terms_res.budget.stop_checks
                     set bm25_d_stop_chars to bm25_d_terms_res.budget.stop_chars
-                    if length(bm25_d_terms) > BM25_MAX_TOKENS then
+                    if text.length(bm25_d_terms) > BM25_MAX_TOKENS then
                         _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                     end
                 end
             end
-            set bm25_d_total to bm25_d_total + length(bm25_d_terms)
+            set bm25_d_terms_checked to _bm25_safe_list_length(bm25_d_terms, "corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
+            if bm25_d_terms_checked > BM25_MAX_TOKENS then
+                _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
+            end
+            set bm25_d_total to bm25_d_total + bm25_d_terms_checked
             if bm25_d_total > BM25_MAX_CORPUS_TOKENS then
                 _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_TOKENS) + " tokens")
             end
@@ -5271,7 +5841,7 @@ module ai_bm25_rank
         if bm25_rtc_norm is "" then
             give back 0
         end
-        give back text.count(bm25_rtc_norm, " ") + 1
+        give back _bm25_count_ascii_spaces(bm25_rtc_norm) + 1
     end
 
     set _bm25_query_unique_budgeted to to(query, prepared, budget)
@@ -5279,7 +5849,7 @@ module ai_bm25_rank
         // over-cap list or text query cannot force up to BM25_MAX_TOKENS
         // normalizations, stopword scans, or deduplication work first.
         if is_list(query) then
-            if length(query) > BM25_MAX_QUERY_TOKENS then
+            if text.length(query) > BM25_MAX_QUERY_TOKENS then
                 _bm25_fail("query must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
             end
         else if is_text(query) then
@@ -5290,19 +5860,21 @@ module ai_bm25_rank
         end
         set bm25_qu_prepared to _bm25_terms_prepared_budgeted(query, prepared, budget)
         set bm25_qu_terms to bm25_qu_prepared.terms
-        if length(bm25_qu_terms) > BM25_MAX_QUERY_TOKENS then
+        set bm25_qu_terms_len to _bm25_safe_list_length(bm25_qu_terms, "query must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
+        if bm25_qu_terms_len > BM25_MAX_QUERY_TOKENS then
             _bm25_fail("query must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
         end
         set bm25_qu_chars to 0
         for each bm25_qu_term in bm25_qu_terms
-            set bm25_qu_chars to bm25_qu_chars + length(_bm25_bytes_from_text(bm25_qu_term))
+            set bm25_qu_chars to bm25_qu_chars + text.length(_bm25_bytes_from_text(bm25_qu_term))
         end
         set bm25_qu_compare to bm25_qu_prepared.budget.compare + bm25_qu_chars * 2
         if bm25_qu_compare > BM25_MAX_COMPARE_CHARS then
             _bm25_fail("query requires more than " + to_text(BM25_MAX_COMPARE_CHARS) + " byte comparisons")
         end
         set bm25_qu_unique to _bm25_unique(bm25_qu_terms)
-        if length(bm25_qu_unique) > BM25_MAX_QUERY_TOKENS then
+        set bm25_qu_unique_len to _bm25_safe_list_length(bm25_qu_unique, "query must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
+        if bm25_qu_unique_len > BM25_MAX_QUERY_TOKENS then
             _bm25_fail("query must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
         end
         give back {
@@ -5321,10 +5893,10 @@ module ai_bm25_rank
     end
 
     set _bm25_guard_work to to(unique_terms, documents, extra_terms, prepared, scan_passes)
-        set bm25_gw_doc_count to length(documents)
+        set bm25_gw_doc_count to text.length(documents)
         set bm25_gw_corpus_tokens to 0
         set bm25_gw_doc_max to 0
-        set bm25_gw_term_count to length(unique_terms)
+        set bm25_gw_term_count to text.length(unique_terms)
         // Byte lengths are only consulted by the character-comparison budget
         // when the query has terms. For an empty query, the work-cell budget
         // only needs the corpus token count (plus stopword cost), which avoids
@@ -5336,7 +5908,7 @@ module ai_bm25_rank
             for each bm25_gw_tok in bm25_gw_doc
                 set bm25_gw_corpus_tokens to bm25_gw_corpus_tokens + 1
                 if bm25_gw_term_count > 0 and bm25_gw_tok is not "" then
-                    set bm25_gw_len to length(_bm25_bytes_from_text(bm25_gw_tok))
+                    set bm25_gw_len to text.length(_bm25_bytes_from_text(bm25_gw_tok))
                     if bm25_gw_len > bm25_gw_doc_max then
                         set bm25_gw_doc_max to bm25_gw_len
                     end
@@ -5349,7 +5921,7 @@ module ai_bm25_rank
             for each bm25_gw_extra in extra_terms
                 set bm25_gw_extra_count to bm25_gw_extra_count + 1
                 if bm25_gw_term_count > 0 and bm25_gw_extra is not "" then
-                    set bm25_gw_len to length(_bm25_bytes_from_text(bm25_gw_extra))
+                    set bm25_gw_len to text.length(_bm25_bytes_from_text(bm25_gw_extra))
                     if bm25_gw_len > bm25_gw_extra_max then
                         set bm25_gw_extra_max to bm25_gw_len
                     end
@@ -5387,7 +5959,7 @@ module ai_bm25_rank
         if bm25_gw_term_count > 0 then
             set bm25_gw_chars to 0
             for each bm25_gw_qterm in unique_terms
-                set bm25_gw_qlen to length(_bm25_bytes_from_text(bm25_gw_qterm))
+                set bm25_gw_qlen to text.length(_bm25_bytes_from_text(bm25_gw_qterm))
                 if bm25_gw_doc_max > 0 then
                     set bm25_gw_cmp to bm25_gw_qlen
                     if bm25_gw_doc_max < bm25_gw_cmp then
@@ -5434,14 +6006,14 @@ module ai_bm25_rank
     end
 
     set _bm25_average_length to to(documents)
-        if length(documents) is 0 then
+        if text.length(documents) is 0 then
             give back 0
         end
         set bm25_al_total to 0
         for each bm25_al_doc in documents
-            set bm25_al_total to bm25_al_total + length(bm25_al_doc)
+            set bm25_al_total to bm25_al_total + text.length(bm25_al_doc)
         end
-        give back bm25_al_total / length(documents)
+        give back bm25_al_total / text.length(documents)
     end
 
     set _bm25_int to to(value, label)
@@ -5510,7 +6082,7 @@ module ai_bm25_rank
 
     set _bm25_k1 to to(options)
         set bm25_k1_values to _bm25_option_values(options, ["k1"])
-        if length(bm25_k1_values) is 0 then
+        if text.length(bm25_k1_values) is 0 then
             give back DEFAULT_K1
         end
         for each bm25_k1_value in bm25_k1_values
@@ -5538,7 +6110,7 @@ module ai_bm25_rank
 
     set _bm25_b to to(options)
         set bm25_b_values to _bm25_option_values(options, ["b", "b_param"])
-        if length(bm25_b_values) is 0 then
+        if text.length(bm25_b_values) is 0 then
             give back DEFAULT_B
         end
         for each bm25_b_value in bm25_b_values
@@ -5566,7 +6138,7 @@ module ai_bm25_rank
 
     set _bm25_use_idf to to(options)
         set bm25_ui_values to _bm25_option_values(options, ["use_idf", "idf"])
-        if length(bm25_ui_values) is 0 then
+        if text.length(bm25_ui_values) is 0 then
             give back yes
         end
         for each bm25_ui_value in bm25_ui_values
@@ -5588,7 +6160,7 @@ module ai_bm25_rank
                 append("bm25_l_candidates", bm25_l_candidate)
             end
         end
-        if length(bm25_l_candidates) is 0 then
+        if text.length(bm25_l_candidates) is 0 then
             give back nothing
         end
         // Validate every present alias before selecting the canonical one.
@@ -5636,7 +6208,7 @@ module ai_bm25_rank
     end
 
     set _bm25_score_terms to to(unique_terms, weights, document_terms, average_length, k1, b)
-        set bm25_st_length to length(document_terms)
+        set bm25_st_length to text.length(document_terms)
         set bm25_st_norm to 0
         if average_length > 0 then
             set bm25_st_norm to bm25_st_length / average_length
@@ -5644,7 +6216,7 @@ module ai_bm25_rank
         set bm25_st_base to 1 - b + b * bm25_st_norm
         set bm25_st_score to 0
         set bm25_st_index to 0
-        while bm25_st_index < length(unique_terms)
+        while bm25_st_index < text.length(unique_terms)
             set bm25_st_tf_value to _bm25_term_frequency(document_terms, unique_terms[bm25_st_index])
             if bm25_st_tf_value > 0 then
                 set bm25_st_component to _bm25_tf_component(bm25_st_tf_value, k1, bm25_st_base)
@@ -5829,11 +6401,11 @@ module ai_bm25_rank
             if bm25_fno_name is "" then
                 give back no
             end
-            set bm25_fno_total to bm25_fno_total + length(bm25_fno_name)
+            set bm25_fno_total to bm25_fno_total + _bm25_safe_length(bm25_fno_name)
             if bm25_fno_total > BM25_MAX_ESCAPED_FIELD_CHARS then
                 give back no
             end
-            if text.count(bm25_fno_name, "\u0000") > 0 then
+            if _bm25_text_contains_nul(bm25_fno_name) then
                 give back no
             end
             if not _bm25_field_name_ok(bm25_fno_name) then
@@ -5858,7 +6430,7 @@ module ai_bm25_rank
         set bm25_fen_total to 0
         for each bm25_fen_name in names
             set bm25_fen_bytes to _bm25_bytes_from_text(bm25_fen_name)
-            if length(bm25_fen_bytes) * 2 + 1 > BM25_MAX_FIELD_NAME_CHARS then
+            if text.length(bm25_fen_bytes) * 2 + 1 > BM25_MAX_FIELD_NAME_CHARS then
                 _bm25_fail("term frequency field name is too long to escape")
             end
             // Build escaped names with list/join so assembling each name is
@@ -5876,14 +6448,14 @@ module ai_bm25_rank
                 // value is emitted at most once.
                 set bm25_fen_encoded to bm25_fen_encoded + "_" + to_text(bm25_fen_index)
                 set bm25_fen_index to bm25_fen_index + 1
-                if length(bm25_fen_encoded) > BM25_MAX_FIELD_NAME_CHARS then
+                if _bm25_safe_length(bm25_fen_encoded) > BM25_MAX_FIELD_NAME_CHARS then
                     _bm25_fail("term frequency field name is too long to escape")
                 end
                 if collections.get(bm25_fen_seen, _bm25_cache_key(bm25_fen_encoded)).value is yes then
                     _bm25_fail("term frequency field names could not be escaped uniquely")
                 end
             end
-            set bm25_fen_total to bm25_fen_total + length(bm25_fen_encoded)
+            set bm25_fen_total to bm25_fen_total + _bm25_safe_length(bm25_fen_encoded)
             if bm25_fen_total > BM25_MAX_ESCAPED_FIELD_CHARS then
                 _bm25_fail("term frequency field names require more than " + to_text(BM25_MAX_ESCAPED_FIELD_CHARS) + " escaped characters")
             end
@@ -5901,39 +6473,42 @@ module ai_bm25_rank
         if is_record(record) is no then
             give back no
         end
-        set bm25_ri_names_len to length(names)
-        if length(values) is not bm25_ri_names_len then
+        if not is_list(names) or not is_list(values) then
             give back no
         end
-        set bm25_ri_keys to keys(record)
-        if length(bm25_ri_keys) is not bm25_ri_names_len then
+        set bm25_ri_names_len to text.length(names)
+        if text.length(values) is not bm25_ri_names_len then
             give back no
         end
-        set bm25_ri_index to 0
-        while bm25_ri_index < bm25_ri_names_len
-            if bm25_ri_keys[bm25_ri_index] is not names[bm25_ri_index] then
+        set bm25_ri_ok to no
+        try
+            set bm25_ri_expected to collections.namedtuple(names, values)
+            set bm25_ri_index to 0
+            while bm25_ri_index < bm25_ri_names_len
+                if collections.field(record, names[bm25_ri_index]) is not values[bm25_ri_index] then
+                    give back no
+                end
+                set bm25_ri_index to bm25_ri_index + 1
+            end
+            // Unshadowable canonical JSON proves exact field names, order,
+            // and absence of extra fields without consulting ambient keys.
+            if json.stringify(record) is not json.stringify(bm25_ri_expected) then
                 give back no
             end
-            if collections.field(record, names[bm25_ri_index]) is not values[bm25_ri_index] then
-                give back no
+            set bm25_ri_index to 0
+            while bm25_ri_index < bm25_ri_names_len
+                if collections.field(record, names[bm25_ri_index]) is not values[bm25_ri_index] then
+                    give back no
+                end
+                set bm25_ri_index to bm25_ri_index + 1
             end
-            set bm25_ri_index to bm25_ri_index + 1
+            if json.stringify(record) is json.stringify(bm25_ri_expected) then
+                set bm25_ri_ok to yes
+            end
+        catch problem
+            set bm25_ri_ok to no
         end
-        set bm25_ri_keys_again to keys(record)
-        if length(bm25_ri_keys_again) is not bm25_ri_names_len then
-            give back no
-        end
-        set bm25_ri_index to 0
-        while bm25_ri_index < bm25_ri_names_len
-            if bm25_ri_keys_again[bm25_ri_index] is not names[bm25_ri_index] then
-                give back no
-            end
-            if collections.field(record, bm25_ri_keys_again[bm25_ri_index]) is not values[bm25_ri_index] then
-                give back no
-            end
-            set bm25_ri_index to bm25_ri_index + 1
-        end
-        give back yes
+        give back bm25_ri_ok
     end
 
     // Build a record (through collections.namedtuple by default or through an
@@ -5942,7 +6517,7 @@ module ai_bm25_rank
     // leaks inherited/prototype keys into records is rejected and the caller
     // falls back to the injective ASCII path or fails closed.
     set _bm25_verified_frequency_record to to(names, values, factory)
-        if length(names) > BM25_MAX_TF_FIELDS then
+        if text.length(names) > BM25_MAX_TF_FIELDS then
             _bm25_fail("term_freq must contain at most " + to_text(BM25_MAX_TF_FIELDS) + " distinct terms")
         end
         set bm25_vfr_record to nothing
@@ -5972,7 +6547,7 @@ module ai_bm25_rank
             if is_record(bm25_vfr_empty) is no then
                 give back nothing
             end
-            if length(keys(bm25_vfr_empty)) is not 0 then
+            if _bm25_record_integrity_ok(bm25_vfr_empty, [], []) is no then
                 give back nothing
             end
             // Re-enumerate and re-read after the empty-record probe.
@@ -5988,7 +6563,7 @@ module ai_bm25_rank
     set _bm25_build_frequency_record to to(names, values)
         set bm25_bfr_raw_names to names
         set bm25_bfr_record to nothing
-        if length(names) > BM25_MAX_TF_FIELDS then
+        if text.length(names) > BM25_MAX_TF_FIELDS then
             _bm25_fail("term_freq must contain at most " + to_text(BM25_MAX_TF_FIELDS) + " distinct terms")
         end
         // Enforce the aggregate field-name character budget before either
@@ -5999,7 +6574,7 @@ module ai_bm25_rank
         set bm25_bfr_name_total to 0
         for each bm25_bfr_name in names
             if is_text(bm25_bfr_name) then
-                set bm25_bfr_name_total to bm25_bfr_name_total + length(bm25_bfr_name)
+                set bm25_bfr_name_total to bm25_bfr_name_total + _bm25_safe_length(bm25_bfr_name)
                 if bm25_bfr_name_total > BM25_MAX_ESCAPED_FIELD_CHARS then
                     _bm25_fail("term frequency field names require more than " + to_text(BM25_MAX_ESCAPED_FIELD_CHARS) + " characters")
                 end
@@ -6032,7 +6607,7 @@ module ai_bm25_rank
     to term_freq(value, options)
         set bm25_tf_terms to _bm25_terms(value, options)
         set bm25_tf_entries to _bm25_tf_entries(bm25_tf_terms)
-        if length(bm25_tf_entries) > BM25_MAX_TF_FIELDS then
+        if text.length(bm25_tf_entries) > BM25_MAX_TF_FIELDS then
             _bm25_fail("term_freq must contain at most " + to_text(BM25_MAX_TF_FIELDS) + " distinct terms")
         end
         set bm25_tf_names to []
@@ -6070,7 +6645,7 @@ module ai_bm25_rank
         set bm25_i_opts to _bm25_options(options)
         set bm25_i_prepared to _bm25_prepare(bm25_i_opts)
         if is_list(term) then
-            if length(term) > BM25_MAX_QUERY_TOKENS then
+            if text.length(term) > BM25_MAX_QUERY_TOKENS then
                 _bm25_fail("idf term must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
             end
         else if is_text(term) then
@@ -6082,14 +6657,14 @@ module ai_bm25_rank
         set bm25_i_budget to {norm: 0, stop_checks: 0, stop_chars: 0, compare: 0}
         set bm25_i_term_res to _bm25_terms_prepared_budgeted(term, bm25_i_prepared, bm25_i_budget)
         set bm25_i_terms to bm25_i_term_res.terms
-        if length(bm25_i_terms) > BM25_MAX_QUERY_TOKENS then
+        if text.length(bm25_i_terms) > BM25_MAX_QUERY_TOKENS then
             _bm25_fail("idf term must contain at most " + to_text(BM25_MAX_QUERY_TOKENS) + " tokens")
         end
         // Validate the term cardinality before the documents argument so an
         // invalid first argument always wins precedence over a malformed
         // second argument, matching score_doc/rank_corpus query-first order.
-        if length(bm25_i_terms) is not 0 then
-            if length(bm25_i_terms) is not 1 then
+        if text.length(bm25_i_terms) is not 0 then
+            if text.length(bm25_i_terms) is not 1 then
                 _bm25_fail("idf term must contain exactly one token")
             end
         end
@@ -6098,10 +6673,10 @@ module ai_bm25_rank
         end
         set bm25_i_docs_res to _bm25_documents_budgeted(documents, bm25_i_prepared, bm25_i_term_res.budget)
         set bm25_i_docs to bm25_i_docs_res.documents
-        if length(bm25_i_terms) is 0 then
+        if text.length(bm25_i_terms) is 0 then
             give back 0
         end
-        set bm25_i_count to length(bm25_i_docs)
+        set bm25_i_count to text.length(bm25_i_docs)
         if bm25_i_count is 0 then
             give back 0
         end
@@ -6123,7 +6698,7 @@ module ai_bm25_rank
         set bm25_s_document to bm25_s_dres.terms
         set bm25_s_cres to _bm25_documents_budgeted(corpus, bm25_s_prepared, bm25_s_dres.budget)
         set bm25_s_docs to bm25_s_cres.documents
-        set bm25_s_count to length(bm25_s_docs)
+        set bm25_s_count to text.length(bm25_s_docs)
         if bm25_s_count is 0 then
             give back 0
         end
@@ -6151,7 +6726,7 @@ module ai_bm25_rank
         set bm25_r_budget to bm25_r_qres.budget
         set bm25_r_dres to _bm25_documents_snapshot_budgeted(bm25_r_corpus, bm25_r_prepared, bm25_r_budget)
         set bm25_r_docs to bm25_r_dres.documents
-        set bm25_r_count to length(bm25_r_docs)
+        set bm25_r_count to text.length(bm25_r_docs)
         if bm25_r_count is 0 then
             give back []
         end
@@ -6171,15 +6746,15 @@ module ai_bm25_rank
         end
         set bm25_r_ranked to []
         set bm25_r_sorted_all to _bm25_sort_ranked_candidates(bm25_r_candidates)
-        if length(bm25_r_sorted_all) is not bm25_r_count then
+        if text.length(bm25_r_sorted_all) is not bm25_r_count then
             _bm25_fail("ranking invariant violated")
         end
         set bm25_r_pos to 0
-        while bm25_r_pos < length(bm25_r_sorted_all)
+        while bm25_r_pos < text.length(bm25_r_sorted_all)
             set bm25_r_group_start to bm25_r_pos
             set bm25_r_group_key to bm25_r_sorted_all[bm25_r_pos].neg
             set bm25_r_group to []
-            while bm25_r_pos < length(bm25_r_sorted_all)
+            while bm25_r_pos < text.length(bm25_r_sorted_all)
                 if bm25_r_sorted_all[bm25_r_pos].neg is not bm25_r_group_key then
                     break
                 end
@@ -6202,7 +6777,7 @@ module ai_bm25_rank
         if bm25_r_limit is nothing then
             give back bm25_r_ranked
         end
-        if bm25_r_limit >= length(bm25_r_ranked) then
+        if bm25_r_limit >= text.length(bm25_r_ranked) then
             give back bm25_r_ranked
         end
         set bm25_r_out to []
