@@ -12,6 +12,7 @@
 
 test "production hash and verify strictly pin argon2id without legacy fallthrough"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     set profile to F.argon2_security_profile()
     expect profile.production_profile.type to be "argon2id"
     expect profile.production_profile.type_strict to be yes
@@ -48,6 +49,7 @@ end
 
 test "bridge attestation and fd-anchored capability gate fail closed without identity-only trust"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_production_bridge to P
     import crypto_argon2_non_production to A
@@ -128,7 +130,7 @@ test "bridge attestation and fd-anchored capability gate fail closed without ide
             expect summary.verify_count is 0 to be yes
             set raised to 0
             try
-                set ignored to F.argon2_native_path_probe(candidate, cap)
+                set ignored to DP.argon2_native_path_probe(candidate, cap)
             catch error of Runtime problem
                 expect contains(problem.message, "crypto_argon2: non_production_opt_in_required:") to be yes
                 expect contains(problem.message, "trusted host FFI bridge") to be yes
@@ -137,7 +139,7 @@ test "bridge attestation and fd-anchored capability gate fail closed without ide
             expect raised to be 1
             set raised to 0
             try
-                set ignored to F.argon2_native_verify_probe("password", kat_encoded, 2, cap)
+                set ignored to DP.argon2_native_verify_probe("password", kat_encoded, 2, cap)
             catch error of Runtime problem
                 expect contains(problem.message, "crypto_argon2: non_production_opt_in_required:") to be yes
                 expect contains(problem.message, "trusted host FFI bridge") to be yes
@@ -153,6 +155,7 @@ end
 
 test "copy-semantics hex export cleans caller buffer and holder on all set/probe throws"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     try
         for each scenario in ["asn1_set0_throw", "asn1_set0_post_throw", "asn1_set0_post_throw_probe_fail", "asn1_set0_post_throw_probe_nothing"]
@@ -180,6 +183,7 @@ end
 
 test "native transport honesty contracts fail closed for authentication claims"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     set requirement to F.argon2_hardened_backend_requirement()
     expect requirement.required_constant_time to be yes
     expect requirement.required_zeroization to be yes

@@ -102,13 +102,13 @@ test "default policy capability metadata aliases and explicit policy echo"
     expect inspected.encoding_policy to be "default-argon2-encode"
 end
 
-test "argon2_wipe fails closed on text and non-list secrets with bad_type"
+test "argon2_non_erasure_zero_copy fails closed on text and non-list secrets with bad_type"
     import crypto_argon2_non_production to A
     import crypto_argon2 to F
     for each non_list in ["secret-password", "", nothing, yes, no, 0, {k: 1}]
         set raised to 0
         try
-            set ignored to A.argon2_wipe(non_list)
+            set ignored to A.argon2_non_erasure_zero_copy(non_list)
         catch error of Runtime problem
             expect contains(problem.message, "crypto_argon2: bad_type:") to be yes
             set raised to raised + 1
@@ -116,15 +116,15 @@ test "argon2_wipe fails closed on text and non-list secrets with bad_type"
         expect raised to be 1
         set raised to 0
         try
-            set ignored to F.argon2_wipe(non_list)
+            set ignored to F.argon2_non_erasure_zero_copy(non_list)
         catch error of Runtime problem
             expect contains(problem.message, "crypto_argon2: bad_type:") to be yes
             set raised to raised + 1
         end
         expect raised to be 1
     end
-    expect A.argon2_wipe([]) to be []
-    expect F.argon2_wipe([]) to be []
-    expect A.argon2_wipe([7, 8, 9]) to be [0, 0, 0]
-    expect F.argon2_wipe([7, 8, 9]) to be [0, 0, 0]
+    expect A.argon2_non_erasure_zero_copy([]) to be []
+    expect F.argon2_non_erasure_zero_copy([]) to be []
+    expect A.argon2_non_erasure_zero_copy([7, 8, 9]) to be [0, 0, 0]
+    expect F.argon2_non_erasure_zero_copy([7, 8, 9]) to be [0, 0, 0]
 end

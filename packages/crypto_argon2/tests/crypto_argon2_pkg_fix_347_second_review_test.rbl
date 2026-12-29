@@ -5,6 +5,7 @@
 
 test "close_throw propagates cleanup failure and reports potentially leaked handles"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
@@ -38,7 +39,7 @@ test "close_throw propagates cleanup failure and reports potentially leaked hand
         expect set_rc to be yes
         set raised to 0
         try
-            set ignored to F.argon2_native_verify_probe("password", "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA", 2, cap)
+            set ignored to DP.argon2_native_verify_probe("password", "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA", 2, cap)
         catch error of Runtime problem
             expect contains(problem.message, "crypto_argon2: native_backend_error:") to be yes
             expect contains(problem.message, "handle close failed") to be yes
@@ -59,6 +60,7 @@ end
 
 test "encoded salt and tag mismatches fail closed with balanced cleanup"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     try
         for each scenario in ["wrong_salt", "wrong_tag", "wrong_encoded_salt", "wrong_encoded_tag"]
@@ -86,6 +88,7 @@ end
 
 test "path probe is gated to fixed allowlisted candidates and bounded ancestors"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
@@ -100,7 +103,7 @@ test "path probe is gated to fixed allowlisted candidates and bounded ancestors"
         set arbitrary to "/usr/lib/x86_64-linux-gnu/arbitrary-target.so"
         set set_stat to B.test_set_stat_override(arbitrary, good_file)
         set set_rp to B.test_set_realpath_override(arbitrary, arbitrary)
-        set result to F.argon2_native_path_probe(arbitrary, cap)
+        set result to DP.argon2_native_path_probe(arbitrary, cap)
         expect result.ok to be no
         expect contains(result.reason, "not an allowlisted system library path") to be yes
         set summary to B.test_summary()
@@ -118,7 +121,7 @@ test "path probe is gated to fixed allowlisted candidates and bounded ancestors"
         end
         set deep_path to "/usr/lib/x86_64-linux-gnu" + segments + "/libargon2.so.1"
         set set_stat to B.test_set_stat_override(deep_path, good_file)
-        set result to F.argon2_native_path_probe(deep_path, cap)
+        set result to DP.argon2_native_path_probe(deep_path, cap)
         expect result.ok to be no
         expect contains(result.reason, "not an allowlisted system library path") to be yes
         set deep_summary to B.test_summary()
@@ -130,7 +133,7 @@ test "path probe is gated to fixed allowlisted candidates and bounded ancestors"
         expect selected to be yes
         set candidate to "/usr/lib/x86_64-linux-gnu/libargon2.so.1"
         set set_stat to B.test_set_stat_override("/", good_dir)
-        set result to F.argon2_native_path_probe(candidate, cap)
+        set result to DP.argon2_native_path_probe(candidate, cap)
         expect result.ok to be yes
     finally
         set reset to B.test_set_scenario("real")
@@ -140,6 +143,7 @@ end
 
 test "production verification floors remain raise-only and production guards fail closed"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     try
@@ -212,6 +216,7 @@ end
 
 test "native status identity cache reuses snapshots and invalidates on metadata or token changes"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     set candidate to "/usr/lib/x86_64-linux-gnu/libargon2.so.1"
     try

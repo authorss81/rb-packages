@@ -17,6 +17,7 @@
 import ffi
 import files
 import crypto_argon2 to F
+import crypto_argon2_diagnostic_probe to DP
 import crypto_argon2_ffi_bridge to B
 import crypto_argon2_production_bridge to P
 import crypto_argon2_non_production to A
@@ -132,7 +133,7 @@ set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
 assert(cap.ok is yes, yes)
 set path_probe_rejected to 0
 try
-    set ignored to F.argon2_native_path_probe(candidate, cap)
+    set ignored to DP.argon2_native_path_probe(candidate, cap)
 catch error of Runtime problem
     assert(contains(problem.message, "crypto_argon2: non_production_opt_in_required:"), yes)
     assert(contains(problem.message, "trusted host FFI bridge"), yes)
@@ -141,7 +142,7 @@ end
 assert(path_probe_rejected is 1, yes)
 set verify_probe_rejected to 0
 try
-    set ignored to F.argon2_native_verify_probe("password", "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA", 2, cap)
+    set ignored to DP.argon2_native_verify_probe("password", "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA", 2, cap)
 catch error of Runtime problem
     assert(contains(problem.message, "crypto_argon2: non_production_opt_in_required:"), yes)
     assert(contains(problem.message, "trusted host FFI bridge"), yes)

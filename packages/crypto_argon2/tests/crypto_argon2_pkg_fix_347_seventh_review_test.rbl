@@ -100,15 +100,26 @@ test "orphan cleanup accounts every reported pointer and requires entry length"
     import crypto_argon2_ffi_bridge to B
     set valid_prefix to {ptr: 1, len: 16}
     set oversized to []
+    set capped_expected to []
     set i to 0
     while i < 65
         append("oversized", {ptr: i + 1, len: 16})
+        if i < 64 then
+            append("capped_expected", i + 1)
+        end
+        set i to i + 1
+    end
+    set huge_oversized to []
+    set i to 0
+    while i < 130
+        append("huge_oversized", {ptr: i + 1, len: 16})
         set i to i + 1
     end
     set cases to [
         {list: [valid_prefix, {ptr: 1, len: 16}], want: "duplicate pointer", expected: [1]},
         {list: [valid_prefix, {ptr: 1, len: 16}, {ptr: 3, len: 16}], want: "duplicate pointer", expected: [1, 3]},
-        {list: oversized, want: "exceeds the maximum of 64 entries", expected: []},
+        {list: oversized, want: "exceeds the maximum of 64 entries", expected: capped_expected},
+        {list: huge_oversized, want: "exceeds the maximum of 64 entries", expected: capped_expected},
         {list: [valid_prefix, {ptr: 2, len: 16, extra: yes}], want: "unexpected field", expected: [1, 2]},
         {list: [valid_prefix, {ptr: 2, len: 16, extra: yes}, {ptr: 3, len: 16}], want: "unexpected field", expected: [1, 2, 3]},
         {list: [valid_prefix, {ptr: 2}], want: "allocation length is mandatory", expected: [1, 2]},

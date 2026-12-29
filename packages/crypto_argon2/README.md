@@ -1,14 +1,22 @@
 # crypto_argon2
 
-Argon2d, Argon2i, and Argon2id password hashing with a non-production pure
-Redblue test-vector implementation and a fail-closed host-native FFI libargon2
-binding when the Redblue host supports native FFI invocation. This revision is
-intentionally packaged as non-production-only: the facade is always demoted
-from production API status because it cannot establish constant-time execution
-or whole-memory zeroization guarantees. `_a2_production_hardened_contract_met`
-is permanently `no`, so `argon2_production_hash` and `argon2_production_verify`
-are fail-closed compatibility guards that never succeed even on a conforming
-host; use an independently audited native Argon2 backend for production.
+Argon2d, Argon2i, and Argon2id package that is **explicitly scoped as
+non-production** under the shipped fail-closed bridge. It ships a non-production
+pure Redblue test-vector implementation and a host-native FFI libargon2 facade
+whose production-named entry points are gated behind an explicit structured
+hardened-backend attestation contract (`hardened_backend_contract`,
+`audited_constant_time_zeroizing_backend`, `constant_time_guarantee`,
+`memory_zeroization_guarantee`, fd-anchored loader fields, and
+`loader_path_anchored()`). The shipped production bridge honestly reports
+`ok: no` / no hardened attestation, so with the shipped bridge
+`argon2_production_hash` and `argon2_production_verify` unconditionally reject
+with `non_production` and the package remains demoted from production API
+status. Only a host-provided bridge that actually attests the complete audited
+fd-anchored constant-time/zeroizing backend contract activates the production
+hash/verify path (executing libargon2 over the fd-anchored handle with native
+temporary buffer cleansing before free); test coverage exercises both that
+active path and the default fail-closed boundary. Use an independently audited
+native Argon2 backend for production deployments.
 
 > **Security scope (non-production pure-VM limits):** This package is a
 > pure-Redblue implementation whose pure-VM code is confined to tests/support
@@ -27,8 +35,8 @@ host; use an independently audited native Argon2 backend for production.
 > `scope: "non-production-test-vector-only"`, and `constant_time_guarantee: no`
 > so callers can assert the scope explicitly.
 >
-> **Production backend binding and fail-closed fallback:** the deployable
-> `crypto_argon2` facade binds the host's `libargon2` (`argon2_hash`,
+> **Non-production diagnostic binding and fail-closed production gate:** the
+> deployable `crypto_argon2` facade binds the host's `libargon2` (`argon2_hash`,
 > `argon2_verify`, `argon2_error_message`) through the constrained FFI bridge,
 > using fixed canonicalized system library paths and `libcrypto`
 > (`OPENSSL_hexstr2buf`, `OPENSSL_buf2hexstr`, `CRYPTO_malloc`, `CRYPTO_free`,
@@ -48,24 +56,29 @@ host; use an independently audited native Argon2 backend for production.
 > module identity/attestation check is accidental-misuse/ABI-drift defense,
 > not an in-process security boundary. Production hashing and verification are
 > strictly Argon2id-only; Argon2d/Argon2i remain in the explicitly
-> non-production namespace. Cleanse/free failures are hard cleanup failures. Runtime probes
-> run a fixed Argon2id KAT plus explicit cleanse verification and only then
+> non-production namespace. Cleanse/free failures are hard cleanup failures. Runtime status
+> probes run a fixed Argon2id KAT plus explicit cleanse verification and only then
 > report native FFI invocation and native temporary-buffer cleansing callable;
-> they never
-> reports `production_ready: yes`, `production_api: yes`,
+> under the shipped bridge they never
+> report `production_ready: yes`, `production_api: yes`,
 > `hardened_backend_available: yes`, `production_secret_use_allowed: yes`, or
-> `zeroization_supported: yes` while constant-time execution and whole-memory
-> zeroization are unproven (`production_api: no`,
+> `zeroization_supported: yes` while the hardened attestation is absent
+> (`production_api: no`,
 > `facade_production_api: no`, `facade_demoted_from_production: yes`,
-> `production_backend_available: no`). `argon2_production_hash(...)` and
-> `argon2_production_verify(...)` therefore always fail closed through a
-> structured `non_production` error before inspecting any credential, even
-> when the native binding itself is callable. Policy descriptors and export isolation
+> `production_backend_available: no`). With the shipped bridge,
+> `argon2_production_hash(...)` and
+> `argon2_production_verify(...)` unconditionally reject with a structured
+> `non_production` error before inspecting any credential, even when the native
+> binding itself is callable; only a bridge that attests the complete audited
+> hardened fd-anchored backend contract activates the production path. Policy descriptors and export isolation
 > remain machine-readable through `argon2_facade_status()`,
 > `argon2_api_isolation_policy()`, `argon2_security_profile()`, and
-> `argon2_hardened_backend_requirement()`. The facade never exports the
-> pure-VM hashing, verification, PHC encode/decode, or parameter-validation
-> API; those live only behind the explicitly non-production namespace
+> `argon2_hardened_backend_requirement()`. Native diagnostic probe helpers are
+> not exported from the production facade at all; probe coverage lives only in
+> the test-support-only module `crypto_argon2_diagnostic_probe` under
+> `tests/support/`. The facade never exports the pure-VM hashing,
+> verification, PHC encode/decode, or parameter-validation API; those live only
+> behind the explicitly non-production namespace
 > `crypto_argon2_non_production` (`import crypto_argon2_non_production to A`).
 > The non-production opt-in marker below is an accidental-use guard, **not** a
 > security capability or per-consumer isolation boundary.
@@ -84,8 +97,11 @@ host; use an independently audited native Argon2 backend for production.
 > converted password/secret/associated-data byte lists, materialized H0 input,
 > and derived tags/verification intermediates are ordinary immutable Redblue
 > values and `argon2_zeroization_supported()` remains `no`;
-> `argon2_wipe(values)` only returns a fresh zero-filled list as non-erasure
-> hygiene and never mutates or scrubs the original input.
+> `argon2_wipe(values)` fails closed with an `unsupported` error because
+> immutable values cannot be erased in place, and
+> `argon2_non_erasure_zero_copy(values)` only returns a fresh zero-filled flat
+> list as explicitly named non-erasure hygiene and never mutates or scrubs the
+> original input.
 
 The implementation follows RFC 9106 and the public Argon2 reference
 implementation for block filling, indexing, compression, and PHC encoding. It
@@ -98,17 +114,19 @@ Redblue's exact integer range.
 The deployable facade is `src/crypto_argon2.rbl`, which imports its thin
 internal FFI/path bridge `src/crypto_argon2_ffi_bridge.rbl`; these are the only
 entries in `modules/` (test builds may shadow the bridge under `tests/modules/`
-to inject deterministic mock libraries). The facade's production-named hashing
-and verification entry points remain fail-closed compatibility guards because
-the hardened constant-time/zeroization contract is unmet. The isolated pure-VM non-production test-vector
+to inject deterministic mock libraries). Under the shipped bridge the facade's
+production-named hashing and verification entry points remain fail-closed
+compatibility guards; they activate only when a bridge structurally attests the
+complete audited hardened fd-anchored constant-time/zeroization backend
+contract. The isolated pure-VM non-production test-vector
 implementation lives at `tests/support/crypto_argon2_non_production.rbl` and is
 resolved for package tests through `tests/modules/`; it is deliberately absent
 from `src/` and from the package `modules/` directory so callers of a deployed
 package cannot import the pure-VM Argon2 implementation. Policy descriptors
 publish `pure_vm_module_deployed: no`, `pure_vm_module_shipping_scope:
 "test-support-only-not-in-package-modules"`, and a deployable module surface
-of `"facade-only"` because the hardened production contract is unmet even when
-the native FFI binding is callable.
+of `"facade-only"`; with the shipped unattested bridge the hardened production
+contract is unmet even when the native FFI diagnostic binding is callable.
 
 ```redblue
 // Demoted non-production facade: policy helpers and fail-closed guards only.
@@ -229,19 +247,27 @@ states `work_budget_scope: "primitive-hashing-and-memory-operations-only"`,
 `work_budget_excludes` listing text-to-UTF-8 conversion, byte-sequence copies,
 H0 buffer chain assembly, and the fixed-budget tag compare.
 
-### Production gate and zeroization helpers
+### Non-production gate and zeroization helpers
 
-- `argon2_production_hash(...)` and `argon2_production_verify(...)` use the
-  host-native FFI libargon2 backend when its runtime probe succeeds; otherwise
-  they fail closed with `crypto_argon2: non_production: ...` before touching
-  any credential.
+- `argon2_production_hash(...)` and `argon2_production_verify(...)` are
+  fail-closed compatibility guards under the shipped non-production bridge:
+  they unconditionally reject with `crypto_argon2: non_production: ...` before
+  opening libraries or touching any credential, even when the diagnostic
+  native FFI libargon2 binding is callable. A bridge that attests the complete
+  audited hardened fd-anchored contract activates the production libargon2
+  path with native temporary buffer cleansing before free.
 - `argon2_facade_status()` publishes the machine-readable readiness or demotion
-  record (`production_api`, `facade_production_api`,
-  `facade_demoted_from_production`, and `demotion_reason`).
+  record (`production_api: no`, `facade_production_api: no`,
+  `facade_demoted_from_production: yes`, `production_ready: no`, and
+  `demotion_reason`), explicitly scoping the package as non-production.
 - `argon2_require_production_safe()`, `argon2_production_secret_use_allowed()`,
   `argon2_hardened_backend_available()`, and `argon2_zeroization_supported()`
-  reflect the same runtime backend probe (`yes` when native invocation is
-  available, otherwise `no`).
+  represent the production contract gate: under the shipped unattested bridge
+  they remain fail-closed (`no`/raising), and diagnostic native invocation alone
+  never enables production use. Only the complete structured hardened
+  attestation enables the first three; whole-memory Redblue value zeroization
+  remains unsupported (`zeroization_supported: no`) because immutable runtime
+  values cannot be erased in place.
 - `argon2_hardened_backend_requirement()` returns the required backend class
   and the production KDF policy (Argon2id, 19456 KiB minimum / 65536 KiB
   recommended memory, 2 minimum / 3 recommended passes, 1+ lanes, 16+ byte
@@ -250,11 +276,18 @@ H0 buffer chain assembly, and the fixed-budget tag compare.
   descriptor including `production_ready: no`,
   `constant_time_guarantee: no`, `memory_zeroization_guarantee: no`, retained
   secret-material categories, and zeroization guidance.
-- `argon2_wipe(values)` returns a fresh zero-filled list of the same length for
-  non-erasure hygiene only; it does not mutate or scrub the immutable input.
-  Non-list inputs (including secret text) fail closed with a structured
-  `bad_type` error; lists over 65536 entries fail closed with a structured
-  `too_long` error.
+- `argon2_wipe(values)` fails closed with a structured `unsupported` error for
+  every input because immutable Redblue values cannot be erased in place and no
+  in-place erasure or zeroization guarantee is available.
+- `argon2_non_erasure_zero_copy(values)` is the explicitly named non-erasure
+  hygiene helper: it returns a fresh zero-filled flat list and does not mutate
+  or scrub the immutable input. Each top-level byte contributes one scalar
+  zero, and each top-level nested byte list is validated (its elements count
+  toward the 65536-entry cap) but flattened to a single scalar zero in the
+  returned list; deeper nesting is rejected. Non-list inputs (including secret
+  text) fail closed with a structured `bad_type` error; combined lists over
+  65536 entries fail closed with a structured `too_long` error. This return
+  value is not erasure proof and must not be used as one.
 
 ### `argon2_params_validate(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data)`
 

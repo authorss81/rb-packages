@@ -81,13 +81,13 @@ test "selector and mode UTF-8 byte cap and normalization boundaries"
     expect raised to be 1
 end
 
-test "argon2_wipe non-list inputs and cap boundary are stable across modules"
+test "argon2_non_erasure_zero_copy non-list inputs and cap boundary are stable across modules"
     import crypto_argon2_non_production to A
     import crypto_argon2 to F
     for each non_list in [nothing, yes, no, 0, 1.5, "secret", {key: [1, 2]}]
         set raised to 0
         try
-            set ignored to A.argon2_wipe(non_list)
+            set ignored to A.argon2_non_erasure_zero_copy(non_list)
         catch error of Runtime problem
             expect contains(problem.message, "crypto_argon2: bad_type:") to be yes
             set raised to raised + 1
@@ -95,7 +95,7 @@ test "argon2_wipe non-list inputs and cap boundary are stable across modules"
         expect raised to be 1
         set raised to 0
         try
-            set ignored to F.argon2_wipe(non_list)
+            set ignored to F.argon2_non_erasure_zero_copy(non_list)
         catch error of Runtime problem
             expect contains(problem.message, "crypto_argon2: bad_type:") to be yes
             set raised to raised + 1
@@ -103,8 +103,8 @@ test "argon2_wipe non-list inputs and cap boundary are stable across modules"
         expect raised to be 1
     end
     // Nested lists are still lists: only length is inspected, not element type.
-    expect A.argon2_wipe([1, [2, 3]]) to be [0, 0]
-    expect F.argon2_wipe([1, [2, 3]]) to be [0, 0]
+    expect A.argon2_non_erasure_zero_copy([1, [2, 3]]) to be [0, 0]
+    expect F.argon2_non_erasure_zero_copy([1, [2, 3]]) to be [0, 0]
     // Exact cap succeeds, cap + 1 fails closed in both modules.
     set cap_list to []
     set index to 0
@@ -112,12 +112,12 @@ test "argon2_wipe non-list inputs and cap boundary are stable across modules"
         append("cap_list", 255)
         set index to index + 1
     end
-    expect length(A.argon2_wipe(cap_list)) to be 65536
-    expect length(F.argon2_wipe(cap_list)) to be 65536
+    expect length(A.argon2_non_erasure_zero_copy(cap_list)) to be 65536
+    expect length(F.argon2_non_erasure_zero_copy(cap_list)) to be 65536
     append("cap_list", 255)
     set raised to 0
     try
-        set ignored to A.argon2_wipe(cap_list)
+        set ignored to A.argon2_non_erasure_zero_copy(cap_list)
     catch error of Runtime problem
         expect contains(problem.message, "crypto_argon2: too_long: values exceeds the maximum wipe length of 65536 entries") to be yes
         set raised to raised + 1
@@ -125,7 +125,7 @@ test "argon2_wipe non-list inputs and cap boundary are stable across modules"
     expect raised to be 1
     set raised to 0
     try
-        set ignored to F.argon2_wipe(cap_list)
+        set ignored to F.argon2_non_erasure_zero_copy(cap_list)
     catch error of Runtime problem
         expect contains(problem.message, "crypto_argon2: too_long: values exceeds the maximum wipe length of 65536 entries") to be yes
         set raised to raised + 1

@@ -6,10 +6,11 @@
 // - Raw realpath bridge returns are type-checked before any text use.
 // - Encoded output sizing fails closed instead of silently clamping.
 // - Production verification input handling is one fail-closed policy.
-// - argon2_wipe rejects arbitrary non-byte list entries.
+// - argon2_non_erasure_zero_copy rejects arbitrary non-byte list entries.
 
 test "fd identity binding rejects size timestamp uid and mode drift before symbols"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     set modes to [
         "mismatch_size",
@@ -49,6 +50,7 @@ end
 
 test "path validation rejects non-regular mode type bits for files"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
@@ -61,7 +63,7 @@ test "path validation rejects non-regular mode type bits for files"
         set bad_stat to {kind: "file", is_symlink: no, uid: 0, mode: 16877, dev: 1, inode: 111, size: 123, mtime: 1700000000, mtime_ns: 1700000000000, ctime: 1700000000, ctime_ns: 1700000000000}
         set set_stat to B.test_set_stat_override(candidate, bad_stat)
         expect set_stat to be yes
-        set result to F.argon2_native_path_probe(candidate, cap)
+        set result to DP.argon2_native_path_probe(candidate, cap)
         expect result.ok to be no
         expect contains(result.reason, "mode metadata is not a regular file") to be yes
     finally
@@ -72,6 +74,7 @@ end
 
 test "unanchored loader refusal performs zero path probes and zero opens"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     try
         set selected to B.test_set_scenario("kat")
@@ -96,6 +99,7 @@ end
 
 test "raw non-text realpath bridge returns fail closed without type coercion"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
@@ -108,7 +112,7 @@ test "raw non-text realpath bridge returns fail closed without type coercion"
             expect cleared to be yes
             set set_rp to B.test_set_realpath_override(candidate, raw_value)
             expect set_rp to be yes
-            set result to F.argon2_native_path_probe(candidate, cap)
+            set result to DP.argon2_native_path_probe(candidate, cap)
             expect result.ok to be no
             expect contains(result.reason, "canonical path differs") to be yes
         end
@@ -120,6 +124,7 @@ end
 
 test "encoded output malformed and oversized returns fail closed with complete cleanup"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     set scenarios to [
         {name: "short_encoded", want: "malformed encoded hash output hex"},
@@ -151,6 +156,7 @@ end
 
 test "failed ASN1 holder copy skips stale cleanse and success uses actual length"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     try
         set selected to B.test_set_scenario("asn1_set_fail_stale_holder")
@@ -174,6 +180,7 @@ end
 
 test "orphan recovery throw path is fail closed and cleanup invocation is bounded"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     try
         set selected to B.test_set_scenario("orphan_take_throw")
@@ -193,11 +200,12 @@ test "orphan recovery throw path is fail closed and cleanup invocation is bounde
     end
 end
 
-test "argon2_wipe rejects arbitrary list entries in both modules"
+test "argon2_non_erasure_zero_copy rejects arbitrary list entries in both modules"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_non_production to A
-    expect A.argon2_wipe([1, [2, 3], 255.0]) to be [0, 0, 0]
-    expect F.argon2_wipe([1, [2, 3], 255.0]) to be [0, 0, 0]
+    expect A.argon2_non_erasure_zero_copy([1, [2, 3], 255.0]) to be [0, 0, 0]
+    expect F.argon2_non_erasure_zero_copy([1, [2, 3], 255.0]) to be [0, 0, 0]
     set bad_entries to [
         ["text"],
         [{}],
@@ -212,7 +220,7 @@ test "argon2_wipe rejects arbitrary list entries in both modules"
     for each bad in bad_entries
         set raised_a to 0
         try
-            set ignored to A.argon2_wipe(bad)
+            set ignored to A.argon2_non_erasure_zero_copy(bad)
         catch error of Runtime problem
             expect contains(problem.message, "crypto_argon2: bad_type:") to be yes
             set raised_a to raised_a + 1
@@ -220,7 +228,7 @@ test "argon2_wipe rejects arbitrary list entries in both modules"
         expect raised_a to be 1
         set raised_f to 0
         try
-            set ignored to F.argon2_wipe(bad)
+            set ignored to F.argon2_non_erasure_zero_copy(bad)
         catch error of Runtime problem
             expect contains(problem.message, "crypto_argon2: bad_type:") to be yes
             set raised_f to raised_f + 1

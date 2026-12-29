@@ -415,7 +415,7 @@ test "descriptor parity, deployable-surface isolation, and byte/input hardening"
     expect oversized_tag_raised to be 1
     set oversized_wipe_raised to 0
     try
-        set ignored to A.argon2_wipe(oversized)
+        set ignored to A.argon2_non_erasure_zero_copy(oversized)
     catch error of Runtime problem
         expect contains(problem.message, "crypto_argon2: too_long:") to be yes
         set oversized_wipe_raised to oversized_wipe_raised + 1

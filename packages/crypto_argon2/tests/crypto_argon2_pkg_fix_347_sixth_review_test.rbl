@@ -9,6 +9,7 @@
 
 test "ASN1 holder cleanse uses actual length and rejects malformed lengths safely"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     try
         set cases to [
@@ -40,6 +41,7 @@ end
 
 test "short and wrong textual realpath and malformed path metadata fail closed"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
@@ -52,20 +54,20 @@ test "short and wrong textual realpath and malformed path metadata fail closed"
             expect cleared to be yes
             set set_rp to B.test_set_realpath_override(candidate, bad_path)
             expect set_rp to be yes
-            set result to F.argon2_native_path_probe(candidate, cap)
+            set result to DP.argon2_native_path_probe(candidate, cap)
             expect result.ok to be no
         end
         set cleared to B.test_clear_path_overrides()
         expect cleared to be yes
         set set_missing to B.test_set_stat_missing(candidate)
         expect set_missing to be yes
-        set missing_result to F.argon2_native_path_probe(candidate, cap)
+        set missing_result to DP.argon2_native_path_probe(candidate, cap)
         expect missing_result.ok to be no
         set cleared to B.test_clear_path_overrides()
         expect cleared to be yes
         set set_throw to B.test_set_stat_throw(candidate)
         expect set_throw to be yes
-        set throw_result to F.argon2_native_path_probe(candidate, cap)
+        set throw_result to DP.argon2_native_path_probe(candidate, cap)
         expect throw_result.ok to be no
         expect contains(throw_result.reason, "metadata could not be verified") to be yes
         set malformed_stats to [
@@ -78,7 +80,7 @@ test "short and wrong textual realpath and malformed path metadata fail closed"
             expect cleared to be yes
             set set_bad to B.test_set_stat_override(candidate, stat_bad)
             expect set_bad to be yes
-            set bad_result to F.argon2_native_path_probe(candidate, cap)
+            set bad_result to DP.argon2_native_path_probe(candidate, cap)
             expect bad_result.ok to be no
         end
     finally
@@ -90,6 +92,7 @@ end
 test "unshadowed production bridge refuses native capability and orphan ledger"
     import crypto_argon2_production_bridge to P
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_non_production to A
     set att to P.bridge_attestation()
     expect att.ok to be no

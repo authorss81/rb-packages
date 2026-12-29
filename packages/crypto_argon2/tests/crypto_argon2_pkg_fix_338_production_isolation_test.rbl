@@ -137,8 +137,8 @@ test "production facade export surface matches policy and pure-VM names are unre
     // facade export surface and fail at runtime lookup. The full
     // non-production module inventory is checked separately for exact export
     // parity (including shared/guard exports).
-    expect length(isolation.non_production_entry_points) to be 30
-    expect length(isolation.non_production_module_exports) to be 30
+    expect length(isolation.non_production_entry_points) to be 31
+    expect length(isolation.non_production_module_exports) to be 31
     expect length(isolation.non_production_exclusive_entry_points) to be 18
     set non_prod_names to isolation.non_production_exclusive_entry_points
     expect length(non_prod_names) to be 18

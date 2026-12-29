@@ -4,6 +4,7 @@
 test "malformed/lone-surrogate and multibyte chunk boundaries cover both modules"
     import crypto_argon2_non_production to A
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
     to a2_347c_repeat_bytes(value, count)
         set out to []
@@ -115,6 +116,7 @@ end
 
 test "deployed native transport handles embedded NUL, malformed bytes, and max caps"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
@@ -143,7 +145,7 @@ test "deployed native transport handles embedded NUL, malformed bytes, and max c
         set set_rc to B.test_set_verify_rc(0)
         expect set_rc to be yes
         set pwd_list to [112, 0, 115, 115, 119, 111, 114, 100, 0, 255]
-        expect F.argon2_native_verify_probe(pwd_list, kat_encoded, 2, cap) to be yes
+        expect DP.argon2_native_verify_probe(pwd_list, kat_encoded, 2, cap) to be yes
         set summary to B.test_summary()
         expect summary.verify_count to be 1
         expect summary.last_verify_password_len to be 10
@@ -156,7 +158,7 @@ test "deployed native transport handles embedded NUL, malformed bytes, and max c
         expect selected to be yes
         set set_rc to B.test_set_verify_rc(0)
         set pwd_text to "pass" + bytes.text([0]) + "word"
-        expect F.argon2_native_verify_probe(pwd_text, kat_encoded, 2, cap) to be yes
+        expect DP.argon2_native_verify_probe(pwd_text, kat_encoded, 2, cap) to be yes
         set summary to B.test_summary()
         expect summary.verify_count to be 1
         expect summary.last_verify_password_len to be 9
@@ -168,7 +170,7 @@ test "deployed native transport handles embedded NUL, malformed bytes, and max c
         expect selected to be yes
         set set_rc to B.test_set_verify_rc(0)
         set malformed_list to [237, 160, 128, 0, 255]
-        expect F.argon2_native_verify_probe(malformed_list, kat_encoded, 2, cap) to be yes
+        expect DP.argon2_native_verify_probe(malformed_list, kat_encoded, 2, cap) to be yes
         set summary to B.test_summary()
         expect summary.last_verify_password_len to be 5
         expect summary.last_verify_password_hex to be hex.encode(malformed_list)
@@ -182,7 +184,7 @@ test "deployed native transport handles embedded NUL, malformed bytes, and max c
         set selected to B.test_set_scenario("kat")
         expect selected to be yes
         set set_rc to B.test_set_verify_rc(0)
-        expect F.argon2_native_verify_probe(exact_password, kat_encoded, 2, cap) to be yes
+        expect DP.argon2_native_verify_probe(exact_password, kat_encoded, 2, cap) to be yes
         set summary to B.test_summary()
         expect summary.verify_count to be 1
         expect summary.last_verify_password_len to be 65536
@@ -194,7 +196,7 @@ test "deployed native transport handles embedded NUL, malformed bytes, and max c
         expect selected to be yes
         set raised to 0
         try
-            set ignored to F.argon2_native_verify_probe(exact_password + "a", kat_encoded, 2, cap)
+            set ignored to DP.argon2_native_verify_probe(exact_password + "a", kat_encoded, 2, cap)
         catch error of Runtime problem
             expect contains(problem.message, "crypto_argon2: bad_parameter:") to be yes
             expect contains(problem.message, "exceeds the maximum byte length of 65536") to be yes
@@ -212,7 +214,7 @@ test "deployed native transport handles embedded NUL, malformed bytes, and max c
         for each bad_password in [[1, 256], [1, -1], [1, 1.5], [1, "a"], [1, nothing], [1, yes], nothing, 7, yes, {}]
             set raised to 0
             try
-                set ignored to F.argon2_native_verify_probe(bad_password, kat_encoded, 2, cap)
+                set ignored to DP.argon2_native_verify_probe(bad_password, kat_encoded, 2, cap)
             catch error of Runtime problem
                 expect contains(problem.message, "crypto_argon2:") to be yes
                 set raised to raised + 1
@@ -231,7 +233,7 @@ test "deployed native transport handles embedded NUL, malformed bytes, and max c
         expect selected to be yes
         set exact_encoded to a2_347c_repeat_ascii("a", 16384)
         expect length(bytes.from_text(exact_encoded)) to be 16384
-        expect F.argon2_native_verify_probe("password", exact_encoded, 2, cap) to be no
+        expect DP.argon2_native_verify_probe("password", exact_encoded, 2, cap) to be no
         for each bad_encoded in [
             kat_encoded + bytes.text([0]),
             kat_encoded + "\n",
@@ -241,7 +243,7 @@ test "deployed native transport handles embedded NUL, malformed bytes, and max c
         ]
             set raised to 0
             try
-                set ignored to F.argon2_native_verify_probe("password", bad_encoded, 2, cap)
+                set ignored to DP.argon2_native_verify_probe("password", bad_encoded, 2, cap)
             catch error of Runtime problem
                 expect contains(problem.message, "crypto_argon2: bad_parameter:") to be yes
                 expect contains(problem.message, "bounded printable ASCII text") to be yes

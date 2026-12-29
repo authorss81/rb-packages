@@ -8,6 +8,7 @@
 
 test "mocked native FFI KAT success verifies marshaling, cleanup, and honesty"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     set selected to B.test_set_scenario("kat")
     expect selected to be yes
@@ -115,6 +116,7 @@ end
 
 test "mocked native FFI hostile scenarios fail closed with complete cleanup"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     set cases to [
         {name: "hash_rc", want: "argon2_hash failed with error code -35"},
@@ -195,6 +197,7 @@ end
 
 test "mocked native verify return codes exercise success, mismatch, malformed, and unexpected branches"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
@@ -210,7 +213,7 @@ test "mocked native verify return codes exercise success, mismatch, malformed, a
             expect selected to be yes
             set set_rc to B.test_set_verify_rc(case.rc)
             expect set_rc to be yes
-            set verified to F.argon2_native_verify_probe("password", kat_encoded, 2, cap)
+            set verified to DP.argon2_native_verify_probe("password", kat_encoded, 2, cap)
             expect verified to be case.want
             set summary to B.test_summary()
             expect summary.verify_count to be 1
@@ -228,7 +231,7 @@ test "mocked native verify return codes exercise success, mismatch, malformed, a
         set set_rc to B.test_set_verify_rc(-1)
         set raised to 0
         try
-            set ignored to F.argon2_native_verify_probe("password", kat_encoded, 2, cap)
+            set ignored to DP.argon2_native_verify_probe("password", kat_encoded, 2, cap)
         catch error of Runtime problem
             expect contains(problem.message, "argon2_verify failed with error code -1") to be yes
             set raised to raised + 1
@@ -245,7 +248,7 @@ test "mocked native verify return codes exercise success, mismatch, malformed, a
         set selected to B.test_set_scenario("verify_throw")
         set raised to 0
         try
-            set ignored to F.argon2_native_verify_probe("password", kat_encoded, 2, cap)
+            set ignored to DP.argon2_native_verify_probe("password", kat_encoded, 2, cap)
         catch error of Runtime problem
             expect contains(problem.message, "native backend argon2_verify invocation unavailable") to be yes
             set raised to raised + 1
@@ -265,6 +268,7 @@ end
 
 test "configurable mock path metadata rejects every untrusted path branch"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
@@ -282,7 +286,7 @@ test "configurable mock path metadata rejects every untrusted path branch"
         for each bad in [bad_uid, missing_uid, malformed_uid]
             set cleared to B.test_clear_path_overrides()
             set set_stat to B.test_set_stat_override(candidate, bad)
-            set result to F.argon2_native_path_probe(candidate, cap)
+            set result to DP.argon2_native_path_probe(candidate, cap)
             expect result.ok to be no
             expect contains(result.reason, "owner metadata is missing or not root-owned") to be yes
         end
@@ -295,14 +299,14 @@ test "configurable mock path metadata rejects every untrusted path branch"
         for each bad in [group_writable, world_writable]
             set cleared to B.test_clear_path_overrides()
             set set_stat to B.test_set_stat_override(candidate, bad)
-            set result to F.argon2_native_path_probe(candidate, cap)
+            set result to DP.argon2_native_path_probe(candidate, cap)
             expect result.ok to be no
             expect contains(result.reason, "group- or world-writable") to be yes
         end
         for each bad in [missing_mode, malformed_mode]
             set cleared to B.test_clear_path_overrides()
             set set_stat to B.test_set_stat_override(candidate, bad)
-            set result to F.argon2_native_path_probe(candidate, cap)
+            set result to DP.argon2_native_path_probe(candidate, cap)
             expect result.ok to be no
             expect contains(result.reason, "mode metadata is missing or malformed") to be yes
         end
@@ -323,7 +327,7 @@ test "configurable mock path metadata rejects every untrusted path branch"
         for each bad in [wrong_kind, symlink_stat, symlink_kind, missing_kind, missing_symlink, non_text_kind, string_symlink_no, string_symlink_yes, numeric_symlink, null_symlink]
             set cleared to B.test_clear_path_overrides()
             set set_stat to B.test_set_stat_override(candidate, bad)
-            set result to F.argon2_native_path_probe(candidate, cap)
+            set result to DP.argon2_native_path_probe(candidate, cap)
             expect result.ok to be no
             expect contains(result.reason, "not a regular non-symlink file") to be yes
         end
@@ -339,7 +343,7 @@ test "configurable mock path metadata rejects every untrusted path branch"
         ]
             set cleared to B.test_clear_path_overrides()
             set set_stat to B.test_set_stat_override(candidate, item.stat)
-            set result to F.argon2_native_path_probe(candidate, cap)
+            set result to DP.argon2_native_path_probe(candidate, cap)
             expect result.ok to be no
             expect contains(result.reason, item.want) to be yes
         end
@@ -347,34 +351,34 @@ test "configurable mock path metadata rejects every untrusted path branch"
         // lstat missing/throw.
         set cleared to B.test_clear_path_overrides()
         set set_missing to B.test_set_stat_missing(candidate)
-        set result to F.argon2_native_path_probe(candidate, cap)
+        set result to DP.argon2_native_path_probe(candidate, cap)
         expect result.ok to be no
         expect contains(result.reason, "metadata could not be verified") to be yes
         set cleared to B.test_clear_path_overrides()
         set set_throw to B.test_set_stat_throw(candidate)
-        set result to F.argon2_native_path_probe(candidate, cap)
+        set result to DP.argon2_native_path_probe(candidate, cap)
         expect result.ok to be no
         expect contains(result.reason, "metadata could not be verified") to be yes
 
         // realpath mismatch/throw/non-ASCII/NUL canonical paths.
         set cleared to B.test_clear_path_overrides()
         set set_rp to B.test_set_realpath_override(candidate, "/usr/lib/x86_64-linux-gnu/evil.so")
-        set result to F.argon2_native_path_probe(candidate, cap)
+        set result to DP.argon2_native_path_probe(candidate, cap)
         expect result.ok to be no
         expect contains(result.reason, "canonical path differs") to be yes
         set cleared to B.test_clear_path_overrides()
         set set_rp to B.test_set_realpath_throw(candidate)
-        set result to F.argon2_native_path_probe(candidate, cap)
+        set result to DP.argon2_native_path_probe(candidate, cap)
         expect result.ok to be no
         expect contains(result.reason, "could not be resolved") to be yes
         set cleared to B.test_clear_path_overrides()
         set set_rp to B.test_set_realpath_override(candidate, candidate + bytes.text([0]))
-        set result to F.argon2_native_path_probe(candidate, cap)
+        set result to DP.argon2_native_path_probe(candidate, cap)
         expect result.ok to be no
         expect contains(result.reason, "canonical path differs") to be yes
         set cleared to B.test_clear_path_overrides()
         set set_rp to B.test_set_realpath_override(candidate, "/usr/lib/x86_64-linux-gnu/é")
-        set result to F.argon2_native_path_probe(candidate, cap)
+        set result to DP.argon2_native_path_probe(candidate, cap)
         expect result.ok to be no
         expect contains(result.reason, "canonical path differs") to be yes
 
@@ -382,13 +386,13 @@ test "configurable mock path metadata rejects every untrusted path branch"
         set cleared to B.test_clear_path_overrides()
         set bad_ancestor to {kind: "directory", is_symlink: no, uid: 0, mode: 511, dev: 1, inode: 5, size: 123}
         set set_stat to B.test_set_stat_override("/usr/lib", bad_ancestor)
-        set result to F.argon2_native_path_probe(candidate, cap)
+        set result to DP.argon2_native_path_probe(candidate, cap)
         expect result.ok to be no
         expect contains(result.reason, "group- or world-writable") to be yes
         set cleared to B.test_clear_path_overrides()
         set bad_root to {kind: "directory", is_symlink: no, uid: 1, mode: 493, dev: 1, inode: 5, size: 123}
         set set_stat to B.test_set_stat_override("/", bad_root)
-        set result to F.argon2_native_path_probe(candidate, cap)
+        set result to DP.argon2_native_path_probe(candidate, cap)
         expect result.ok to be no
         expect contains(result.reason, "owner metadata is missing or not root-owned") to be yes
 
@@ -396,11 +400,11 @@ test "configurable mock path metadata rejects every untrusted path branch"
         set non_ascii_candidate to "/usr/lib/x86_64-linux-gnu/libargon2é.so.1"
         set nul_candidate to "/usr/lib/x86_64-linux-gnu/libargon2" + bytes.text([0]) + ".so.1"
         for each bad_candidate in [non_ascii_candidate, nul_candidate, "relative/x86_64-linux-gnu/lib.so", "/usr/lib/x86_64-linux-gnu/../libargon2.so.1", "/usr/lib//x86_64-linux-gnu/libargon2.so.1", "/"]
-            set result to F.argon2_native_path_probe(bad_candidate, cap)
+            set result to DP.argon2_native_path_probe(bad_candidate, cap)
             expect result.ok to be no
             expect contains(result.reason, "trusted ASCII absolute path") to be yes
         end
-        set result to F.argon2_native_path_probe("/usr/lib64/libargon2.so.1", cap)
+        set result to DP.argon2_native_path_probe("/usr/lib64/libargon2.so.1", cap)
         expect result.ok to be no
         expect contains(result.reason, "does not prove a supported LP64") to be yes
         // Untrusted lexical paths are rejected before any lstat or realpath
@@ -410,14 +414,14 @@ test "configurable mock path metadata rejects every untrusted path branch"
         set outside_candidate to "/tmp/x86_64-linux-gnu/libargon2.so.1"
         set set_stat to B.test_set_stat_override(outside_candidate, good_stat)
         set set_rp to B.test_set_realpath_override(outside_candidate, outside_candidate)
-        set result to F.argon2_native_path_probe(outside_candidate, cap)
+        set result to DP.argon2_native_path_probe(outside_candidate, cap)
         expect result.ok to be no
         expect contains(result.reason, "outside trusted system roots") to be yes
         set outside_summary to B.test_summary()
         expect outside_summary.lstat_count to be 0
         expect outside_summary.realpath_count to be 0
         set outside_nested to "/tmp/x86_64-linux-gnu/nested/libargon2.so.1"
-        set result to F.argon2_native_path_probe(outside_nested, cap)
+        set result to DP.argon2_native_path_probe(outside_nested, cap)
         expect result.ok to be no
         expect contains(result.reason, "outside trusted system roots") to be yes
         set outside_summary2 to B.test_summary()
@@ -427,10 +431,10 @@ test "configurable mock path metadata rejects every untrusted path branch"
 
         // Sanity: clean root-owned metadata passes the same probe.
         set cleared to B.test_clear_path_overrides()
-        set result to F.argon2_native_path_probe(candidate, cap)
+        set result to DP.argon2_native_path_probe(candidate, cap)
         expect result.ok to be yes
         expect result.path to be candidate
-        set root_ok to F.argon2_native_path_probe("/usr/lib/x86_64-linux-gnu/libargon2.so.1", cap)
+        set root_ok to DP.argon2_native_path_probe("/usr/lib/x86_64-linux-gnu/libargon2.so.1", cap)
         expect root_ok.ok to be yes
     finally
         set reset to B.test_set_scenario("real")
@@ -440,6 +444,7 @@ end
 
 test "hostile native verify PHC parameters and type pins reject before FFI"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
@@ -464,7 +469,7 @@ test "hostile native verify PHC parameters and type pins reject before FFI"
             // If validation failed open, rc=0 would make the probe return yes.
             set set_rc to B.test_set_verify_rc(0)
             expect set_rc to be yes
-            set verified to F.argon2_native_verify_probe("password", encoded, 2, cap)
+            set verified to DP.argon2_native_verify_probe("password", encoded, 2, cap)
             expect verified to be no
             set summary to B.test_summary()
             expect summary.verify_count to be 0
@@ -478,7 +483,7 @@ test "hostile native verify PHC parameters and type pins reject before FFI"
         set selected to B.test_set_scenario("kat")
         expect selected to be yes
         set set_rc to B.test_set_verify_rc(0)
-        set mismatch to F.argon2_native_verify_probe("password", "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$" + good_tag, 1, cap)
+        set mismatch to DP.argon2_native_verify_probe("password", "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$" + good_tag, 1, cap)
         expect mismatch to be no
         set summary to B.test_summary()
         expect summary.verify_count to be 0
@@ -491,6 +496,7 @@ end
 
 test "deterministic mocked native KAT covers Argon2d/i/id and type pins"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
@@ -525,7 +531,7 @@ test "deterministic mocked native KAT covers Argon2d/i/id and type pins"
             expect selected to be yes
             set set_rc to B.test_set_verify_rc(0)
             expect set_rc to be yes
-            set verified to F.argon2_native_verify_probe("password", vector.encoded, vector.type, cap)
+            set verified to DP.argon2_native_verify_probe("password", vector.encoded, vector.type, cap)
             expect verified to be yes
             set vector_summary to B.test_summary()
             expect vector_summary.verify_count to be 1
@@ -542,7 +548,7 @@ test "deterministic mocked native KAT covers Argon2d/i/id and type pins"
         set selected to B.test_set_scenario("kat")
         expect selected to be yes
         set set_rc to B.test_set_verify_rc(0)
-        expect F.argon2_native_verify_probe("password", "$argon2i$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$/Rv4v9s5cYseBiwIXBIueg", 0, cap) to be no
+        expect DP.argon2_native_verify_probe("password", "$argon2i$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$/Rv4v9s5cYseBiwIXBIueg", 0, cap) to be no
         set mismatch_summary to B.test_summary()
         expect mismatch_summary.verify_count to be 0
         expect mismatch_summary.open_count to be 0
@@ -555,6 +561,7 @@ end
 
 test "strict ASCII selectors reject Unicode whitespace/case-fold and control bytes"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
@@ -571,7 +578,7 @@ test "strict ASCII selectors reject Unicode whitespace/case-fold and control byt
     for each bad in bad_selectors
         set raised to 0
         try
-            set ignored to F.argon2_native_verify_probe("password", "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA", bad, cap)
+            set ignored to DP.argon2_native_verify_probe("password", "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA", bad, cap)
         catch error of Runtime problem
             expect contains(problem.message, "crypto_argon2: bad_type: type must be argon2d, argon2i, or argon2id") to be yes
             set raised to raised + 1
@@ -602,6 +609,7 @@ end
 
 test "mock FFI enforces signatures, post-call ownership, colon hex bounds, and probe capability gates"
     import crypto_argon2 to F
+    import crypto_argon2_diagnostic_probe to DP
     import crypto_argon2_ffi_bridge to B
     import crypto_argon2_non_production to A
     set cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
@@ -641,7 +649,7 @@ test "mock FFI enforces signatures, post-call ownership, colon hex bounds, and p
         set rc_set to B.test_set_verify_rc(0)
         expect rc_set to be yes
         set kat_encoded to "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA"
-        expect F.argon2_native_verify_probe("password", kat_encoded, 2, cap) to be yes
+        expect DP.argon2_native_verify_probe("password", kat_encoded, 2, cap) to be yes
         set summary to B.test_summary()
         expect summary.overflow to be no
         expect summary.double_free to be no
@@ -675,19 +683,22 @@ test "mock FFI enforces signatures, post-call ownership, colon hex bounds, and p
         expect summary.live_count to be 0
         expect summary.free_count to be summary.alloc_count
 
-        // Diagnostic probes require a valid per-call non-production
-        // capability and fail closed before touching the FFI bridge; the
-        // isolation descriptor records that they never bypass production.
+        // Native diagnostic probes are removed from the production facade
+        // entirely (test-support-only module) and never bypass production.
         set isolation to F.argon2_api_isolation_policy()
-        expect isolation.native_diagnostic_probes_capability_gated to be yes
-        expect isolation.native_diagnostic_probes_require_hardened_contract_check to be yes
+        expect length(isolation.native_diagnostic_probes) to be 0
+        expect isolation.native_diagnostic_probes_exported to be no
+        expect isolation.native_diagnostic_probes_in_production_module to be no
+        expect isolation.native_diagnostic_probes_removed_from_production_src to be yes
+        expect isolation.native_diagnostic_probes_test_support_only to be yes
+        expect isolation.native_diagnostic_probes_deployed to be no
         expect isolation.native_diagnostic_probes_bypass_production_boundary to be no
         set selected to B.test_set_scenario("path")
         expect selected to be yes
         for each bad_cap in [nothing, yes, no, "non-production-test-vector-only", {}, {ok: yes, kind: "wrong"}]
             set raised to 0
             try
-                set ignored to F.argon2_native_path_probe("/usr/lib/x86_64-linux-gnu/libargon2.so.1", bad_cap)
+                set ignored to DP.argon2_native_path_probe("/usr/lib/x86_64-linux-gnu/libargon2.so.1", bad_cap)
             catch error of Runtime problem
                 expect contains(problem.message, "crypto_argon2: non_production_opt_in_required:") to be yes
                 set raised to raised + 1
@@ -695,7 +706,7 @@ test "mock FFI enforces signatures, post-call ownership, colon hex bounds, and p
             expect raised to be 1
             set raised to 0
             try
-                set ignored to F.argon2_native_verify_probe("password", "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA", 2, bad_cap)
+                set ignored to DP.argon2_native_verify_probe("password", "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA", 2, bad_cap)
             catch error of Runtime problem
                 expect contains(problem.message, "crypto_argon2: non_production_opt_in_required:") to be yes
                 set raised to raised + 1
@@ -713,11 +724,11 @@ test "mock FFI enforces signatures, post-call ownership, colon hex bounds, and p
         expect selected to be yes
         set lib_candidate to "/lib/x86_64-linux-gnu/libargon2.so.1"
         set set_rp to B.test_set_realpath_override(lib_candidate, "/usr/lib/x86_64-linux-gnu/libargon2.so.1")
-        set lib_probe to F.argon2_native_path_probe(lib_candidate, cap)
+        set lib_probe to DP.argon2_native_path_probe(lib_candidate, cap)
         expect lib_probe.ok to be yes
         expect lib_probe.path to be "/usr/lib/x86_64-linux-gnu/libargon2.so.1"
         set set_rp_bad to B.test_set_realpath_override(lib_candidate, "/tmp/evil/libargon2.so.1")
-        set bad_lib_probe to F.argon2_native_path_probe(lib_candidate, cap)
+        set bad_lib_probe to DP.argon2_native_path_probe(lib_candidate, cap)
         expect bad_lib_probe.ok to be no
         expect contains(bad_lib_probe.reason, "canonical path differs") to be yes
     finally
