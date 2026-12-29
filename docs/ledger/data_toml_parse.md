@@ -395,3 +395,22 @@ Package: `packages/data_toml_parse`
 - `rb test` passes for all slice suites including slice 23–26.
 - `ops-core/verify.sh data_toml_parse` exited 0:
   `[PASS] Package 'data_toml_parse' passed delta verification (57 test file(s))`.
+
+# data_toml_parse — Fix330 Resumed Review2 Test Syntax Completion
+
+Package: `packages/data_toml_parse`
+
+## Changes
+
+- Corrected the newly added `tests/data_toml_parse_slice28_fix330_review2_adversarial_test.rbl`
+  record literal setup to use `collections.namedtuple(["dtpw_config", "a b"], [1, 2])`,
+  matching the Redblue field-name syntax used by the rest of the slice tests while
+  preserving the exact prefix-sharing key assertions.
+- Preserved the existing BOM stripping implementation, source/modules mirror, and
+  all previously added regression tests.
+
+## Verification
+
+- Ran every `tests/` file for the package individually with `rb test`, including
+  `_diff_full_test.rbl` (2229/2229), `_corpus_full_test.rbl` (708/708), and
+  `_value_full_test.rbl` (266/266); all 59 test files exited 0.
