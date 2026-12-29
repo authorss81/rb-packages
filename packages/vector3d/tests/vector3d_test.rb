@@ -187,8 +187,9 @@ test "normalize rejects the zero vector"
     set caught to no
     try
         set n to V.normalize(V.new(0, 0, 0))
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: cannot normalize the zero vector") to be yes
     end
     expect caught to be yes
 end
@@ -198,8 +199,9 @@ test "new rejects a non-number x component"
     set caught to no
     try
         set v to V.new("1", 2, 3)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: new x must be a finite number") to be yes
     end
     expect caught to be yes
 end
@@ -209,8 +211,9 @@ test "new rejects a non-number y component"
     set caught to no
     try
         set v to V.new(1, nothing, 3)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: new y must be a finite number") to be yes
     end
     expect caught to be yes
 end
@@ -220,8 +223,9 @@ test "new rejects a non-number z component"
     set caught to no
     try
         set v to V.new(1, 2, yes)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: new z must be a finite number") to be yes
     end
     expect caught to be yes
 end
@@ -231,8 +235,9 @@ test "dot rejects a non-vector argument"
     set caught to no
     try
         V.dot(5, V.new(1, 2, 3))
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: dot first must be a vector with finite x, y and z components") to be yes
     end
     expect caught to be yes
 end
@@ -242,8 +247,9 @@ test "dot rejects a record with a non-number component"
     set caught to no
     try
         V.dot({x: 1, y: 2, z: "3"}, V.new(1, 2, 3))
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: dot first must be a vector with finite x, y and z components") to be yes
     end
     expect caught to be yes
 end
@@ -253,8 +259,9 @@ test "dot rejects a list with the wrong length"
     set caught to no
     try
         V.dot([1, 2], V.new(1, 2, 3))
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: dot first must be a vector with finite x, y and z components") to be yes
     end
     expect caught to be yes
 end
@@ -264,8 +271,9 @@ test "cross rejects a non-vector argument"
     set caught to no
     try
         V.cross(V.new(1, 2, 3), nothing)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: cross second must be a vector with finite x, y and z components") to be yes
     end
     expect caught to be yes
 end
@@ -275,8 +283,9 @@ test "cross rejects a list with a non-number element"
     set caught to no
     try
         V.cross([1, 2, "3"], V.new(1, 2, 3))
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: cross first must be a vector with finite x, y and z components") to be yes
     end
     expect caught to be yes
 end
@@ -286,8 +295,9 @@ test "magnitude rejects a non-vector argument"
     set caught to no
     try
         V.magnitude("vector")
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: magnitude vector must be a vector with finite x, y and z components") to be yes
     end
     expect caught to be yes
 end
@@ -297,8 +307,9 @@ test "magnitude rejects a record missing a component"
     set caught to no
     try
         V.magnitude({x: 1, y: 2})
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: magnitude vector must be a vector with finite x, y and z components") to be yes
     end
     expect caught to be yes
 end
@@ -308,8 +319,9 @@ test "normalize rejects a non-vector argument"
     set caught to no
     try
         V.normalize(3)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: normalize vector must be a vector with finite x, y and z components") to be yes
     end
     expect caught to be yes
 end
@@ -319,8 +331,9 @@ test "normalize rejects a list with the wrong length"
     set caught to no
     try
         V.normalize([1, 2, 3, 4])
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: normalize vector must be a vector with finite x, y and z components") to be yes
     end
     expect caught to be yes
 end
@@ -330,8 +343,9 @@ test "a failed call leaves the module usable"
     set caught to no
     try
         V.normalize(V.new(0, 0, 0))
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        expect contains(problem.message, "vector3d: cannot normalize the zero vector") to be yes
     end
     expect caught to be yes
     expect V.dot(V.new(1, 0, 0), V.new(0, 1, 0)) to be 0

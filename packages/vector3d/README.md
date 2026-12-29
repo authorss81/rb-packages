@@ -8,9 +8,10 @@ Concept id: `math.linear_algebra.vector3d`
 
 ## Install and import
 
-The package exposes the module `vector3d` from `src/vector3d.rb`. The
-`modules/vector3d.rb` entry point is the import path used by `rb test` and
-`rb run`.
+The package exposes the module `vector3d` from `src/vector3d.rbl`. The
+`modules/vector3d.rbl` entry point is the import path used by `rb test` and
+`rb run`; the legacy `src/vector3d.rb` and `modules/vector3d.rb` paths remain
+supported.
 
 ```redblue
 import vector3d to V
@@ -20,9 +21,14 @@ set a to V.new(1, 2, 3)
 
 ## Representation
 
-A vector is a record with numeric `x`, `y`, and `z` fields. Every public
-function also accepts a three-element list `[x, y, z]`. Functions that return a
-vector (`new`, `cross`, `normalize`) always return a record.
+A vector is a record with finite numeric `x`, `y`, and `z` fields. Every public
+function also accepts a three-element list `[x, y, z]` of finite numbers.
+Functions that return a vector (`new`, `cross`, `normalize`) always return a
+record, and magnitude/normalize scale by the largest component to avoid
+overflow and underflow. `dot` and `cross` evaluate products in a scaled domain
+when an intermediate product overflows or underflows toward zero, preserving
+exact cancellation and subnormal contributions instead of rejecting or rounding
+them away. Returned zero components are canonical positive zero.
 
 ## API
 
