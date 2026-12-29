@@ -34,6 +34,5 @@ module dns_test_helpers
         give back out
     end
 
-    export answer_packet
-    export question_packet
+    export answer_packet, question_packet
 end

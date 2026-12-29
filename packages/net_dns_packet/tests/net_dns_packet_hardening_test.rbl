@@ -1224,9 +1224,8 @@ test "SVCB and HTTPS RDATA require uncompressed TargetName and valid SvcParams"
     set alias_ok to net_dns_packet.decode_query_sections(H.question_packet(64, [0, 0, 1, 97, 0]))
     expect alias_ok.ok to be yes
     expect alias_ok.answers[0].rdata_names to be ["a"]
-    set alias_root to net_dns_packet.decode_query_sections(H.question_packet(64, [0, 0, 0]))
-    expect alias_root.ok to be yes
-    expect alias_root.answers[0].rdata_names to be ["."]
+    // AliasMode root TargetName is prohibited (ServiceMode-only).
+    expect net_dns_packet.decode_query_sections(H.question_packet(64, [0, 0, 0])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(64, [0, 0, 1, 97, 0, 0, 1, 0, 0])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 3, 119, 119, 119, 0, 0, 1, 0, 4])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(64, [0, 1, 0, 0, 1, 0, 5, 97])) to be nothing
@@ -1284,8 +1283,11 @@ test "SVCB and HTTPS validate per-key SvcParam formats"
     expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 1, 0, 0])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 1, 0, 2, 0, 104])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 1, 0, 2, 2, 104])) to be nothing
-    set no_default_valid to net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 2, 0, 0]))
+    // RFC 9460: no-default-alpn requires alpn to be present.
+    expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 2, 0, 0])) to be nothing
+    set no_default_valid to net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 1, 0, 3, 2, 104, 50, 0, 2, 0, 0]))
     expect no_default_valid.ok to be yes
+    expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 2, 0, 0, 0, 1, 0, 3, 2, 104, 50])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 2, 0, 1, 1])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 3, 0, 1, 1])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 3, 0, 3, 0, 80, 0])) to be nothing
@@ -1300,7 +1302,7 @@ test "SVCB and HTTPS validate per-key SvcParam formats"
     set ech_valid to net_dns_packet.decode_query_sections(H.question_packet(65, ech_valid_rdata))
     expect ech_valid.ok to be yes
     set ech_empty_list to net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 5, 0, 2, 0, 0]))
-    expect ech_empty_list.ok to be yes
+    expect ech_empty_list to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 5, 0, 0])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 5, 0, 1, 1])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 5, 0, 4, 0, 1, 254, 13])) to be nothing
@@ -1447,8 +1449,16 @@ test "malformed and boundary RDATA cases for HIP SIG RRSIG NSEC NXT TKEY TSIG an
     end
     expect net_dns_packet.decode_query_sections(H.question_packet(55, hip_double_ptr)) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(55, [16, 2, 0, 3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 5, 6, 7, 3, 97])) to be nothing
-    set sig_fixed to [0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    // SIG/RRSIG fixed fields: type A, alg RSA/SHA-256(8), labels 1, TTL 60,
+    // expiration 2000, inception 1000, key tag 12345.
+    set sig_fixed to [0, 1, 8, 1, 0, 0, 0, 60, 0, 0, 7, 208, 0, 0, 3, 232, 48, 57]
     set rrsig_fixed to sig_fixed
+    set valid_sig_bytes to []
+    set sig_byte_index to 0
+    while sig_byte_index < 64
+        set valid_sig_bytes to push(valid_sig_bytes, sig_byte_index)
+        set sig_byte_index to sig_byte_index + 1
+    end
     set sig_rdata to []
     for each byte in sig_fixed
         set sig_rdata to push(sig_rdata, byte)
@@ -1456,8 +1466,9 @@ test "malformed and boundary RDATA cases for HIP SIG RRSIG NSEC NXT TKEY TSIG an
     set sig_rdata to push(sig_rdata, 1)
     set sig_rdata to push(sig_rdata, 97)
     set sig_rdata to push(sig_rdata, 0)
-    set sig_rdata to push(sig_rdata, 1)
-    set sig_rdata to push(sig_rdata, 2)
+    for each byte in valid_sig_bytes
+        set sig_rdata to push(sig_rdata, byte)
+    end
     set sig_valid to net_dns_packet.decode_query_sections(H.question_packet(24, sig_rdata))
     expect sig_valid.ok to be yes
     expect sig_valid.answers[0].type_name to be "SIG"
@@ -1487,7 +1498,9 @@ test "malformed and boundary RDATA cases for HIP SIG RRSIG NSEC NXT TKEY TSIG an
         set root_sig_one to push(root_sig_one, byte)
     end
     set root_sig_one to push(root_sig_one, 0)
-    set root_sig_one to push(root_sig_one, 7)
+    for each byte in valid_sig_bytes
+        set root_sig_one to push(root_sig_one, byte)
+    end
     set root_sig_valid to net_dns_packet.decode_query_sections(H.question_packet(46, root_sig_one))
     expect root_sig_valid.ok to be yes
     expect root_sig_valid.answers[0].rdata_names to be ["."]
@@ -1497,8 +1510,9 @@ test "malformed and boundary RDATA cases for HIP SIG RRSIG NSEC NXT TKEY TSIG an
     end
     set compressed_sig_rdata to push(compressed_sig_rdata, 192)
     set compressed_sig_rdata to push(compressed_sig_rdata, 12)
-    set compressed_sig_rdata to push(compressed_sig_rdata, 1)
-    set compressed_sig_rdata to push(compressed_sig_rdata, 2)
+    for each byte in valid_sig_bytes
+        set compressed_sig_rdata to push(compressed_sig_rdata, byte)
+    end
     expect net_dns_packet.decode_query_sections(H.question_packet(24, compressed_sig_rdata)) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(46, compressed_sig_rdata)) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(24, [0, 1, 0, 1])) to be nothing
@@ -2413,18 +2427,18 @@ test "every recognized name-bearing RDATA type rejects truncation and invalid po
         set soa_tail to push(soa_tail, 0)
         set soa_index to soa_index + 1
     end
-    set sig_prefix to []
-    set sig_index to 0
-    while sig_index < 18
-        set sig_prefix to push(sig_prefix, 0)
-        set sig_index to sig_index + 1
-    end
+    set sig_prefix to [0, 1, 8, 1, 0, 0, 0, 60, 0, 0, 7, 208, 0, 0, 3, 232, 48, 57]
     set sig_rdata to []
     for each byte in sig_prefix
         set sig_rdata to push(sig_rdata, byte)
     end
-    for each byte in [1, 97, 0, 7]
+    for each byte in [1, 97, 0]
         set sig_rdata to push(sig_rdata, byte)
+    end
+    set sig_byte_index to 0
+    while sig_byte_index < 64
+        set sig_rdata to push(sig_rdata, sig_byte_index)
+        set sig_byte_index to sig_byte_index + 1
     end
     set tkey_rdata to [1, 97, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 2, 0, 0]
     set tsig_rdata to [1, 97, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 2, 0, 1, 0, 0, 0, 0]
@@ -2744,7 +2758,7 @@ test "SVCB ECH param requires structurally bounded ECHConfigList"
     set ech_valid to net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 5, 0, 21, 0, 19, 254, 13, 0, 15, 1, 0, 1, 0, 1, 42, 0, 4, 0, 1, 0, 1, 0, 0, 0]))
     expect ech_valid.ok to be yes
     set ech_empty to net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 5, 0, 2, 0, 0]))
-    expect ech_empty.ok to be yes
+    expect ech_empty to be nothing
     // Outer list length must exactly match the SvcParam value length.
     set ech_declared_too_short to net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 5, 0, 21, 0, 18, 254, 13, 0, 15, 1, 0, 1, 0, 1, 42, 0, 4, 0, 1, 0, 1, 0, 0, 0]))
     expect ech_declared_too_short to be nothing
@@ -2766,8 +2780,8 @@ test "SVCB ECH ConfigList validates inner ECHConfig fields and truncation bounds
     set base to [0, 1, 0, 0, 5, 0, 21, 0, 19, 254, 13, 0, 15, 1, 0, 1, 0, 1, 42, 0, 4, 0, 1, 0, 1, 0, 0, 0]
     set ok_decoded to net_dns_packet.decode_query_sections(H.question_packet(65, base))
     expect ok_decoded.ok to be yes
-    // Empty outer ECHConfigList is structurally valid.
-    expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 5, 0, 2, 0, 0])).ok to be yes
+    // Empty outer ECHConfigList is rejected.
+    expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 5, 0, 2, 0, 0])) to be nothing
     // Entry with only config_id (no KEM/public-key fields).
     expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 1, 0, 0, 5, 0, 7, 0, 5, 254, 13, 0, 1, 1])) to be nothing
     // KEM id zero is invalid.
@@ -2814,21 +2828,15 @@ test "APL enforces family, prefix, address length, negation bit, and zero host b
     expect net_dns_packet.decode_query_sections(H.question_packet(42, [0, 1, 24])) to be nothing
 end
 
-test "SVCB AliasMode accepts root TargetName per RFC 9460"
+test "SVCB AliasMode rejects root TargetName per RFC 9460"
     import net_dns_packet
     import dns_test_helpers to H
-    set svcb_alias_root to net_dns_packet.decode_query_sections(H.question_packet(64, [0, 0, 0]))
-    expect svcb_alias_root.ok to be yes
-    expect svcb_alias_root.answers[0].rdata_names to be ["."]
-    set https_alias_root to net_dns_packet.decode_query_sections(H.question_packet(65, [0, 0, 0]))
-    expect https_alias_root.ok to be yes
-    expect https_alias_root.answers[0].rdata_names to be ["."]
-    set svcb_answer_alias_root to net_dns_packet.decode_query_sections(H.answer_packet(64, [0, 0, 0]))
-    expect svcb_answer_alias_root.ok to be yes
-    expect svcb_answer_alias_root.answers[0].rdata_names to be ["."]
-    set https_answer_alias_root to net_dns_packet.decode_query_sections(H.answer_packet(65, [0, 0, 0]))
-    expect https_answer_alias_root.ok to be yes
-    expect https_answer_alias_root.answers[0].rdata_names to be ["."]
+    // Root TargetName is only meaningful in ServiceMode; AliasMode requires a
+    // non-root alias target.
+    expect net_dns_packet.decode_query_sections(H.question_packet(64, [0, 0, 0])) to be nothing
+    expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 0, 0])) to be nothing
+    expect net_dns_packet.decode_query_sections(H.answer_packet(64, [0, 0, 0])) to be nothing
+    expect net_dns_packet.decode_query_sections(H.answer_packet(65, [0, 0, 0])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(64, [0, 0, 0, 0, 1, 0, 3, 2, 104, 50])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 0, 0, 0, 1, 0, 3, 2, 104, 50])) to be nothing
     set svcb_service_root to net_dns_packet.decode_query_sections(H.question_packet(64, [0, 1, 0, 0, 3, 0, 2, 0, 80]))
@@ -3201,10 +3209,10 @@ test "cached decode contexts reject invalid inputs and stay bounded under decode
     expect net_dns_packet.decode_qname(header_wire, 12, "header", yes) to be "a"
 end
 
-test "SVCB AliasMode root TargetName rejects trailing bytes while ServiceMode allows params"
+test "SVCB AliasMode rejects root and trailing bytes while ServiceMode allows params"
     import net_dns_packet
     import dns_test_helpers to H
-    // AliasMode root target must have empty SvcParams; a single trailing byte is invalid.
+    // AliasMode forbids both root TargetName and non-empty SvcParams.
     expect net_dns_packet.decode_query_sections(H.question_packet(64, [0, 0, 0, 0])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(64, [0, 0, 0, 1, 97])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(65, [0, 0, 0, 0])) to be nothing
@@ -3251,8 +3259,15 @@ test "non-name RDATA types enforce structural framing and reject malformed recor
     expect net_dns_packet.decode_query_sections(H.question_packet(41, [0, 1, 0])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(41, [0, 1, 0, 4, 1, 2])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(41, [0, 1, 0, 1])) to be nothing
-    set dnskey_ok to net_dns_packet.decode_query_sections(H.question_packet(48, [1, 0, 3, 8, 1, 2, 3, 4]))
+    set dnskey_rdata to [1, 0, 3, 8]
+    set dnskey_key_index to 0
+    while dnskey_key_index < 64
+        set dnskey_rdata to push(dnskey_rdata, dnskey_key_index % 256)
+        set dnskey_key_index to dnskey_key_index + 1
+    end
+    set dnskey_ok to net_dns_packet.decode_query_sections(H.question_packet(48, dnskey_rdata))
     expect dnskey_ok.ok to be yes
+    expect net_dns_packet.decode_query_sections(H.question_packet(48, [1, 0, 3, 8, 1])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(48, [1, 0, 3])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(48, [1, 0, 2, 8, 1])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(48, [2, 0, 3, 8, 1])) to be nothing
@@ -3264,11 +3279,11 @@ test "non-name RDATA types enforce structural framing and reject malformed recor
     expect net_dns_packet.decode_query_sections(H.question_packet(48, [1, 0, 3, 16, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9])).ok to be yes
     expect net_dns_packet.decode_query_sections(H.question_packet(60, [1, 0, 3])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(60, [1, 0, 3, 15, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9])).ok to be yes
-    expect net_dns_packet.decode_query_sections(H.question_packet(25, [1, 0, 3, 8, 1, 2, 3, 4])).ok to be yes
+    expect net_dns_packet.decode_query_sections(H.question_packet(25, dnskey_rdata)).ok to be yes
     expect net_dns_packet.decode_query_sections(H.question_packet(25, [1, 0, 3])) to be nothing
-    expect net_dns_packet.decode_query_sections(H.question_packet(57, [1, 0, 3, 8, 1, 2, 3, 4])).ok to be yes
+    expect net_dns_packet.decode_query_sections(H.question_packet(57, dnskey_rdata)).ok to be yes
     expect net_dns_packet.decode_query_sections(H.question_packet(57, [1, 0, 3])) to be nothing
-    set nsec3_ok to net_dns_packet.decode_query_sections(H.question_packet(50, [1, 0, 0, 0, 0, 1, 1, 0, 1, 64]))
+    set nsec3_ok to net_dns_packet.decode_query_sections(H.question_packet(50, [1, 0, 0, 0, 0, 20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0, 1, 64]))
     expect nsec3_ok.ok to be yes
     expect net_dns_packet.decode_query_sections(H.question_packet(50, [1, 0, 0, 0, 0])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(50, [1, 0, 0, 0, 0, 1, 1])) to be nothing
@@ -3378,10 +3393,18 @@ end
 test "DNSSEC and certificate RDATA reject invalid fields and truncation"
     import net_dns_packet
     import dns_test_helpers to H
-    // DNSKEY: valid (flags=256, proto=3, alg=8, 1-byte key)
-    set dnskey_ok to net_dns_packet.decode_query_sections(H.question_packet(48, [1, 0, 3, 8, 1]))
+    // DNSKEY: valid (flags=256, proto=3, alg=8, 64-byte RSA key)
+    set dnskey_rdata to [1, 0, 3, 8]
+    set dnskey_index to 0
+    while dnskey_index < 64
+        set dnskey_rdata to push(dnskey_rdata, dnskey_index % 256)
+        set dnskey_index to dnskey_index + 1
+    end
+    set dnskey_ok to net_dns_packet.decode_query_sections(H.question_packet(48, dnskey_rdata))
     expect dnskey_ok.ok to be yes
     expect dnskey_ok.answers[0].type_name to be "DNSKEY"
+    // Truncated RSA key material must be rejected.
+    expect net_dns_packet.decode_query_sections(H.question_packet(48, [1, 0, 3, 8, 1])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(48, [1, 0, 3, 8])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(48, [1, 0, 2, 8, 1])) to be nothing
     expect net_dns_packet.decode_query_sections(H.question_packet(48, [1, 0, 3, 99, 1])) to be nothing
@@ -3472,4 +3495,457 @@ test "decode_qname rejects malformed header-mode wires and non-boundary offsets"
     expect net_dns_packet.decode_qname([3, 97, 98], 0, "name") to be nothing
     // raw mode decodes raw wire labels but name mode selection still fail-closes on non-boundary starts
     expect net_dns_packet.decode_qname([1, 97, 0], 1, "name") to be nothing
+end
+
+test "NSEC3 requires SHA-1 20-byte hash semantics and rejects invalid lengths"
+    import net_dns_packet
+    import dns_test_helpers to H
+    // Valid SHA-1 NSEC3 with zero salt and a valid type bitmap.
+    set valid_nsec3 to [1, 0, 0, 0, 0, 20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0, 1, 64]
+    expect net_dns_packet.decode_query_sections(H.question_packet(50, valid_nsec3)).ok to be yes
+    // Valid Opt-Out flag and non-empty salt still enforce the 20-byte hash.
+    set valid_salted to [1, 1, 0, 1, 2, 9, 9, 20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0, 1, 64]
+    expect net_dns_packet.decode_query_sections(H.question_packet(50, valid_salted)).ok to be yes
+    // Wrong digest lengths for SHA-1 are rejected.
+    expect net_dns_packet.decode_query_sections(H.question_packet(50, [1, 0, 0, 0, 0, 19, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 0, 1, 64])) to be nothing
+    expect net_dns_packet.decode_query_sections(H.question_packet(50, [1, 0, 0, 0, 0, 21, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 0, 1, 64])) to be nothing
+    expect net_dns_packet.decode_query_sections(H.question_packet(50, [1, 0, 0, 0, 0, 1, 1, 0, 1, 64])) to be nothing
+    expect net_dns_packet.decode_query_sections(H.question_packet(50, [1, 0, 0, 0, 0, 0, 0, 1, 64])) to be nothing
+    // Truncated digest or missing bitmap blocks fail closed.
+    expect net_dns_packet.decode_query_sections(H.question_packet(50, [1, 0, 0, 0, 0, 20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 0, 1, 64])) to be nothing
+    expect net_dns_packet.decode_query_sections(H.question_packet(50, [1, 0, 0, 0, 0, 20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20])) to be nothing
+    // Unsupported algorithm/flags and truncated salt fields are rejected.
+    expect net_dns_packet.decode_query_sections(H.question_packet(50, [2, 0, 0, 0, 0, 20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0, 1, 64])) to be nothing
+    expect net_dns_packet.decode_query_sections(H.question_packet(50, [1, 2, 0, 0, 0, 20, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0, 1, 64])) to be nothing
+    expect net_dns_packet.decode_query_sections(H.question_packet(50, [1, 0, 0, 0, 5, 1, 2])) to be nothing
+    // NSEC3PARAM overflow/truncated salt and non-zero flags/unknown algorithm.
+    expect net_dns_packet.decode_query_sections(H.question_packet(51, [1, 0, 0, 0, 2, 1, 2, 3])) to be nothing
+    expect net_dns_packet.decode_query_sections(H.question_packet(51, [1, 0, 0, 0, 255])) to be nothing
+    expect net_dns_packet.decode_query_sections(H.question_packet(51, [1, 0, 0, 0, 2, 1])) to be nothing
+end
+
+test "name-mode cache key ignores high/low start class"
+    import net_dns_packet
+    net_dns_packet.clear_decode_cache()
+    set wire to [1, 97, 0, 1, 98, 0, 1, 99, 0, 1, 100, 0, 1, 101, 0]
+    expect net_dns_packet.decode_qname(wire, 0, "name") to be "a"
+    set after_low to net_dns_packet.decode_cache_stats()
+    expect net_dns_packet.decode_qname(wire, 12, "name") to be "e"
+    set after_high to net_dns_packet.decode_cache_stats()
+    expect after_low.misses to be 1
+    expect after_high.misses to be 1
+    expect after_high.hits to be after_low.hits + 1
+    expect after_high.size to be 1
+    // Allow-trailing changes name-mode scan semantics and therefore cache keys.
+    expect net_dns_packet.decode_qname(wire, 0, "name", yes) to be "a"
+    set after_trail to net_dns_packet.decode_cache_stats()
+    expect after_trail.misses to be 2
+    expect after_trail.size to be 2
+end
+
+test "name mode honors allow_trailing without weakening strict mode"
+    import net_dns_packet
+    net_dns_packet.clear_decode_cache()
+    set trailing_name to [1, 97, 0, 255]
+    expect net_dns_packet.decode_qname(trailing_name, 0, "name") to be nothing
+    expect net_dns_packet.decode_qname(trailing_name, 0, "name", no) to be nothing
+    expect net_dns_packet.decode_qname(trailing_name, 0, "name", yes) to be "a"
+    expect net_dns_packet.decode_qname_result(trailing_name, 0, "raw", yes).name to be "a"
+    expect net_dns_packet.decode_qname_sequence(trailing_name, 0, 1, "name", yes).names to be ["a"]
+    expect net_dns_packet.decode_qname_sequence(trailing_name, 0, 1, "name", no) to be nothing
+    expect net_dns_packet.decode_qname_sequence(trailing_name, 0, 2, "name", yes) to be nothing
+    // Allow-trailing must not leak across cached strict/trailing contexts.
+    net_dns_packet.clear_decode_cache()
+    expect net_dns_packet.decode_qname(trailing_name, 0, "name", yes) to be "a"
+    expect net_dns_packet.decode_qname(trailing_name, 0, "name", no) to be nothing
+    net_dns_packet.clear_decode_cache()
+    expect net_dns_packet.decode_qname(trailing_name, 0, "name", no) to be nothing
+    expect net_dns_packet.decode_qname(trailing_name, 0, "name", yes) to be "a"
+    // Auto-mode raw fallback also honors allow_trailing.
+    expect net_dns_packet.decode_qname(trailing_name, 0) to be nothing
+    expect net_dns_packet.decode_qname(trailing_name, 0, nothing, yes) to be "a"
+    // A wire whose first name itself is malformed still fails even with trailing allowed.
+    expect net_dns_packet.decode_qname([64, 1, 97, 0], 0, "name", yes) to be nothing
+end
+
+test "negative build results are not cached and cannot evict useful contexts"
+    import net_dns_packet
+    net_dns_packet.clear_decode_cache()
+    set good to [1, 97, 0, 1, 98, 0, 1, 99, 0]
+    expect net_dns_packet.decode_qname(good, 0, "name") to be "a"
+    set before to net_dns_packet.decode_cache_stats()
+    expect before.size to be 1
+    set bad_index to 0
+    while bad_index < 40
+        set bad_wire to [64, 1, 97, 0]
+        set bad_wire to push(bad_wire, 255)
+        expect net_dns_packet.decode_qname(bad_wire, 0, "name") to be nothing
+        set bad_index to bad_index + 1
+    end
+    set after to net_dns_packet.decode_cache_stats()
+    expect after.size to be 1
+    expect after.evictions to be 0
+    expect after.hits to be before.hits
+    expect after.misses >= before.misses + 40 to be yes
+    expect net_dns_packet.decode_qname(good, 0, "name") to be "a"
+    expect net_dns_packet.decode_cache_stats().hits > after.hits to be yes
+end
+
+test "malformed RRSIG/SIG fields and truncated signatures fail closed"
+    import net_dns_packet
+    import dns_test_helpers to H
+    to join_wire_parts(parts)
+        set out to []
+        for each part in parts
+            for each byte in part
+                set out to push(out, byte)
+            end
+        end
+        give back out
+    end
+    to make_rrsig_rdata(fixed, signer, sig_length)
+        set out to []
+        for each byte in fixed
+            set out to push(out, byte)
+        end
+        if signer is not nothing then
+            for each byte in signer
+                set out to push(out, byte)
+            end
+        end
+        set sig_index to 0
+        while sig_index < sig_length
+            set out to push(out, sig_index % 256)
+            set sig_index to sig_index + 1
+        end
+        give back out
+    end
+    to set_byte(values, index, value)
+        set out to []
+        set bi to 0
+        while bi < length(values)
+            if bi is index then
+                set out to push(out, value)
+            else
+                set out to push(out, values[bi])
+            end
+            set bi to bi + 1
+        end
+        give back out
+    end
+    set fixed to [0, 1, 8, 1, 0, 0, 0, 60, 0, 0, 7, 208, 0, 0, 3, 232, 48, 57]
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(fixed, [1, 97, 0], 64))).ok to be yes
+    expect net_dns_packet.decode_query_sections(H.question_packet(24, make_rrsig_rdata(fixed, [1, 97, 0], 64))).ok to be yes
+    // Algorithm-specific minimum signature lengths: RSA requires 64 bytes.
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(fixed, [1, 97, 0], 63))) to be nothing
+    expect net_dns_packet.decode_query_sections(H.question_packet(24, make_rrsig_rdata(fixed, [1, 97, 0], 63))) to be nothing
+    // Invalid type covered / algorithm / labels / expiration / inception / key tag.
+    set bad_type to set_byte(fixed, 0, 0)
+    set bad_type to set_byte(bad_type, 1, 0)
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(bad_type, [1, 97, 0], 64))) to be nothing
+    set bad_meta_type to set_byte(fixed, 0, 0)
+    set bad_meta_type to set_byte(bad_meta_type, 1, 41)
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(bad_meta_type, [1, 97, 0], 64))) to be nothing
+    set bad_alg to set_byte(fixed, 2, 99)
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(bad_alg, [1, 97, 0], 64))) to be nothing
+    set bad_labels to set_byte(fixed, 3, 128)
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(bad_labels, [1, 97, 0], 64))) to be nothing
+    set bad_exp to set_byte(fixed, 8, 0)
+    set bad_exp to set_byte(bad_exp, 9, 0)
+    set bad_exp to set_byte(bad_exp, 10, 0)
+    set bad_exp to set_byte(bad_exp, 11, 0)
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(bad_exp, [1, 97, 0], 64))) to be nothing
+    set bad_inc to set_byte(fixed, 12, 0)
+    set bad_inc to set_byte(bad_inc, 13, 0)
+    set bad_inc to set_byte(bad_inc, 14, 7)
+    set bad_inc to set_byte(bad_inc, 15, 209)
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(bad_inc, [1, 97, 0], 64))) to be nothing
+    set bad_inc2 to set_byte(fixed, 12, 0)
+    set bad_inc2 to set_byte(bad_inc2, 13, 0)
+    set bad_inc2 to set_byte(bad_inc2, 14, 7)
+    set bad_inc2 to set_byte(bad_inc2, 15, 208)
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(bad_inc2, [1, 97, 0], 64))) to be nothing
+    // RFC 4034 does not reserve key tag 0 as invalid.
+    set zero_tag to set_byte(fixed, 16, 0)
+    set zero_tag to set_byte(zero_tag, 17, 0)
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(zero_tag, [1, 97, 0], 64))).ok to be yes
+    // ECDSA P-256 requires 64-byte signature, Ed25519 requires 64, Ed448 requires 114.
+    set ecdsa_fixed to set_byte(fixed, 2, 13)
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(ecdsa_fixed, [1, 97, 0], 63))) to be nothing
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(ecdsa_fixed, [1, 97, 0], 64))).ok to be yes
+    set ed448_fixed to set_byte(fixed, 2, 16)
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(ed448_fixed, [1, 97, 0], 113))) to be nothing
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(ed448_fixed, [1, 97, 0], 114))).ok to be yes
+    // RFC 1982 serial arithmetic allows expiration/inception across 2^32 wrap
+    // and accepts zero timestamps as ordinary serial values.
+    set wrap_fixed to [0, 1, 8, 1, 0, 0, 0, 60, 255, 255, 255, 1, 255, 255, 244, 120, 0, 1]
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(wrap_fixed, [1, 97, 0], 64))).ok to be yes
+    set wrap_bad_fixed to [0, 1, 8, 1, 0, 0, 0, 60, 255, 255, 244, 120, 255, 255, 255, 1, 0, 1]
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(wrap_bad_fixed, [1, 97, 0], 64))) to be nothing
+    set zero_pair_fixed to [0, 1, 8, 1, 0, 0, 0, 60, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(zero_pair_fixed, [1, 97, 0], 64))).ok to be yes
+    set equal_pair_fixed to [0, 1, 8, 1, 0, 0, 0, 60, 0, 0, 3, 232, 0, 0, 3, 232, 0, 1]
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(equal_pair_fixed, [1, 97, 0], 64))) to be nothing
+    set zero_equal_fixed to [0, 1, 8, 1, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(zero_equal_fixed, [1, 97, 0], 64))) to be nothing
+    // Expiration 0 is valid when it wraps past a near-max inception.
+    set zero_exp_fixed to [0, 1, 8, 1, 0, 0, 0, 60, 0, 0, 0, 0, 255, 255, 255, 0, 0, 1]
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(zero_exp_fixed, [1, 97, 0], 64))).ok to be yes
+    // Serial interval must be > 0 and < 2^31.
+    set max_delta_fixed to [0, 1, 8, 1, 0, 0, 0, 60, 127, 255, 255, 255, 0, 0, 0, 0, 0, 1]
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(max_delta_fixed, [1, 97, 0], 64))).ok to be yes
+    set ambiguous_delta_fixed to [0, 1, 8, 1, 0, 0, 0, 60, 128, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    expect net_dns_packet.decode_query_sections(H.question_packet(46, make_rrsig_rdata(ambiguous_delta_fixed, [1, 97, 0], 64))) to be nothing
+    // Key tag 0 is also valid for SIG (type 24).
+    expect net_dns_packet.decode_query_sections(H.question_packet(24, make_rrsig_rdata(zero_tag, [1, 97, 0], 64))).ok to be yes
+end
+
+test "DNSKEY and CDNSKEY key-length, protocol, and REVOKE flag edges"
+    import net_dns_packet
+    import dns_test_helpers to H
+    to make_dnskey_rdata(flags, protocol, algorithm, key_length)
+        set out to [floor(flags / 256), flags % 256, protocol, algorithm]
+        set ki to 0
+        while ki < key_length
+            set out to push(out, ki % 256)
+            set ki to ki + 1
+        end
+        give back out
+    end
+    to make_dnskey_packet(record_type, rdata)
+        set header to net_dns_packet.build_header(1, 0, 0, 0, 1, 0)
+        set name to net_dns_packet.encode_qname("example.com")
+        set rr to []
+        for each byte in name
+            set rr to push(rr, byte)
+        end
+        set rr to push(rr, floor(record_type / 256))
+        set rr to push(rr, record_type % 256)
+        set rr to push(rr, 0)
+        set rr to push(rr, 1)
+        set rr to push(rr, 0)
+        set rr to push(rr, 0)
+        set rr to push(rr, 0)
+        set rr to push(rr, 60)
+        set rr to push(rr, floor(length(rdata) / 256))
+        set rr to push(rr, length(rdata) % 256)
+        for each byte in rdata
+            set rr to push(rr, byte)
+        end
+        for each byte in rr
+            set header to push(header, byte)
+        end
+        give back header
+    end
+    // RSA DNSKEY: 64 bytes valid, 63/1 bytes rejected.
+    expect net_dns_packet.decode_query_sections(make_dnskey_packet(48, make_dnskey_rdata(256, 3, 8, 64))).ok to be yes
+    expect net_dns_packet.decode_query_sections(make_dnskey_packet(48, make_dnskey_rdata(256, 3, 8, 63))) to be nothing
+    expect net_dns_packet.decode_query_sections(make_dnskey_packet(48, make_dnskey_rdata(256, 3, 8, 1))) to be nothing
+    // ECDSA P-256 requires 64-byte keys; Ed25519 requires 32; Ed448 requires 57.
+    expect net_dns_packet.decode_query_sections(make_dnskey_packet(48, make_dnskey_rdata(256, 3, 13, 64))).ok to be yes
+    expect net_dns_packet.decode_query_sections(make_dnskey_packet(48, make_dnskey_rdata(256, 3, 13, 63))) to be nothing
+    expect net_dns_packet.decode_query_sections(make_dnskey_packet(48, make_dnskey_rdata(256, 3, 15, 32))).ok to be yes
+    expect net_dns_packet.decode_query_sections(make_dnskey_packet(48, make_dnskey_rdata(256, 3, 15, 31))) to be nothing
+    expect net_dns_packet.decode_query_sections(make_dnskey_packet(48, make_dnskey_rdata(256, 3, 16, 57))).ok to be yes
+    expect net_dns_packet.decode_query_sections(make_dnskey_packet(48, make_dnskey_rdata(256, 3, 16, 56))) to be nothing
+    // REVOKE requires Zone Key for both DNSKEY and CDNSKEY.
+    for each record_type in [48, 60]
+        expect net_dns_packet.decode_query_sections(make_dnskey_packet(record_type, make_dnskey_rdata(384, 3, 8, 64))).ok to be yes
+        expect net_dns_packet.decode_query_sections(make_dnskey_packet(record_type, make_dnskey_rdata(385, 3, 8, 64))).ok to be yes
+        expect net_dns_packet.decode_query_sections(make_dnskey_packet(record_type, make_dnskey_rdata(128, 3, 8, 64))) to be nothing
+        expect net_dns_packet.decode_query_sections(make_dnskey_packet(record_type, make_dnskey_rdata(129, 3, 8, 64))) to be nothing
+        expect net_dns_packet.decode_query_sections(make_dnskey_packet(record_type, make_dnskey_rdata(256, 2, 8, 64))) to be nothing
+    end
+    // KEY/RKEY protocol registry accepts non-DNSSEC protocols and rejects undefined values.
+    for each record_type in [25, 57]
+        for each protocol in [1, 2, 3, 4, 255]
+            expect net_dns_packet.decode_query_sections(make_dnskey_packet(record_type, make_dnskey_rdata(0, protocol, 8, 64))).ok to be yes
+        end
+        expect net_dns_packet.decode_query_sections(make_dnskey_packet(record_type, make_dnskey_rdata(0, 0, 8, 64))) to be nothing
+        expect net_dns_packet.decode_query_sections(make_dnskey_packet(record_type, make_dnskey_rdata(0, 5, 8, 64))) to be nothing
+        expect net_dns_packet.decode_query_sections(make_dnskey_packet(record_type, make_dnskey_rdata(0, 254, 8, 64))) to be nothing
+        expect net_dns_packet.decode_query_sections(make_dnskey_packet(record_type, make_dnskey_rdata(0, 1, 99, 64))) to be nothing
+    end
+end
+
+
+test "presentation escaping neutralizes RFC 1035 master-file specials"
+    import net_dns_packet
+    set specials_label to [59, 34, 40, 41, 64, 36, 46, 92]
+    set escaped to bytes_text([92, 59, 92, 34, 92, 40, 92, 41, 92, 64, 92, 36, 92, 46, 92, 92])
+    expect net_dns_packet.name_from_labels([specials_label]) to be escaped
+    set wire to []
+    set wire to push(wire, length(specials_label))
+    for each b in specials_label
+        set wire to push(wire, b)
+    end
+    set wire to push(wire, 0)
+    expect net_dns_packet.decode_qname(wire) to be escaped
+    // Ordinary LDH labels remain unchanged and every remaining byte is safe.
+    expect net_dns_packet.name_from_labels([[97, 45, 98, 48, 57]]) to be "a-b09"
+    set idx to 0
+    while idx < 256
+        set rendered to net_dns_packet.name_from_labels([[idx]])
+        expect rendered is not nothing to be yes
+        set raw_index to 0
+        while raw_index < length(rendered)
+            set code to bytes_from_text(rendered)[raw_index]
+            expect code >= 32 and code <= 126 to be yes
+            set raw_index to raw_index + 1
+        end
+        set idx to idx + 1
+    end
+end
+
+test "decode_name visited tracking handles long valid pointer chains in bounded work"
+    import net_dns_packet
+    set chain_wire to [1, 122, 0]
+    set previous_chain to 0
+    set chain_index to 0
+    while chain_index < 120
+        set chain_offset to length(chain_wire)
+        set chain_wire to push(chain_wire, 192)
+        set chain_wire to push(chain_wire, previous_chain)
+        set previous_chain to chain_offset
+        set chain_index to chain_index + 1
+    end
+    expect net_dns_packet.decode_qname(chain_wire, previous_chain, "name") to be "z"
+    // Additional hops cross the pointer-hop bound even though every target is earlier.
+    set too_deep_wire to chain_wire
+    set deep_previous to previous_chain
+    set deep_idx to 0
+    while deep_idx < 10
+        set deep_offset to length(too_deep_wire)
+        set too_deep_wire to push(too_deep_wire, 192)
+        set too_deep_wire to push(too_deep_wire, deep_previous)
+        set deep_previous to deep_offset
+        set deep_idx to deep_idx + 1
+    end
+    expect net_dns_packet.decode_qname(too_deep_wire, deep_previous, "name") to be nothing
+end
+
+test "SVCB ECHConfigList enforces extension node and work caps"
+    import net_dns_packet
+    to join_wire_parts(parts)
+        set out to []
+        for each part in parts
+            for each byte in part
+                set out to push(out, byte)
+            end
+        end
+        give back out
+    end
+    to u16_bytes(value)
+        give back [floor(value / 256), value % 256]
+    end
+    to make_svcb_list_wire(list_bytes)
+        set header to net_dns_packet.build_header(1, 0, 0, 1, 0, 0)
+        set name to net_dns_packet.encode_qname("example.com")
+        set param_value to join_wire_parts([u16_bytes(length(list_bytes)), list_bytes])
+        set rdata to join_wire_parts([[0, 1, 0], u16_bytes(5), u16_bytes(length(param_value)), param_value])
+        set rr to join_wire_parts([name, [0, 64, 0, 1, 0, 0, 0, 60, u16_bytes(length(rdata))[0], u16_bytes(length(rdata))[1]], rdata])
+        give back join_wire_parts([header, rr])
+    end
+    set entry to [254, 13, 0, 15, 1, 0, 1, 0, 1, 42, 0, 4, 0, 1, 0, 1, 0, 0, 0]
+    set small_entries to []
+    set idx to 0
+    while idx < 10
+        set small_entries to push(small_entries, entry)
+        set idx to idx + 1
+    end
+    set small_list to []
+    set idx to 0
+    while idx < length(small_entries)
+        for each b in small_entries[idx]
+            set small_list to push(small_list, b)
+        end
+        set idx to idx + 1
+    end
+    expect net_dns_packet.decode_resource_records_at(make_svcb_list_wire(small_list), 12, 1).ok to be yes
+    set big_list to []
+    set idx to 0
+    while idx < 1025
+        for each b in entry
+            set big_list to push(big_list, b)
+        end
+        set idx to idx + 1
+    end
+    expect length(big_list) < 30000 to be yes
+    expect net_dns_packet.decode_resource_records_at(make_svcb_list_wire(big_list), 12, 1) to be nothing
+end
+
+test "decode cache rejects oversized and boundary-heavy contexts and enforces byte budget"
+    import net_dns_packet
+    net_dns_packet.clear_decode_cache()
+    // Oversized wire context decodes but is never cached.
+    set big_wire to net_dns_packet.build_header(1, 0, 0, 0, 1, 0)
+    set big_wire to push(big_wire, 0)
+    for each b in [253, 232, 0, 1, 0, 0, 0, 60, 33, 52]
+        set big_wire to push(big_wire, b)
+    end
+    set idx to 0
+    while idx < 8500
+        set big_wire to push(big_wire, 0)
+        set idx to idx + 1
+    end
+    expect length(big_wire) > 8192 to be yes
+    expect net_dns_packet.decode_qname(big_wire, 12, "header") to be "."
+    set after_big to net_dns_packet.decode_cache_stats()
+    expect after_big.size to be 0
+    expect after_big.rejections to be 1
+    // Boundary-heavy context under wire cap is also rejected by eligibility.
+    set many_labels_text to "a"
+    set label_idx to 1
+    while label_idx < 127
+        set many_labels_text to many_labels_text + ".a"
+        set label_idx to label_idx + 1
+    end
+    set long_name to net_dns_packet.encode_qname(many_labels_text)
+    set heavy_wire to net_dns_packet.build_header(1, 0, 17, 0, 0, 0)
+    set q_idx to 0
+    while q_idx < 17
+        for each b in long_name
+            set heavy_wire to push(heavy_wire, b)
+        end
+        for each b in [0, 1, 0, 1]
+            set heavy_wire to push(heavy_wire, b)
+        end
+        set q_idx to q_idx + 1
+    end
+    expect length(heavy_wire) <= 8192 to be yes
+    expect net_dns_packet.decode_qname(heavy_wire, 12, "header") is not nothing to be yes
+    set after_heavy to net_dns_packet.decode_cache_stats()
+    expect after_heavy.size to be 0
+    expect after_heavy.rejections to be 2
+    // Distinct medium packets force byte-budget eviction below the entry cap.
+    net_dns_packet.clear_decode_cache()
+    set round to 0
+    while round < 18
+        set medium_wire to net_dns_packet.build_header(round, 0, 70, 1, 0, 0)
+        set q_idx to 0
+        while q_idx < 70
+            for each b in [1, 97 + (round % 26), 0, 0, 1, 0, 1]
+                set medium_wire to push(medium_wire, b)
+            end
+            set q_idx to q_idx + 1
+        end
+        // One opaque additional RR pads the wire near 8KB.
+        set medium_wire to push(medium_wire, 0)
+        for each b in [253, 232, 0, 1, 0, 0, 0, 60, 28, 219]
+            set medium_wire to push(medium_wire, b)
+        end
+        set pad_idx to 0
+        while pad_idx < 7387
+            set medium_wire to push(medium_wire, 0)
+            set pad_idx to pad_idx + 1
+        end
+        expect length(medium_wire) <= 8192 to be yes
+        expect net_dns_packet.decode_qname(medium_wire, 12, "header") is not nothing to be yes
+        set round to round + 1
+    end
+    set stats to net_dns_packet.decode_cache_stats()
+    expect stats.size > 0 to be yes
+    expect stats.size < 16 to be yes
+    expect stats.bytes <= stats.max_bytes to be yes
+    expect stats.evictions >= 4 to be yes
 end
