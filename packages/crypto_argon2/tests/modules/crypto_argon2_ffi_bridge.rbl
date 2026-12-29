@@ -39,12 +39,25 @@ module crypto_argon2_ffi_bridge
     set _mk_last_hex_cleanse_len to 0
     set _mk_probe_denied to no
     set _mk_bridge_identity_override to nothing
+    set _mk_bridge_attestation_override to nothing
+    set _mk_bridge_attestation_set to no
     set _mk_loader_anchored to yes
     set _mk_last_verify_password_nonnull to no
     set _mk_last_hash_pwd_nonnull to no
     set _mk_last_hash_pwd_len to -1
     set _mk_last_hash_salt_nonnull to no
     set _mk_last_hash_salt_len to -1
+    set _mk_cache_token_override to nothing
+    set _mk_cache_token_set to no
+    set _mk_fd_identity_mode to "match"
+    set _mk_orphan_cleanse_ptrs to []
+    set _mk_orphan_free_ptrs to []
+    set _mk_orphan_tracking to no
+    set _mk_fd_anchor_reject_count to 0
+    set _mk_asn1_copy_cleanse_count to 0
+    set _mk_alloc_override_set to no
+    set _mk_alloc_override_symbol to ""
+    set _mk_alloc_override_value to nothing
 
     to _mk_reset()
         set _mk_next_id to 1
@@ -77,85 +90,98 @@ module crypto_argon2_ffi_bridge
         set _mk_last_hex_cleanse_len to 0
         set _mk_probe_denied to no
         set _mk_bridge_identity_override to nothing
+        set _mk_bridge_attestation_override to nothing
+        set _mk_bridge_attestation_set to no
         set _mk_loader_anchored to yes
         set _mk_last_verify_password_nonnull to no
         set _mk_last_hash_pwd_nonnull to no
         set _mk_last_hash_pwd_len to -1
         set _mk_last_hash_salt_nonnull to no
         set _mk_last_hash_salt_len to -1
+        set _mk_cache_token_override to nothing
+        set _mk_cache_token_set to no
+        set _mk_fd_identity_mode to "match"
+        set _mk_orphan_cleanse_ptrs to []
+        set _mk_orphan_free_ptrs to []
+        set _mk_orphan_tracking to no
+        set _mk_fd_anchor_reject_count to 0
+        set _mk_asn1_copy_cleanse_count to 0
+        set _mk_alloc_override_set to no
+        set _mk_alloc_override_symbol to ""
+        set _mk_alloc_override_value to nothing
     end
 
-    to test_set_scenario(name)
+    public to test_set_scenario(name)
         set _mk_scenario to name
         set _mk_generation to _mk_generation + 1
         _mk_reset()
         give back yes
     end
 
-    to test_set_verify_rc(value)
+    public to test_set_verify_rc(value)
         set _mk_verify_rc to value
         give back yes
     end
 
-    to test_clear_path_overrides()
+    public to test_clear_path_overrides()
         set _mk_stat_overrides to []
         set _mk_realpath_overrides to []
         set _mk_generation to _mk_generation + 1
         give back yes
     end
 
-    to test_clear_path_overrides_no_token()
+    public to test_clear_path_overrides_no_token()
         set _mk_stat_overrides to []
         set _mk_realpath_overrides to []
         give back yes
     end
 
-    to test_set_stat_override(path_value, stat_value)
+    public to test_set_stat_override(path_value, stat_value)
         append("_mk_stat_overrides", {path: to_text(path_value), action: "value", value: stat_value})
         set _mk_generation to _mk_generation + 1
         give back yes
     end
 
-    to test_set_stat_missing(path_value)
+    public to test_set_stat_missing(path_value)
         append("_mk_stat_overrides", {path: to_text(path_value), action: "missing", value: nothing})
         set _mk_generation to _mk_generation + 1
         give back yes
     end
 
-    to test_set_stat_throw(path_value)
+    public to test_set_stat_throw(path_value)
         append("_mk_stat_overrides", {path: to_text(path_value), action: "throw", value: nothing})
         set _mk_generation to _mk_generation + 1
         give back yes
     end
 
-    to test_set_realpath_override(path_value, resolved_value)
+    public to test_set_realpath_override(path_value, resolved_value)
         append("_mk_realpath_overrides", {path: to_text(path_value), action: "value", value: resolved_value})
         set _mk_generation to _mk_generation + 1
         give back yes
     end
 
-    to test_set_realpath_throw(path_value)
+    public to test_set_realpath_throw(path_value)
         append("_mk_realpath_overrides", {path: to_text(path_value), action: "throw", value: nothing})
         set _mk_generation to _mk_generation + 1
         give back yes
     end
 
-    to test_set_stat_override_no_token(path_value, stat_value)
+    public to test_set_stat_override_no_token(path_value, stat_value)
         append("_mk_stat_overrides", {path: to_text(path_value), action: "value", value: stat_value})
         give back yes
     end
 
-    to test_set_stat_missing_no_token(path_value)
+    public to test_set_stat_missing_no_token(path_value)
         append("_mk_stat_overrides", {path: to_text(path_value), action: "missing", value: nothing})
         give back yes
     end
 
-    to test_set_realpath_override_no_token(path_value, resolved_value)
+    public to test_set_realpath_override_no_token(path_value, resolved_value)
         append("_mk_realpath_overrides", {path: to_text(path_value), action: "value", value: resolved_value})
         give back yes
     end
 
-    to test_summary()
+    public to test_summary()
         set live to 0
         set allocs to 0
         set frees to 0
@@ -201,7 +227,13 @@ module crypto_argon2_ffi_bridge
             last_hash_pwd_nonnull: _mk_last_hash_pwd_nonnull,
             last_hash_pwd_len: _mk_last_hash_pwd_len,
             last_hash_salt_nonnull: _mk_last_hash_salt_nonnull,
-            last_hash_salt_len: _mk_last_hash_salt_len
+            last_hash_salt_len: _mk_last_hash_salt_len,
+            asn1_copy_cleanse_count: _mk_asn1_copy_cleanse_count,
+            orphan_cleanse_ptrs: _mk_orphan_cleanse_ptrs,
+            orphan_free_ptrs: _mk_orphan_free_ptrs,
+            orphan_cleanse_count: length(_mk_orphan_cleanse_ptrs),
+            orphan_free_count: length(_mk_orphan_free_ptrs),
+            fd_anchor_reject_count: _mk_fd_anchor_reject_count
         }
     end
 
@@ -233,6 +265,39 @@ module crypto_argon2_ffi_bridge
         set _mk_ptrs to out
     end
 
+    to _mk_ensure_orphan_cleanup_ptr(ptr, candidate_len)
+        if _mk_orphan_tracking is not yes then
+            give back no
+        end
+        if not is_number(ptr) then
+            give back no
+        end
+        if _mk_find(ptr) is not nothing then
+            give back no
+        end
+        set n to 1
+        if is_number(candidate_len) then
+            try
+                if math.floor(candidate_len) is candidate_len and candidate_len > 0 and candidate_len <= 1048576 then
+                    set n to math.floor(candidate_len)
+                end
+            catch problem
+                set n to 1
+            end
+        end
+        set data to []
+        set i to 0
+        while i < n
+            append("data", 170)
+            set i to i + 1
+        end
+        // Materialize synthetic orphan pointers reported by malformed/oversized
+        // mock ledgers so every cleanup call is accounted for in alloc/free,
+        // cleanse, and uncleansed-free auditing.
+        append("_mk_ptrs", {id: ptr, kind: "buf", data: data, cap: n, text: "", freed: no, ref: 0})
+        give back yes
+    end
+
     to _mk_new_ptr(kind, data, text)
         set id to _mk_next_id
         set _mk_next_id to _mk_next_id + 1
@@ -257,7 +322,7 @@ module crypto_argon2_ffi_bridge
         else
             // Secret/output allocations must be fully zeroed before free.
             // Any remaining nonzero byte means under-cleansing by the caller.
-            if p.kind is "buf" or p.kind is "hexstring" then
+            if p.kind is "buf" or p.kind is "hexstring" or p.kind is "holder" then
                 set remaining_nonzero to no
                 set ri to 0
                 while ri < length(p.data)
@@ -365,6 +430,37 @@ module crypto_argon2_ffi_bridge
         give back yes
     end
 
+    to _mk_stat_no_count(target)
+        set t to to_text(target)
+        set ov to _mk_find_override(_mk_stat_overrides, t)
+        if ov is not nothing then
+            if ov.action is "throw" or ov.action is "missing" then
+                give back nothing
+            end
+            give back ov.value
+        end
+        set is_file to no
+        if contains(t, ".so") then
+            set is_file to yes
+        end
+        set kind to "directory"
+        if is_file is yes then
+            set kind to "file"
+        end
+        set inode to 5
+        if is_file is yes then
+            set inode to 111
+            if _mk_scenario is "path_swap" then
+                set inode to 111 + _mk_open_count
+            end
+        end
+        set mode to 493
+        if is_file is yes then
+            set mode to 420
+        end
+        give back {kind: kind, is_symlink: no, uid: 0, mode: mode, dev: 1, inode: inode, size: 123, mtime: 1700000000, mtime_ns: 1700000000000, ctime: 1700000000, ctime_ns: 1700000000000}
+    end
+
     to _mk_lstat_mock(target)
         set t to to_text(target)
         set is_file to no
@@ -438,7 +534,7 @@ module crypto_argon2_ffi_bridge
             set pwd_rec to _mk_find(pwd_ptr)
             set salt_rec to _mk_find(salt_ptr)
             if pwd_rec is not nothing and salt_rec is not nothing then
-                if t is 1 and m is 8 and p is 1 and pwd_len is 8 and salt_len is 8 and hash_len is 16 and encoded_len is 16384 and version is 19 then
+                if t is 1 and m is 8 and p is 1 and pwd_len is 8 and salt_len is 8 and hash_len is 16 and encoded_len >= 128 and encoded_len < 16384 and version is 19 then
                     if hex.encode(pwd_rec.data) is hex.encode(bytes.from_text("password")) and hex.encode(salt_rec.data) is hex.encode(bytes.from_text("saltsalt")) then
                         set _mk_kat_args_ok to yes
                         if type_num is 0 then
@@ -517,18 +613,25 @@ module crypto_argon2_ffi_bridge
         give back 0
     end
 
-    to open(library_path)
+    public to open(library_path)
+        import crypto_argon2_production_bridge to host_bridge
         if _mk_scenario is "real" then
-            give back ffi.open(library_path)
+            give back host_bridge.open(library_path)
         end
         set _mk_open_count to _mk_open_count + 1
         set _mk_live_handle_count to _mk_live_handle_count + 1
-        give back {mock_lib_path: library_path, mock_lib_id: _mk_open_count}
+        set opened_stat to _mk_stat_no_count(library_path)
+        set opened_identity to nothing
+        if is_record(opened_stat) then
+            set opened_identity to {dev: opened_stat.dev, inode: opened_stat.inode, size: opened_stat.size, uid: opened_stat.uid, mode: opened_stat.mode, mtime: opened_stat.mtime, mtime_ns: opened_stat.mtime_ns, ctime: opened_stat.ctime, ctime_ns: opened_stat.ctime_ns}
+        end
+        give back {mock_lib_path: library_path, mock_lib_id: _mk_open_count, mock_fd_identity: opened_identity}
     end
 
-    to symbol(lib, name)
+    public to symbol(lib, name)
+        import crypto_argon2_production_bridge to host_bridge
         if _mk_scenario is "real" then
-            give back ffi.symbol(lib, name)
+            give back host_bridge.symbol(lib, name)
         end
         if _mk_scenario is "symbol_throw" and name is "OPENSSL_cleanse" then
             assert(no, "mock ffi.symbol failure")
@@ -539,9 +642,10 @@ module crypto_argon2_ffi_bridge
         give back {mock_symbol: name, mock_symbol_lib: lib.mock_lib_path}
     end
 
-    to close(lib)
+    public to close(lib)
+        import crypto_argon2_production_bridge to host_bridge
         if _mk_scenario is "real" then
-            give back ffi.close(lib)
+            give back host_bridge.close(lib)
         end
         set _mk_close_count to _mk_close_count + 1
         if _mk_scenario is "close_throw" then
@@ -556,10 +660,11 @@ module crypto_argon2_ffi_bridge
         give back yes
     end
 
-    to lstat(target)
+    public to lstat(target)
+        import crypto_argon2_production_bridge to host_bridge
         set _mk_lstat_count to _mk_lstat_count + 1
         if _mk_scenario is "real" then
-            give back path.lstat(target)
+            give back host_bridge.lstat(target)
         end
         set ov to _mk_find_override(_mk_stat_overrides, target)
         if ov is not nothing then
@@ -575,10 +680,11 @@ module crypto_argon2_ffi_bridge
         give back _mk_lstat_mock(target)
     end
 
-    to realpath(target)
+    public to realpath(target)
+        import crypto_argon2_production_bridge to host_bridge
         set _mk_realpath_count to _mk_realpath_count + 1
         if _mk_scenario is "real" then
-            give back path.realpath(target)
+            give back host_bridge.realpath(target)
         end
         set ov to _mk_find_override(_mk_realpath_overrides, target)
         if ov is not nothing then
@@ -591,45 +697,305 @@ module crypto_argon2_ffi_bridge
         give back target
     end
 
-    to cache_token()
+    public to cache_token()
+        import crypto_argon2_production_bridge to host_bridge
+        if _mk_scenario is "real" then
+            give back host_bridge.cache_token()
+        end
         give back _mk_scenario + ":" + to_text(_mk_generation)
     end
 
-    to bridge_identity()
+    public to cache_token_contract()
+        import crypto_argon2_production_bridge to host_bridge
+        if _mk_cache_token_set is yes then
+            give back _mk_cache_token_override
+        end
+        if _mk_scenario is "real" then
+            give back host_bridge.cache_token_contract()
+        end
+        give back {
+            ok: yes,
+            namespace: "crypto_argon2:status-cache-token:v1",
+            token: _mk_scenario + ":" + to_text(_mk_generation)
+        }
+    end
+
+    public to fd_identity(lib)
+        import crypto_argon2_production_bridge to host_bridge
+        if _mk_scenario is "real" then
+            give back host_bridge.fd_identity(lib)
+        end
+        if _mk_fd_identity_mode is "fail" then
+            give back {ok: no, identity: nothing, reason: "mock fd identity unavailable"}
+        end
+        if _mk_fd_identity_mode is "malformed" then
+            give back {ok: yes, identity: {dev: 1, inode: 111, uid: 0}, reason: ""}
+        end
+        if _mk_fd_identity_mode is "throw" then
+            assert(no, "mock fd identity failure")
+            give back nothing
+        end
+        set ident to lib.mock_fd_identity
+        set fd_mismatch to _mk_fd_identity_mode is "mismatch"
+        if is_text(lib.mock_lib_path) and contains(lib.mock_lib_path, "libcrypto") and _mk_fd_identity_mode is "mismatch_crypto" then
+            set fd_mismatch to yes
+        end
+        if fd_mismatch is yes and is_record(ident) and is_number(ident.inode) then
+            set ident to {dev: ident.dev, inode: ident.inode + 1, size: ident.size, uid: ident.uid, mode: ident.mode, mtime: ident.mtime, mtime_ns: ident.mtime_ns, ctime: ident.ctime, ctime_ns: ident.ctime_ns}
+        end
+        if _mk_fd_identity_mode is "mismatch_size" and is_record(ident) and is_number(ident.size) then
+            set ident to {dev: ident.dev, inode: ident.inode, size: ident.size + 1, uid: ident.uid, mode: ident.mode, mtime: ident.mtime, mtime_ns: ident.mtime_ns, ctime: ident.ctime, ctime_ns: ident.ctime_ns}
+        end
+        if _mk_fd_identity_mode is "mismatch_mtime" and is_record(ident) and is_number(ident.mtime) then
+            set ident to {dev: ident.dev, inode: ident.inode, size: ident.size, uid: ident.uid, mode: ident.mode, mtime: ident.mtime + 1, mtime_ns: ident.mtime_ns, ctime: ident.ctime, ctime_ns: ident.ctime_ns}
+        end
+        if _mk_fd_identity_mode is "mismatch_mtime_ns" and is_record(ident) and is_number(ident.mtime_ns) then
+            set ident to {dev: ident.dev, inode: ident.inode, size: ident.size, uid: ident.uid, mode: ident.mode, mtime: ident.mtime, mtime_ns: ident.mtime_ns + 1, ctime: ident.ctime, ctime_ns: ident.ctime_ns}
+        end
+        if _mk_fd_identity_mode is "mismatch_ctime" and is_record(ident) and is_number(ident.ctime) then
+            set ident to {dev: ident.dev, inode: ident.inode, size: ident.size, uid: ident.uid, mode: ident.mode, mtime: ident.mtime, mtime_ns: ident.mtime_ns, ctime: ident.ctime + 1, ctime_ns: ident.ctime_ns}
+        end
+        if _mk_fd_identity_mode is "mismatch_ctime_ns" and is_record(ident) and is_number(ident.ctime_ns) then
+            set ident to {dev: ident.dev, inode: ident.inode, size: ident.size, uid: ident.uid, mode: ident.mode, mtime: ident.mtime, mtime_ns: ident.mtime_ns, ctime: ident.ctime, ctime_ns: ident.ctime_ns + 1}
+        end
+        if _mk_fd_identity_mode is "mismatch_mode" and is_record(ident) and is_number(ident.mode) then
+            set ident to {dev: ident.dev, inode: ident.inode, size: ident.size, uid: ident.uid, mode: ident.mode + 1, mtime: ident.mtime, mtime_ns: ident.mtime_ns, ctime: ident.ctime, ctime_ns: ident.ctime_ns}
+        end
+        if _mk_fd_identity_mode is "mismatch_mode_type" and is_record(ident) and is_number(ident.mode) then
+            set ident to {dev: ident.dev, inode: ident.inode, size: ident.size, uid: ident.uid, mode: 16877, mtime: ident.mtime, mtime_ns: ident.mtime_ns, ctime: ident.ctime, ctime_ns: ident.ctime_ns}
+        end
+        if _mk_fd_identity_mode is "mismatch_uid" and is_record(ident) and is_number(ident.uid) then
+            set ident to {dev: ident.dev, inode: ident.inode, size: ident.size, uid: ident.uid + 1, mode: ident.mode, mtime: ident.mtime, mtime_ns: ident.mtime_ns, ctime: ident.ctime, ctime_ns: ident.ctime_ns}
+        end
+        if _mk_fd_identity_mode is "missing_timestamps" and is_record(ident) then
+            set ident to {dev: ident.dev, inode: ident.inode, size: ident.size, uid: ident.uid, mode: ident.mode}
+        end
+        give back {ok: yes, identity: ident, reason: ""}
+    end
+
+    public to bridge_identity()
+        import crypto_argon2_production_bridge to host_bridge
         if is_text(_mk_bridge_identity_override) then
             give back _mk_bridge_identity_override
+        end
+        if _mk_scenario is "real" then
+            give back host_bridge.bridge_identity()
         end
         give back "crypto_argon2_ffi_bridge:production:v5:host-native"
     end
 
-    to loader_path_anchored()
+    public to bridge_attestation()
+        import crypto_argon2_production_bridge to host_bridge
+        // Test-only emulation of a host-provided fd-anchored capability so
+        // mock scenarios can exercise the facade's post-attestation gates.
+        // The shipped production bridge reports ok=no here; no test hook is
+        // exported by src/ or modules/.
+        if _mk_bridge_attestation_set is yes then
+            give back _mk_bridge_attestation_override
+        end
+        if _mk_scenario is "real" then
+            give back host_bridge.bridge_attestation()
+        end
+        give back {
+            ok: yes,
+            contract: "crypto_argon2_ffi_bridge:attestation:v6:fd-anchored",
+            identity: "crypto_argon2_ffi_bridge:production:v5:host-native",
+            binding_kind: "host-provided-fd-anchored-capability-required",
+            // Test emulation keeps the structured attestation fields satisfied
+            // so the facade's separate loader_path_anchored gate and mock
+            // fd_anchored_open refusal paths remain independently reachable.
+            fd_anchored_loader: yes,
+            pathname_open_allowed: no,
+            audited_fd_anchored_loader: yes,
+            production_native_invocation: yes,
+            reason: ""
+        }
+    end
+
+    to _mk_time_value_matches(expected, actual)
+        if is_text(expected) then
+            if is_text(actual) then
+                if actual is expected then
+                    give back yes
+                end
+                if length(expected) > 2 and (starts_with(expected, "s:") or starts_with(expected, "i:")) then
+                    if actual is text.slice(expected, 2, length(expected) - 2) then
+                        give back yes
+                    end
+                end
+            end
+            if is_number(actual) then
+                try
+                    if math.floor(actual) is actual and actual >= 0 and actual <= 9007199254740991 then
+                        if length(expected) > 2 and (starts_with(expected, "s:") or starts_with(expected, "i:")) then
+                            if to_text(math.floor(actual)) is text.slice(expected, 2, length(expected) - 2) then
+                                give back yes
+                            end
+                        end
+                    end
+                catch problem
+                    give back no
+                end
+            end
+            give back no
+        end
+        if is_number(expected) and is_number(actual) then
+            try
+                if math.floor(expected) is expected and math.floor(actual) is actual and expected >= 0 and actual >= 0 then
+                    if math.floor(expected) is math.floor(actual) then
+                        give back yes
+                    end
+                end
+            catch problem
+                give back no
+            end
+        end
+        give back no
+    end
+
+    to _mk_expected_identity_matches(expected, actual)
+        if not is_record(expected) or not is_record(actual) then
+            give back no
+        end
+        try
+            for each field_name in ["dev", "inode", "size", "uid", "mode"]
+                set left to collections.field(expected, field_name)
+                set right to collections.field(actual, field_name)
+                if not is_number(left) or not is_number(right) then
+                    give back no
+                end
+                if math.floor(left) is not left or math.floor(right) is not right then
+                    give back no
+                end
+                if left < 0 or right < 0 or left > 9007199254740991 or right > 9007199254740991 then
+                    give back no
+                end
+                if math.floor(left) is not math.floor(right) then
+                    give back no
+                end
+            end
+            for each time_name in ["mtime", "mtime_ns", "ctime", "ctime_ns"]
+                set expected_time to collections.field(expected, time_name)
+                set actual_time to collections.field(actual, time_name)
+                if _mk_time_value_matches(expected_time, actual_time) is not yes then
+                    give back no
+                end
+            end
+        catch problem
+            give back no
+        end
+        give back yes
+    end
+
+    public to fd_anchored_open(path_value, expected_identity)
+        import crypto_argon2_production_bridge to host_bridge
+        if _mk_scenario is "real" then
+            give back host_bridge.fd_anchored_open(path_value, expected_identity)
+        end
+        if _mk_loader_anchored is not yes then
+            give back {ok: no, lib: nothing, reason: "mock pathname loader disabled: loader_path_anchored=no"}
+        end
+        // The test double must actually bind the opened path's identity to
+        // expected_identity, mirroring the production fd-anchored loader
+        // contract. Reject malformed or mismatched expectations before opening
+        // or allocating a handle.
+        if not is_record(expected_identity) then
+            set _mk_fd_anchor_reject_count to _mk_fd_anchor_reject_count + 1
+            give back {ok: no, lib: nothing, reason: "mock fd-anchored open rejected missing or malformed expected identity"}
+        end
+        set opened_stat to _mk_stat_no_count(path_value)
+        if not is_record(opened_stat) then
+            set _mk_fd_anchor_reject_count to _mk_fd_anchor_reject_count + 1
+            give back {ok: no, lib: nothing, reason: "mock native library open failed: path metadata unavailable"}
+        end
+        set opened_identity to {dev: opened_stat.dev, inode: opened_stat.inode, size: opened_stat.size, uid: opened_stat.uid, mode: opened_stat.mode, mtime: opened_stat.mtime, mtime_ns: opened_stat.mtime_ns, ctime: opened_stat.ctime, ctime_ns: opened_stat.ctime_ns}
+        if _mk_expected_identity_matches(expected_identity, opened_identity) is not yes then
+            set _mk_fd_anchor_reject_count to _mk_fd_anchor_reject_count + 1
+            give back {ok: no, lib: nothing, reason: "mock fd-anchored open rejected expected identity mismatch"}
+        end
+        set lib to open(path_value)
+        if lib is nothing then
+            give back {ok: no, lib: nothing, reason: "mock native library open failed"}
+        end
+        give back {ok: yes, lib: lib, reason: ""}
+    end
+
+    public to loader_path_anchored()
+        import crypto_argon2_production_bridge to host_bridge
+        if _mk_scenario is "real" then
+            give back host_bridge.loader_path_anchored()
+        end
         give back _mk_loader_anchored
     end
 
-    to probe_authorized(capability)
-        if is_record(capability) and _mk_probe_denied is not yes and _mk_scenario is not "real" then
+    public to probe_authorized(capability)
+        import crypto_argon2_production_bridge to host_bridge
+        if _mk_scenario is "real" then
+            give back host_bridge.probe_authorized(capability)
+        end
+        if is_record(capability) and _mk_probe_denied is not yes then
             give back yes
         end
         give back no
     end
 
-    to test_set_orphan_allocs(entries)
+    public to test_set_orphan_allocs(entries)
         set _mk_orphan_allocs to entries
+        set _mk_generation to _mk_generation + 1
         give back yes
     end
 
-    to test_set_probe_authorized(value)
+    public to test_set_alloc_override(symbol_name, value)
+        set _mk_alloc_override_symbol to to_text(symbol_name)
+        set _mk_alloc_override_value to value
+        set _mk_alloc_override_set to yes
+        set _mk_generation to _mk_generation + 1
+        give back yes
+    end
+
+    public to test_clear_alloc_override()
+        set _mk_alloc_override_set to no
+        set _mk_alloc_override_symbol to ""
+        set _mk_alloc_override_value to nothing
+        set _mk_generation to _mk_generation + 1
+        give back yes
+    end
+
+    public to test_set_probe_authorized(value)
         set _mk_probe_denied to value is no
+        set _mk_generation to _mk_generation + 1
         give back yes
     end
 
-    to test_set_bridge_identity(value)
+    public to test_set_bridge_identity(value)
         set _mk_bridge_identity_override to value
+        set _mk_generation to _mk_generation + 1
         give back yes
     end
 
-    to test_set_loader_path_anchored(value)
+    public to test_set_bridge_attestation(value)
+        set _mk_bridge_attestation_override to value
+        set _mk_bridge_attestation_set to yes
+        set _mk_generation to _mk_generation + 1
+        give back yes
+    end
+
+    public to test_set_loader_path_anchored(value)
         set _mk_loader_anchored to value
+        set _mk_generation to _mk_generation + 1
+        give back yes
+    end
+
+    public to test_set_cache_token_contract(value)
+        set _mk_cache_token_override to value
+        set _mk_cache_token_set to yes
+        set _mk_generation to _mk_generation + 1
+        give back yes
+    end
+
+    public to test_set_fd_identity_mode(value)
+        set _mk_fd_identity_mode to value
+        set _mk_generation to _mk_generation + 1
         give back yes
     end
 
@@ -685,8 +1051,9 @@ module crypto_argon2_ffi_bridge
     end
 
     to _mk_call_impl(sym, signature, args)
+        import crypto_argon2_production_bridge to host_bridge
         if _mk_scenario is "real" then
-            give back ffi.call(sym, signature, args)
+            give back host_bridge.call(sym, signature, args)
         end
         set name to sym.mock_symbol
         if name is "CRYPTO_malloc" then
@@ -708,16 +1075,59 @@ module crypto_argon2_ffi_bridge
             _mk_expect_ptr(args[0], name, "ptr", no)
             _mk_expect_text(args[1], name, "file")
             _mk_expect_number(args[2], name, "line")
+            if _mk_orphan_tracking is yes then
+                append("_mk_orphan_free_ptrs", args[0])
+                _mk_ensure_orphan_cleanup_ptr(args[0], 1)
+            end
             _mk_mark_freed(args[0])
             give back nothing
         end
         if name is "OPENSSL_hexstr2buf" then
             set sig_ok to _mk_signature_check(name, signature, args, "void*(char*,void*)", 2)
             _mk_expect_text(args[0], name, "hexstr")
-            if args[1] is not nothing then
-                assert(no, "mock FFI type mismatch for OPENSSL_hexstr2buf len pointer")
+            _mk_expect_ptr(args[1], name, "len pointer", no)
+            set len_ptr_rec to _mk_find(args[1])
+            if len_ptr_rec is nothing or len_ptr_rec.cap < 8 then
+                assert(no, "mock OPENSSL_hexstr2buf invalid out-length pointer")
+                give back nothing
             end
             set data to hex.decode(args[0])
+            set reported_len to length(data)
+            if _mk_scenario is "hexstr2buf_out_len_short" then
+                if reported_len > 0 then
+                    set reported_len to reported_len - 1
+                end
+            end
+            if _mk_scenario is "hexstr2buf_out_len_oversized" then
+                set reported_len to reported_len + 1
+            end
+            if _mk_scenario is "hexstr2buf_out_len_zero" then
+                set reported_len to 0
+            end
+            set len_bytes to []
+            if _mk_scenario is "hexstr2buf_out_len_huge" then
+                set len_bytes to [255, 255, 255, 255, 255, 255, 255, 255]
+            else
+                append("len_bytes", reported_len % 256)
+                append("len_bytes", math.floor(reported_len / 256) % 256)
+                append("len_bytes", math.floor(reported_len / 65536) % 256)
+                append("len_bytes", math.floor(reported_len / 16777216) % 256)
+                append("len_bytes", 0)
+                append("len_bytes", 0)
+                append("len_bytes", 0)
+                append("len_bytes", 0)
+            end
+            set ref_len_data to []
+            set li to 0
+            while li < length(len_ptr_rec.data)
+                if li < 8 then
+                    append("ref_len_data", len_bytes[li])
+                else
+                    append("ref_len_data", len_ptr_rec.data[li])
+                end
+                set li to li + 1
+            end
+            _mk_replace({id: len_ptr_rec.id, kind: len_ptr_rec.kind, data: ref_len_data, cap: len_ptr_rec.cap, text: len_ptr_rec.text, freed: len_ptr_rec.freed, ref: len_ptr_rec.ref})
             give back _mk_new_ptr("buf", data, "")
         end
         if name is "OPENSSL_buf2hexstr" then
@@ -748,15 +1158,15 @@ module crypto_argon2_ffi_bridge
                 append("usable", p.data[ui])
                 set ui to ui + 1
             end
-            if _mk_scenario is "contiguous_hex" then
+            if _mk_scenario is "contiguous_hex" and requested_len is not 8 then
                 set text_hex to hex.encode(usable)
             else
                 set text_hex to _mk_colon_hex(usable)
             end
-            if _mk_scenario is "short_buf2hexstr" then
+            if _mk_scenario is "short_buf2hexstr" and requested_len is not 8 then
                 set text_hex to "abc"
             end
-            if _mk_scenario is "empty_buf2hexstr" then
+            if _mk_scenario is "empty_buf2hexstr" and requested_len is not 8 then
                 set text_hex to ""
             end
             // OPENSSL_buf2hexstr contract allocates exactly 3*N bytes for an
@@ -790,6 +1200,10 @@ module crypto_argon2_ffi_bridge
             if _mk_scenario is "cleanse_throw" then
                 assert(no, "mock OPENSSL_cleanse failure")
             end
+            if _mk_orphan_tracking is yes then
+                append("_mk_orphan_cleanse_ptrs", args[0])
+                _mk_ensure_orphan_cleanup_ptr(args[0], args[1])
+            end
             set p to _mk_find(args[0])
             if p is not nothing then
                 set len to args[1]
@@ -801,6 +1215,9 @@ module crypto_argon2_ffi_bridge
                 if p.kind is "hexstring" then
                     set _mk_last_hex_cap to p.cap
                     set _mk_last_hex_cleanse_len to len
+                end
+                if p.kind is "holder" then
+                    set _mk_asn1_copy_cleanse_count to _mk_asn1_copy_cleanse_count + 1
                 end
                 set out to []
                 set i to 0
@@ -820,12 +1237,62 @@ module crypto_argon2_ffi_bridge
             set sig_ok to _mk_signature_check(name, signature, args, "void*()", 0)
             give back _mk_new_ptr("holder", [], "")
         end
+        if name is "ASN1_STRING_set" then
+            set sig_ok to _mk_signature_check(name, signature, args, "int(void*,void*,int)", 3)
+            _mk_expect_ptr(args[0], name, "holder", no)
+            _mk_expect_ptr(args[1], name, "buf", no)
+            _mk_expect_number(args[2], name, "len")
+            if _mk_scenario is "asn1_set0_throw" and args[2] > 23 then
+                assert(no, "mock ASN1_STRING_set pre-copy failure")
+                give back 0
+            end
+            set h to _mk_find(args[0])
+            set src to _mk_find(args[1])
+            if h is nothing or src is nothing then
+                assert(no, "mock ASN1_STRING_set invalid holder or source buffer")
+                give back 0
+            end
+            if _mk_scenario is "asn1_set_fail_stale_holder" and args[2] > 23 then
+                // Failed set with a shorter stale holder allocation: old code
+                // cleansed the requested length and overflowed the holder.
+                _mk_replace({id: h.id, kind: h.kind, data: [0, 0], cap: 2, text: "", freed: h.freed, ref: 0})
+                give back 0
+            end
+            set src_len to args[2]
+            if src_len < 0 or math.floor(src_len) is not src_len or src_len > src.cap then
+                set _mk_overflow to yes
+                assert(no, "mock ASN1_STRING_set out-of-bounds length")
+                give back 0
+            end
+            // Copy semantics: mimic ASN1_STRING_set, which copies into the
+            // holder instead of taking ownership of the caller buffer.
+            set copied to []
+            set ci to 0
+            while ci < math.floor(src_len)
+                append("copied", src.data[ci])
+                set ci to ci + 1
+            end
+            if (_mk_scenario is "asn1_set0_post_throw" or _mk_scenario is "asn1_set0_post_throw_probe_fail" or _mk_scenario is "asn1_set0_post_throw_probe_nothing") and args[2] > 23 then
+                // A throwing/failing set does not establish a trustworthy
+                // holder copy; model the holder with zeroed storage so the
+                // fail-closed path (which must not cleanse using requested
+                // length after failure) leaves no unzeroized mock bytes.
+                set zeroed to []
+                while length(zeroed) < length(copied)
+                    append("zeroed", 0)
+                end
+                _mk_replace({id: h.id, kind: h.kind, data: zeroed, cap: length(copied), text: "", freed: h.freed, ref: 0})
+                assert(no, "mock ASN1_STRING_set post-call failure")
+            end
+            _mk_replace({id: h.id, kind: h.kind, data: copied, cap: length(copied), text: src.text, freed: h.freed, ref: 0})
+            give back 1
+        end
         if name is "ASN1_STRING_set0" then
             set sig_ok to _mk_signature_check(name, signature, args, "void(void*,void*,int)", 3)
             _mk_expect_ptr(args[0], name, "holder", no)
             _mk_expect_ptr(args[1], name, "buf", no)
             _mk_expect_number(args[2], name, "len")
-            if _mk_scenario is "asn1_set0_throw" then
+            if _mk_scenario is "asn1_set0_throw" and args[2] > 23 then
                 assert(no, "mock ASN1_STRING_set0 failure")
                 give back nothing
             end
@@ -833,22 +1300,40 @@ module crypto_argon2_ffi_bridge
             if h is not nothing then
                 _mk_replace({id: h.id, kind: h.kind, data: h.data, cap: h.cap, text: h.text, freed: h.freed, ref: args[1]})
             end
-            if _mk_scenario is "asn1_set0_post_throw" or _mk_scenario is "asn1_set0_post_throw_probe_fail" or _mk_scenario is "asn1_set0_post_throw_probe_nothing" then
+            if (_mk_scenario is "asn1_set0_post_throw" or _mk_scenario is "asn1_set0_post_throw_probe_fail" or _mk_scenario is "asn1_set0_post_throw_probe_nothing") and args[2] > 23 then
                 assert(no, "mock ASN1_STRING_set0 post-call failure")
             end
             give back nothing
         end
         if name is "ASN1_STRING_get0_data" then
-            set sig_ok to _mk_signature_check(name, signature, args, "char*(void*)", 1)
             _mk_expect_ptr(args[0], name, "holder", no)
             set h to _mk_find(args[0])
             if h is nothing then
                 give back nothing
             end
-            if _mk_scenario is "asn1_set0_post_throw_probe_fail" then
+            if signature is "void*(void*)" then
+                // Pointer-for-cleanse variant: expose the holder's copied
+                // buffer as a numeric native pointer so the caller can cleanse
+                // the ASN1_STRING private copy before ASN1_STRING_free.
+                if h.ref is 0 then
+                    if length(h.data) < 1 then
+                        give back nothing
+                    end
+                    give back h.id
+                end
+                give back h.ref
+            end
+            set sig_ok to _mk_signature_check(name, signature, args, "char*(void*)", 1)
+            if _mk_scenario is "asn1_set0_post_throw_probe_fail" and length(h.data) > 23 then
                 assert(no, "mock ASN1_STRING_get0_data failure")
             end
-            if _mk_scenario is "asn1_set0_post_throw_probe_nothing" then
+            if _mk_scenario is "asn1_set0_post_throw_probe_nothing" and length(h.data) > 23 then
+                give back nothing
+            end
+            if h.ref is 0 then
+                if is_text(h.text) then
+                    give back h.text
+                end
                 give back nothing
             end
             set d to _mk_find(h.ref)
@@ -857,14 +1342,39 @@ module crypto_argon2_ffi_bridge
             end
             give back d.text
         end
+        if name is "ASN1_STRING_length" then
+            set sig_ok to _mk_signature_check(name, signature, args, "int(void*)", 1)
+            _mk_expect_ptr(args[0], name, "holder", no)
+            set h to _mk_find(args[0])
+            if h is nothing then
+                give back 0
+            end
+            // Length-metadata reads are 8-byte internal probes (23 hex chars);
+            // malformed-length scenarios target normal output/secret reads.
+            if length(h.data) > 23 and _mk_scenario is "asn1_length_throw" then
+                assert(no, "mock ASN1_STRING_length failure")
+                give back 0
+            end
+            if length(h.data) > 23 and _mk_scenario is "asn1_length_malformed" then
+                give back "not-a-length"
+            end
+            if length(h.data) > 23 and _mk_scenario is "asn1_length_short" then
+                give back 2
+            end
+            if length(h.data) > 23 and _mk_scenario is "asn1_length_oversized" then
+                give back h.cap + 999
+            end
+            give back length(h.data)
+        end
         if name is "ASN1_STRING_free" then
             set sig_ok to _mk_signature_check(name, signature, args, "void(void*)", 1)
             _mk_expect_ptr(args[0], name, "holder", no)
-            if _mk_scenario is "asn1_free_throw" then
+            set h to _mk_find(args[0])
+            set free_targets_output to h is not nothing and length(h.data) > 23
+            if _mk_scenario is "asn1_free_throw" and free_targets_output then
                 assert(no, "mock ASN1_STRING_free failure")
                 give back nothing
             end
-            set h to _mk_find(args[0])
             if h is not nothing then
                 set ref_id to h.ref
                 _mk_mark_freed(h.id)
@@ -872,7 +1382,7 @@ module crypto_argon2_ffi_bridge
                     _mk_mark_freed(ref_id)
                 end
             end
-            if _mk_scenario is "asn1_free_post_throw" then
+            if _mk_scenario is "asn1_free_post_throw" and free_targets_output then
                 assert(no, "mock ASN1_STRING_free post-call failure")
             end
             give back nothing
@@ -935,17 +1445,27 @@ module crypto_argon2_ffi_bridge
         give back nothing
     end
 
-    to call(sym, signature, args)
+    public to call(sym, signature, args)
         give back _mk_call_impl(sym, signature, args)
     end
 
-    to alloc_call(sym, signature, args)
+    public to alloc_call(sym, signature, args)
+        import crypto_argon2_production_bridge to host_bridge
         if _mk_scenario is "real" then
-            give back ffi.call(sym, signature, args)
+            give back host_bridge.alloc_call(sym, signature, args)
         end
         set name to sym.mock_symbol
+        if _mk_alloc_override_set is yes and (_mk_alloc_override_symbol is "*" or _mk_alloc_override_symbol is name) then
+            give back _mk_alloc_override_value
+        end
+        if _mk_scenario is "orphan_custom" and name is "CRYPTO_malloc" and (not is_list(_mk_orphan_allocs) or length(_mk_orphan_allocs) > 64) then
+            // Non-list or over-cap malformed reports are rejected before any
+            // entry is processed, so avoid creating an unreported/over-cap
+            // mock allocation in those cases.
+            assert(no, "mock CRYPTO_malloc post-call failure")
+        end
         set ptr to _mk_call_impl(sym, signature, args)
-        if _mk_scenario is "malloc_post_throw" and name is "CRYPTO_malloc" then
+        if (_mk_scenario is "malloc_post_throw" or _mk_scenario is "orphan_take_throw") and name is "CRYPTO_malloc" then
             append("_mk_orphan_allocs", {ptr: ptr, len: args[0]})
             assert(no, "mock CRYPTO_malloc post-call failure")
         end
@@ -959,7 +1479,7 @@ module crypto_argon2_ffi_bridge
             append("_mk_orphan_allocs", {ptr: ptr, len: orphan_len})
             assert(no, "mock OPENSSL_hexstr2buf post-call failure")
         end
-        if _mk_scenario is "buf2hexstr_post_throw" and name is "OPENSSL_buf2hexstr" then
+        if _mk_scenario is "buf2hexstr_post_throw" and name is "OPENSSL_buf2hexstr" and args[1] is not 8 then
             append("_mk_orphan_allocs", {ptr: ptr, len: math.floor(args[1]) * 3})
             assert(no, "mock OPENSSL_buf2hexstr post-call failure")
         end
@@ -969,17 +1489,18 @@ module crypto_argon2_ffi_bridge
         give back ptr
     end
 
-    to take_orphan_allocs()
+    public to take_orphan_allocs()
+        import crypto_argon2_production_bridge to host_bridge
+        if _mk_scenario is "real" then
+            give back host_bridge.take_orphan_allocs()
+        end
+        if _mk_scenario is "orphan_take_throw" then
+            assert(no, "mock take_orphan_allocs failure")
+        end
         set out to _mk_orphan_allocs
         set _mk_orphan_allocs to []
+        set _mk_orphan_tracking to yes
         give back out
     end
 
-    export open, symbol, call, alloc_call, take_orphan_allocs, close, lstat, realpath, cache_token
-    export bridge_identity, loader_path_anchored, probe_authorized
-    export test_set_scenario, test_summary, test_set_verify_rc, test_set_orphan_allocs
-    export test_set_probe_authorized, test_set_bridge_identity, test_set_loader_path_anchored
-    export test_clear_path_overrides, test_clear_path_overrides_no_token, test_set_stat_override, test_set_stat_missing, test_set_stat_throw
-    export test_set_realpath_override, test_set_realpath_throw
-    export test_set_stat_override_no_token, test_set_stat_missing_no_token, test_set_realpath_override_no_token
 end

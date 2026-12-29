@@ -2,9 +2,13 @@
 
 Argon2d, Argon2i, and Argon2id password hashing with a non-production pure
 Redblue test-vector implementation and a fail-closed host-native FFI libargon2
-binding when the Redblue host supports native FFI invocation. The facade is
-always demoted from production API status in this revision because it cannot
-establish constant-time execution or whole-memory zeroization guarantees.
+binding when the Redblue host supports native FFI invocation. This revision is
+intentionally packaged as non-production-only: the facade is always demoted
+from production API status because it cannot establish constant-time execution
+or whole-memory zeroization guarantees. `_a2_production_hardened_contract_met`
+is permanently `no`, so `argon2_production_hash` and `argon2_production_verify`
+are fail-closed compatibility guards that never succeed even on a conforming
+host; use an independently audited native Argon2 backend for production.
 
 > **Security scope (non-production pure-VM limits):** This package is a
 > pure-Redblue implementation whose pure-VM code is confined to tests/support
@@ -29,11 +33,22 @@ establish constant-time execution or whole-memory zeroization guarantees.
 > using fixed canonicalized system library paths and `libcrypto`
 > (`OPENSSL_hexstr2buf`, `OPENSSL_buf2hexstr`, `CRYPTO_malloc`, `CRYPTO_free`,
 > `OPENSSL_cleanse`) for native buffer exchange and explicit cleansing before
-> free. Path checks (fixed canonical paths, root ownership, non-symlink, mode,
-> stable metadata) are best-effort pathname validation only: the host FFI
-> exposes no fd-anchored `openat`/`fstat`/`dlopen` handoff, so pathname-to-load
-> TOCTOU cannot be eliminated and library integrity is explicitly reported as
-> not verified. Cleanse/free failures are hard cleanup failures. Runtime probes
+> free. Native hex export retains caller ownership through copy-semantics
+> `ASN1_STRING_set`, so every error/throw path cleanses and frees the
+> `OPENSSL_buf2hexstr` allocation exactly once; the copied ASN1 holder contents
+> are also cleansed with the exact requested copy length before
+> `ASN1_STRING_free` even when `ASN1_STRING_length` metadata is malformed,
+> inconsistent, or throws. Path checks (fixed canonical paths, root ownership,
+> non-symlink, mode, stable metadata) are best-effort pathname validation only:
+> the host FFI exposes no fd-anchored `openat`/`fstat`/`dlopen` handoff, so
+> pathname-to-load TOCTOU cannot be eliminated and library integrity is
+> explicitly reported as not verified. Sensitive opens require the bridge's
+> structured fd-anchored attestation and `fd_anchored_open` capability; the
+> shipped production bridge reports no such capability and fails closed. The
+> module identity/attestation check is accidental-misuse/ABI-drift defense,
+> not an in-process security boundary. Production hashing and verification are
+> strictly Argon2id-only; Argon2d/Argon2i remain in the explicitly
+> non-production namespace. Cleanse/free failures are hard cleanup failures. Runtime probes
 > run a fixed Argon2id KAT plus explicit cleanse verification and only then
 > report native FFI invocation and native temporary-buffer cleansing callable;
 > they never

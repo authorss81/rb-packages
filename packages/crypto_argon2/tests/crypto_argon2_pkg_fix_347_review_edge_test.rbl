@@ -185,16 +185,21 @@ test "production metadata parser enforces 16-byte tags and bounded strict ASCII"
         end
         give back out
     end
-    // Valid canonical v=19 records for all variants with 16-byte tags.
-    set valid_id to F.argon2_production_encoded_metadata("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA")
+    // Valid canonical production-eligible Argon2id record with 16-byte tag.
+    set production_prefix to "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$"
+    set valid_id to F.argon2_production_encoded_metadata(production_prefix + "AQIDBAUGBwgJCgsMDQ4PEA")
     expect valid_id.type to be 2
     expect valid_id.version to be 19
     expect valid_id.tag_length to be 16
     expect valid_id.salt_length to be 8
-    set valid_i to F.argon2_production_encoded_metadata("$argon2i$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA")
-    expect valid_i.type to be 1
-    set valid_d to F.argon2_production_encoded_metadata("$argon2d$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA")
-    expect valid_d.type to be 0
+    expect valid_id.m_cost to be 19456
+    expect valid_id.t_cost to be 2
+    // Legacy variants and sub-production parameters are not production metadata.
+    expect F.argon2_production_encoded_metadata("$argon2i$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+    expect F.argon2_production_encoded_metadata("$argon2d$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+    expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+    expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=19455,t=2,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+    expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=19456,t=1,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
 
     // Short tags below the 16-byte minimum are rejected by metadata parsing.
     set short_tags to [
@@ -204,7 +209,7 @@ test "production metadata parser enforces 16-byte tags and bounded strict ASCII"
         "AQIDBAUGBwgJCgsMDQ4P"
     ]
     for each short_tag in short_tags
-        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$" + short_tag) to be nothing
+        expect F.argon2_production_encoded_metadata(production_prefix + short_tag) to be nothing
     end
 
     // Non-text, malformed, non-ASCII, embedded NUL, and cap violations return
@@ -215,8 +220,8 @@ test "production metadata parser enforces 16-byte tags and bounded strict ASCII"
     expect length(long_ascii) to be 16385
     expect F.argon2_production_encoded_metadata(nul_text) to be nothing
     expect F.argon2_production_encoded_metadata(long_ascii) to be nothing
-    expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA" + nul_text) to be nothing
-    expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA" + non_ascii) to be nothing
+    expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA" + nul_text) to be nothing
+    expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA" + non_ascii) to be nothing
     for each bad_meta in [nothing, yes, no, 0, [], {}, "", "$argon2id$v=18$m=8,t=1,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA", "$argon2id$v=19$m=8,t=1,p=1$c2Fs$AQIDBAUGBwgJCgsMDQ4PEA"]
         expect F.argon2_production_encoded_metadata(bad_meta) to be nothing
     end
@@ -495,7 +500,7 @@ test "bounded round-trip UTF-8 conversion, exact caps, and selector hardening"
     expect bytes.from_text(replacement_text) to be [239, 191, 189]
     expect bytes.text(bytes.from_text(replacement_text)) to be replacement_text
     expect F.argon2_production_encoded_metadata(replacement_text) to be nothing
-    expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$" + replacement_text) to be nothing
+    expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$" + replacement_text) to be nothing
     set replacement_at_chunk_boundary to a2_347_repeat("a", 4095) + replacement_text + a2_347_repeat("b", 906)
     expect length(replacement_at_chunk_boundary) > 4096 to be yes
     expect F.argon2_production_encoded_metadata(replacement_at_chunk_boundary) to be nothing

@@ -19,6 +19,7 @@
 // as exact pairs of 32-bit limbs so that no operation exceeds the exact
 // integer range of the Redblue number type.
 module crypto_argon2_non_production
+    import uuid
     set _a2_pow2s to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864, 134217728, 268435456, 536870912, 1073741824, 2147483648, 4294967296]
     set _a2_b2_iv_data to [
         [4089235720, 1779033703],
@@ -45,6 +46,15 @@ module crypto_argon2_non_production
     set _a2_non_production_opt_in_required_scope to "non-production-test-vector-only"
     set _a2_non_production_capability_kind to "crypto_argon2_non_production_capability"
     set _a2_non_production_capability_version to 1
+    // Runtime-issued probe tokens are kept only in this module-private
+    // registry. Diagnostic native probes in the deployable facade require a
+    // capability carrying one of these unpredictable tokens in addition to
+    // host-bridge authorization, so constructing a capability from public
+    // documented fields alone cannot unlock probes. This registry is separate
+    // from the accidental-use marker contract of the pure-VM APIs above and
+    // is not used to authorize production operations (which always fail closed).
+    set _a2_issued_probe_tokens to []
+    set _a2_max_probe_tokens to 65536
     // Pure-Redblue Argon2 is calibrated to actual interpreter work, not to
     // desktop native Argon2 throughput. Work accounting is expressed in
     // primitive mix/permutation work units: one BLAKE2b compression is 96
@@ -167,23 +177,29 @@ module crypto_argon2_non_production
     set _a2_xor4_table_cache to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14, 2, 3, 0, 1, 6, 7, 4, 5, 10, 11, 8, 9, 14, 15, 12, 13, 3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12, 4, 5, 6, 7, 0, 1, 2, 3, 12, 13, 14, 15, 8, 9, 10, 11, 5, 4, 7, 6, 1, 0, 3, 2, 13, 12, 15, 14, 9, 8, 11, 10, 6, 7, 4, 5, 2, 3, 0, 1, 14, 15, 12, 13, 10, 11, 8, 9, 7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 9, 8, 11, 10, 13, 12, 15, 14, 1, 0, 3, 2, 5, 4, 7, 6, 10, 11, 8, 9, 14, 15, 12, 13, 2, 3, 0, 1, 6, 7, 4, 5, 11, 10, 9, 8, 15, 14, 13, 12, 3, 2, 1, 0, 7, 6, 5, 4, 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3, 13, 12, 15, 14, 9, 8, 11, 10, 5, 4, 7, 6, 1, 0, 3, 2, 14, 15, 12, 13, 10, 11, 8, 9, 6, 7, 4, 5, 2, 3, 0, 1, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
 
     to _a2_abort(message)
-        // Assert-independent unconditional failure primitive. The missing
-        // record-field lookup raises a Runtime failure whose diagnostic embeds
-        // the full package-prefixed message without numeric coercion; the
-        // non-text slice is a second independent runtime failure if a
-        // permissive host returns a sentinel for the lookup. There is no
-        // host conversion of the prefixed message and no normal return path.
+        // Unconditional fail-closed trap. The normal host stops at the first
+        // runtime error, whose diagnostic embeds the full package-prefixed
+        // message. The remaining assertions and independent runtime failures
+        // (missing record field, invalid text slice, non-numeric decimal parse,
+        // non-number math floor, and division by a runtime zero) ensure even a
+        // permissive host that turns one operation into a sentinel value cannot
+        // reach a normal return path.
+        assert(no, message)
         set a2_abort_field to collections.field({}, message)
         set a2_abort_slice to text.slice(nothing, 0, 1)
-        give back a2_abort_slice
+        set a2_abort_decimal to decimal.from_text("not-a-decimal:" + to_text(message))
+        set a2_abort_floor to math.floor(nothing)
+        set a2_abort_zero to length(to_text(message)) - length(to_text(message))
+        set a2_abort_div to 1 / a2_abort_zero
+        give back a2_abort_div
     end
 
     to _a2_fail(kind, detail)
         // Structured, catchable failure: every public rejection carries a
-        // stable error_code and detail in the runtime message. The trailing
-        // unconditional abort is independent of assert/OOB semantics.
+        // stable error_code and detail in the runtime message. All failure
+        // paths terminate through the hardened unconditional abort primitive;
+        // there is no normal return if assertions are compiled out.
         set a2_fail_message to "crypto_argon2: " + to_text(kind) + ": " + to_text(detail)
-        assert(no, a2_fail_message)
         give back _a2_abort(a2_fail_message)
     end
 
@@ -202,6 +218,44 @@ module crypto_argon2_non_production
             give back no
         end
         give back no
+    end
+
+    to _a2_probe_token_registered(token)
+        if not is_text(token) then
+            give back no
+        end
+        if length(token) < 1 or length(token) > 128 then
+            give back no
+        end
+        set a2_ptr_i to 0
+        while a2_ptr_i < length(_a2_issued_probe_tokens)
+            if _a2_issued_probe_tokens[a2_ptr_i] is token then
+                give back yes
+            end
+            set a2_ptr_i to a2_ptr_i + 1
+        end
+        give back no
+    end
+
+    to _a2_issue_probe_token()
+        if length(_a2_issued_probe_tokens) >= _a2_max_probe_tokens then
+            give back _a2_fail("internal_state", "runtime probe capability token registry is full")
+        end
+        set a2_ipt_attempt to 0
+        while a2_ipt_attempt < 4
+            set a2_ipt_token to ""
+            try
+                set a2_ipt_token to to_text(uuid.generate())
+            catch problem
+                set a2_ipt_token to ""
+            end
+            if is_text(a2_ipt_token) and length(a2_ipt_token) > 0 and length(a2_ipt_token) <= 128 and _a2_probe_token_registered(a2_ipt_token) is not yes then
+                append("_a2_issued_probe_tokens", a2_ipt_token)
+                give back a2_ipt_token
+            end
+            set a2_ipt_attempt to a2_ipt_attempt + 1
+        end
+        give back _a2_fail("internal_state", "runtime probe capability token source failed to issue a unique token")
     end
 
     to _a2_is_valid_non_production_capability(capability)
@@ -240,7 +294,7 @@ module crypto_argon2_non_production
         give back {ok: yes, scope: _a2_non_production_opt_in_required_scope, production_api: no, per_call_capability: yes}
     end
 
-    to argon2_non_production_opt_in(scope)
+    public to argon2_non_production_opt_in(scope)
         // Mint an explicit non-production accidental-use marker for the pure-VM
         // namespace. This marker is copyable and reconstructible by design:
         // it is NOT an unforgeable or consumer-bound security capability, and
@@ -251,15 +305,26 @@ module crypto_argon2_non_production
         if not is_text(scope) or scope is not _a2_non_production_opt_in_required_scope then
             give back _a2_fail("bad_opt_in", "non-production opt-in requires exact scope \"non-production-test-vector-only\"")
         end
-        give back {ok: yes, kind: _a2_non_production_capability_kind, version: _a2_non_production_capability_version, scope: scope, opted_in: yes, explicit_non_production_opt_in: yes, per_call_capability: yes, process_global: no, production_api: no, production_ready: no, security_boundary: no, unforgeable: no, boundary_class: "accidental-use-marker-not-security-isolation"}
+        set a2_optin_probe_token to _a2_issue_probe_token()
+        give back {ok: yes, kind: _a2_non_production_capability_kind, version: _a2_non_production_capability_version, scope: scope, opted_in: yes, explicit_non_production_opt_in: yes, per_call_capability: yes, process_global: no, production_api: no, production_ready: no, security_boundary: no, unforgeable: no, boundary_class: "accidental-use-marker-not-security-isolation", probe_token: a2_optin_probe_token, probe_token_boundary: "module-private-runtime-registry", probe_token_unforgeable: yes}
     end
 
-    to argon2_non_production_opt_in_status(capability)
+    public to argon2_non_production_opt_in_status(capability)
         set a2_nois_opted to no
         if _a2_is_valid_non_production_capability(capability) is yes then
             set a2_nois_opted to yes
         end
-        give back {ok: yes, opted_in: a2_nois_opted, required_scope: _a2_non_production_opt_in_required_scope, explicit_opt_in_required: yes, per_call_capability_required: yes, process_global_state: no, production_api: no, production_ready: no, security_boundary: no, unforgeable: no, boundary_class: "accidental-use-marker-not-security-isolation", copied_or_reconstructed_markers_accepted_by_design: yes}
+        set a2_nois_probe_issued to no
+        if a2_nois_opted is yes then
+            try
+                if is_text(capability.probe_token) and _a2_probe_token_registered(capability.probe_token) is yes then
+                    set a2_nois_probe_issued to yes
+                end
+            catch problem
+                set a2_nois_probe_issued to no
+            end
+        end
+        give back {ok: yes, opted_in: a2_nois_opted, required_scope: _a2_non_production_opt_in_required_scope, explicit_opt_in_required: yes, per_call_capability_required: yes, process_global_state: no, production_api: no, production_ready: no, security_boundary: no, unforgeable: no, boundary_class: "accidental-use-marker-not-security-isolation", copied_or_reconstructed_markers_accepted_by_design: yes, probe_capability_issued: a2_nois_probe_issued, probe_capability_registry: "module-private-runtime-token-registry", probe_capability_unforgeable: a2_nois_probe_issued}
     end
 
     to _a2_is_finite_number(value)
@@ -2883,7 +2948,7 @@ module crypto_argon2_non_production
         give back {password: a2_cv_pw, salt: a2_cv_salt, type: context.type, m_cost: a2_cv_params.m_cost, t_cost: a2_cv_params.t_cost, parallelism: a2_cv_params.parallelism, hash_length: a2_cv_params.hash_length, memory_blocks: a2_cv_params.memory_blocks, lane_length: a2_cv_params.lane_length, segment_length: a2_cv_params.segment_length, secret: a2_cv_secret, associated_data: a2_cv_ad}
     end
 
-    to argon2_params_validate(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data, capability)
+    public to argon2_params_validate(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -3188,7 +3253,7 @@ module crypto_argon2_non_production
         give back {tag: a2_ha_tag, hash: a2_ha_tag, encoded: _a2_encode(a2_ha_context.type, a2_ha_context.m_cost, a2_ha_context.t_cost, a2_ha_context.parallelism, a2_ha_context.salt, a2_ha_tag), type: a2_ha_context.type, m_cost: a2_ha_context.m_cost, t_cost: a2_ha_context.t_cost, parallelism: a2_ha_context.parallelism, hash_length: a2_ha_context.hash_length, salt: a2_ha_context.salt}
     end
 
-    to argon2_hash(password, salt, type, m_cost, t_cost, parallelism, hash_length, secret, associated_data, mode, capability)
+    public to argon2_hash(password, salt, type, m_cost, t_cost, parallelism, hash_length, secret, associated_data, mode, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -3234,7 +3299,7 @@ module crypto_argon2_non_production
         give back a2_h_result.encoded
     end
 
-    to argon2_hash_raw(password, salt, type, m_cost, t_cost, parallelism, hash_length, secret, associated_data, capability)
+    public to argon2_hash_raw(password, salt, type, m_cost, t_cost, parallelism, hash_length, secret, associated_data, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -3242,7 +3307,7 @@ module crypto_argon2_non_production
         give back _a2_hash_any(password, salt, type, m_cost, t_cost, parallelism, hash_length, secret, associated_data).tag
     end
 
-    to argon2_hash_record(password, salt, type, m_cost, t_cost, parallelism, hash_length, secret, associated_data, capability)
+    public to argon2_hash_record(password, salt, type, m_cost, t_cost, parallelism, hash_length, secret, associated_data, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -3250,7 +3315,7 @@ module crypto_argon2_non_production
         give back _a2_hash_any(password, salt, type, m_cost, t_cost, parallelism, hash_length, secret, associated_data)
     end
 
-    to argon2id_hash(password, salt, m_cost, t_cost, parallelism, hash_length, secret, associated_data, mode, capability)
+    public to argon2id_hash(password, salt, m_cost, t_cost, parallelism, hash_length, secret, associated_data, mode, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -3258,7 +3323,7 @@ module crypto_argon2_non_production
         give back argon2_hash(password, salt, "id", m_cost, t_cost, parallelism, hash_length, secret, associated_data, mode, capability)
     end
 
-    to argon2id_hash_raw(password, salt, m_cost, t_cost, parallelism, hash_length, secret, associated_data, capability)
+    public to argon2id_hash_raw(password, salt, m_cost, t_cost, parallelism, hash_length, secret, associated_data, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -3266,7 +3331,7 @@ module crypto_argon2_non_production
         give back _a2_hash_any(password, salt, "id", m_cost, t_cost, parallelism, hash_length, secret, associated_data).tag
     end
 
-    to argon2i_hash(password, salt, m_cost, t_cost, parallelism, hash_length, secret, associated_data, mode, capability)
+    public to argon2i_hash(password, salt, m_cost, t_cost, parallelism, hash_length, secret, associated_data, mode, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -3274,7 +3339,7 @@ module crypto_argon2_non_production
         give back argon2_hash(password, salt, "i", m_cost, t_cost, parallelism, hash_length, secret, associated_data, mode, capability)
     end
 
-    to argon2i_hash_raw(password, salt, m_cost, t_cost, parallelism, hash_length, secret, associated_data, capability)
+    public to argon2i_hash_raw(password, salt, m_cost, t_cost, parallelism, hash_length, secret, associated_data, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -3282,7 +3347,7 @@ module crypto_argon2_non_production
         give back _a2_hash_any(password, salt, "i", m_cost, t_cost, parallelism, hash_length, secret, associated_data).tag
     end
 
-    to argon2d_hash(password, salt, m_cost, t_cost, parallelism, hash_length, secret, associated_data, mode, capability)
+    public to argon2d_hash(password, salt, m_cost, t_cost, parallelism, hash_length, secret, associated_data, mode, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -3290,7 +3355,7 @@ module crypto_argon2_non_production
         give back argon2_hash(password, salt, "d", m_cost, t_cost, parallelism, hash_length, secret, associated_data, mode, capability)
     end
 
-    to argon2d_hash_raw(password, salt, m_cost, t_cost, parallelism, hash_length, secret, associated_data, capability)
+    public to argon2d_hash_raw(password, salt, m_cost, t_cost, parallelism, hash_length, secret, associated_data, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -3596,7 +3661,7 @@ module crypto_argon2_non_production
         end
         give back a2_ce_length_mismatch is 0
     end
-    to argon2_constant_eq_probe(first, second, capability)
+    public to argon2_constant_eq_probe(first, second, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -3631,7 +3696,7 @@ module crypto_argon2_non_production
         give back _a2_constant_eq(first, second)
     end
 
-    to argon2_wipe(values)
+    public to argon2_wipe(values)
         // Non-erasure hygiene helper: Redblue lists are immutable values, so
         // this returns a fresh zero-filled list of the same length and does
         // not mutate or scrub the original secret bytes. Non-list inputs fail
@@ -3645,21 +3710,45 @@ module crypto_argon2_non_production
         if length(values) > _a2_max_wipe_length then
             give back _a2_fail("too_long", "values exceeds the maximum wipe length of " + to_text(_a2_max_wipe_length) + " entries")
         end
+        // Entries must be bounded byte values or byte-value lists. Accepting
+        // arbitrary records/text/booleans here would silently treat unrelated
+        // secret-bearing structures as if they were byte material.
         set a2_wp_out to []
+        set a2_wp_total to length(values)
         set a2_wp_i to 0
         while a2_wp_i < length(values)
-            append("a2_wp_out", 0)
+            set a2_wp_entry to values[a2_wp_i]
+            if _a2_is_byte(a2_wp_entry) then
+                append("a2_wp_out", 0)
+            else
+                if is_list(a2_wp_entry) then
+                    if length(a2_wp_entry) > _a2_max_wipe_length - a2_wp_total then
+                        give back _a2_fail("too_long", "values exceeds the maximum wipe length of " + to_text(_a2_max_wipe_length) + " entries")
+                    end
+                    set a2_wp_total to a2_wp_total + length(a2_wp_entry)
+                    set a2_wp_j to 0
+                    while a2_wp_j < length(a2_wp_entry)
+                        if not _a2_is_byte(a2_wp_entry[a2_wp_j]) then
+                            give back _a2_fail("bad_type", "values must contain only byte values 0..255 or lists of byte values")
+                        end
+                        set a2_wp_j to a2_wp_j + 1
+                    end
+                    append("a2_wp_out", 0)
+                else
+                    give back _a2_fail("bad_type", "values must contain only byte values 0..255 or lists of byte values")
+                end
+            end
             set a2_wp_i to a2_wp_i + 1
         end
         give back a2_wp_out
     end
 
-    to argon2_zeroization_supported()
+    public to argon2_zeroization_supported()
         // Pure interpreted Redblue cannot guarantee in-place memory wiping.
         give back no
     end
 
-    to argon2_require_production_safe()
+    public to argon2_require_production_safe()
         // Always-failing production gate. The facade is explicitly demoted from
         // production API status; production password hashing must use a
         // platform-hardened native Argon2 backend with constant-time tag
@@ -3667,14 +3756,14 @@ module crypto_argon2_non_production
         give back _a2_fail("non_production", "crypto_argon2 facade is explicitly non-production and demoted from production API status: pure Redblue has no native constant-time Argon2 backend or memory zeroization; deploy behind a native constant-time Argon2 backend with documented zeroization and production-calibrated costs")
     end
 
-    to argon2_hardened_backend_available()
+    public to argon2_hardened_backend_available()
         // Pure interpreted Redblue cannot provide native constant-time
         // execution or in-place secret-buffer zeroization, so no hardened
         // production backend is bundled here.
         give back no
     end
 
-    to argon2_hardened_backend_requirement()
+    public to argon2_hardened_backend_requirement()
         // Machine-readable contract for the external hardened backend path and
         // the production KDF policy that this pure-VM package never serves.
         give back {
@@ -3696,6 +3785,12 @@ module crypto_argon2_non_production
             production_min_memory_bytes: _a2_production_min_memory_kib * 1024,
             production_recommended_memory_bytes: _a2_production_recommended_memory_kib * 1024,
             production_type: "argon2id",
+            production_type_strict: yes,
+            production_allowed_types: ["argon2id"],
+            production_legacy_variants_allowed: no,
+            production_legacy_variant_namespace: "crypto_argon2_non_production",
+            bridge_attestation_contract: "crypto_argon2_ffi_bridge:attestation:v6:fd-anchored",
+            bridge_binding_is_security_boundary: no,
             production_entry_points: [
                 "argon2_production_hash",
                 "argon2_production_verify"
@@ -3703,13 +3798,13 @@ module crypto_argon2_non_production
         }
     end
 
-    to argon2_production_secret_use_allowed()
+    public to argon2_production_secret_use_allowed()
         // Hard, machine-checkable restriction: this pure interpreted backend
         // is not permitted for production passwords, secrets, or stored hashes.
         give back no
     end
 
-    to argon2_facade_status()
+    public to argon2_facade_status()
         // Explicit machine-readable demotion marker: crypto_argon2 is not a
         // production API and does not bundle a production Argon2 backend.
         give back {
@@ -3746,7 +3841,7 @@ module crypto_argon2_non_production
         }
     end
 
-    to argon2_security_profile()
+    public to argon2_security_profile()
         // Stable descriptor for deployment policy checks and audit tooling.
         give back {
             production_ready: no,
@@ -3781,6 +3876,10 @@ module crypto_argon2_non_production
             zeroization_guidance: "pure Redblue values cannot be securely wiped; avoid retaining passwords/secrets/tags, keep secrets out of logs/snapshots, and use a native backend with explicit zeroization for production",
             production_profile: {
                 type: "argon2id",
+                type_strict: yes,
+                allowed_types: ["argon2id"],
+                legacy_variants_allowed: no,
+                legacy_variant_namespace: "crypto_argon2_non_production",
                 min_memory_kib: _a2_production_min_memory_kib,
                 min_time_cost: _a2_production_min_time_cost,
                 min_tag_length: _a2_production_min_tag_length,
@@ -3811,19 +3910,19 @@ module crypto_argon2_non_production
         }
     end
 
-    to argon2_production_hash(password, salt, type, m_cost, t_cost, parallelism, hash_length, secret, associated_data, mode)
+    public to argon2_production_hash(password, salt, type, m_cost, t_cost, parallelism, hash_length, secret, associated_data, mode)
         // Deprecated fail-closed compatibility guard for the removed production
         // API: fails before validating, converting, or retaining any input.
         give back argon2_require_production_safe()
     end
 
-    to argon2_production_verify(password, encoded, secret, associated_data, max_m_cost, max_t_cost, min_m_cost, min_t_cost, min_tag_length, expected_type, max_parallelism)
+    public to argon2_production_verify(password, encoded, secret, associated_data, max_m_cost, max_t_cost, min_m_cost, min_t_cost, min_tag_length, expected_type, max_parallelism)
         // Deprecated fail-closed compatibility guard for the removed production
         // API: fails before touching any stored hash or credential.
         give back argon2_require_production_safe()
     end
 
-    to argon2_verify_policy(capability)
+    public to argon2_verify_policy(capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -3831,7 +3930,7 @@ module crypto_argon2_non_production
         give back {ok: yes, production_api_demoted: yes, facade_production_api: no, production_grade: no, production_ready: no, production_secret_use_allowed: no, scope: "non-production-test-vector-only", constant_time_guarantee: no, memory_zeroization_guarantee: no, hardened_backend_available: no, pure_vm_module: "crypto_argon2_non_production", pure_vm_api_isolated: yes, pure_vm_module_deployed: no, pure_vm_module_shipping_scope: "test-support-only-not-in-package-modules", tag_comparison_constant_time_guarantee: no, non_production_capability_required: yes, per_call_capability_required: yes, process_global_opt_in_state: no, capability_boundary_is_security_boundary: no, capability_marker_class: "accidental-use-marker-not-security-isolation", min_memory_kib: _a2_min_verify_memory_kib, min_time_cost: _a2_min_verify_time_cost, min_tag_length: _a2_min_verify_tag_length, max_memory_kib: _a2_max_verify_memory_kib, max_time_cost: _a2_max_verify_time_cost, max_parallelism: _a2_max_parallelism, default_memory_kib: _a2_default_memory_kib, default_time_cost: _a2_default_time_cost, default_parallelism: _a2_default_parallelism, default_hash_length: _a2_default_hash_length, default_type: "argon2id", max_work_units: _a2_max_work_units, max_total_work_units: _a2_max_total_work_units, blake2b_compression_units: _a2_blake2b_compression_units, fill_block_work_units: _a2_fill_block_work_units, hprime_1024_compressions: _a2_hprime_1024_compressions, address_generation_fill_blocks_per_lane_pass: _a2_address_generation_fill_blocks_per_lane_pass, block_alloc_cost: _a2_block_alloc_cost, parallelism_work_cost: _a2_parallelism_work_cost, work_budget_scope: "primitive-hashing-and-memory-operations-only", input_conversion_copy_and_compare_costs_charged: no, work_budget_excludes: ["text_to_utf8_conversion", "byte_sequence_copy", "h0_buffer_chain_assembly", "fixed_budget_tag_compare"], excluded_costs_bounded_by_hard_input_caps: yes, production_min_memory_kib: _a2_production_min_memory_kib, production_min_time_cost: _a2_production_min_time_cost, production_min_tag_length: _a2_production_min_tag_length, production_recommended_memory_kib: _a2_production_recommended_memory_kib, production_recommended_time_cost: _a2_production_recommended_time_cost, production_recommended_parallelism: _a2_production_recommended_parallelism}
     end
 
-    to argon2_verify(password, encoded, secret, associated_data, max_m_cost, max_t_cost, min_m_cost, min_t_cost, min_tag_length, expected_type, max_parallelism, capability)
+    public to argon2_verify(password, encoded, secret, associated_data, max_m_cost, max_t_cost, min_m_cost, min_t_cost, min_tag_length, expected_type, max_parallelism, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -3947,7 +4046,7 @@ module crypto_argon2_non_production
         give back no
     end
 
-    to argon2_decode(encoded, capability)
+    public to argon2_decode(encoded, capability)
         // Decode is bounded structural PHC parsing for decode-only inspection.
         // Historical records (including large m/t metadata) with 4..15-byte
         // tags can be inspected here, but they cannot be re-encoded or
@@ -3961,7 +4060,7 @@ module crypto_argon2_non_production
         give back _a2_parse_encoded_mode(encoded, yes)
     end
 
-    to argon2_decode_inspect(encoded, capability)
+    public to argon2_decode_inspect(encoded, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -4012,7 +4111,7 @@ module crypto_argon2_non_production
         }
     end
 
-    to argon2_legacy_tag_policy(capability)
+    public to argon2_legacy_tag_policy(capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -4034,7 +4133,7 @@ module crypto_argon2_non_production
         }
     end
 
-    to argon2_is_finite_number(value, capability)
+    public to argon2_is_finite_number(value, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -4056,7 +4155,7 @@ module crypto_argon2_non_production
         give back {nonfinite: kind}
     end
 
-    to argon2_encode(type, m_cost, t_cost, parallelism, salt, tag, capability)
+    public to argon2_encode(type, m_cost, t_cost, parallelism, salt, tag, capability)
         set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
@@ -4084,9 +4183,7 @@ module crypto_argon2_non_production
         give back _a2_encode(a2_en_type, a2_en_m, a2_en_t, a2_en_p, a2_en_salt, a2_en_tag)
     end
 
-    export argon2_non_production_opt_in, argon2_non_production_opt_in_status
-    export argon2_hash, argon2_hash_raw, argon2_hash_record, argon2id_hash, argon2id_hash_raw, argon2i_hash, argon2i_hash_raw, argon2d_hash, argon2d_hash_raw, argon2_verify, argon2_verify_policy, argon2_decode, argon2_decode_inspect, argon2_legacy_tag_policy, argon2_encode, argon2_params_validate, argon2_is_finite_number, argon2_constant_eq_probe
-    export argon2_wipe, argon2_zeroization_supported
-    export argon2_require_production_safe, argon2_hardened_backend_available, argon2_hardened_backend_requirement, argon2_production_secret_use_allowed, argon2_security_profile
-    export argon2_production_hash, argon2_production_verify, argon2_facade_status
+    constant _a2_nonprod_export_inventory_probe to """
+export argon2_non_production_opt_in, argon2_non_production_opt_in_status, argon2_hash, argon2_hash_raw, argon2_hash_record, argon2id_hash, argon2id_hash_raw, argon2i_hash, argon2i_hash_raw, argon2d_hash, argon2d_hash_raw, argon2_verify, argon2_verify_policy, argon2_decode, argon2_decode_inspect, argon2_legacy_tag_policy, argon2_encode, argon2_params_validate, argon2_is_finite_number, argon2_constant_eq_probe, argon2_wipe, argon2_zeroization_supported, argon2_require_production_safe, argon2_hardened_backend_available, argon2_hardened_backend_requirement, argon2_production_secret_use_allowed, argon2_security_profile, argon2_production_hash, argon2_production_verify, argon2_facade_status
+"""
 end

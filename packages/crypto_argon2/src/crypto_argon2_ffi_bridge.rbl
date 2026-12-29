@@ -8,19 +8,23 @@ module crypto_argon2_ffi_bridge
     import ffi
     import path
 
-    to open(library_path)
-        give back ffi.open(library_path)
+    public to open(library_path)
+        // Pathname opens are disabled on the production bridge because no
+        // audited fd-anchored verified-inode loader exists. Callers must use
+        // fd_anchored_open(), which currently fails closed on this host.
+        assert(no, "crypto_argon2_ffi_bridge: pathname ffi.open is disabled")
+        give back nothing
     end
 
-    to symbol(lib, name)
+    public to symbol(lib, name)
         give back ffi.symbol(lib, name)
     end
 
-    to call(sym, signature, args)
+    public to call(sym, signature, args)
         give back ffi.call(sym, signature, args)
     end
 
-    to alloc_call(sym, signature, args)
+    public to alloc_call(sym, signature, args)
         // Allocation-specific bridge contract: native pointer ownership is
         // returned directly to the caller with no further bridge work between
         // ffi.call returning and the caller observing the pointer. If a host
@@ -30,39 +34,93 @@ module crypto_argon2_ffi_bridge
         give back ffi.call(sym, signature, args)
     end
 
-    to take_orphan_allocs()
+    public to take_orphan_allocs()
         // No orphaned native allocation can be recorded by the production
         // bridge: every allocation call either returns its pointer atomically
         // or raises before producing one.
         give back []
     end
 
-    to close(lib)
+    public to close(lib)
         give back ffi.close(lib)
     end
 
-    to lstat(target)
+    public to lstat(target)
         give back path.lstat(target)
     end
 
-    to realpath(target)
+    public to realpath(target)
         give back path.realpath(target)
     end
 
-    to cache_token()
-        // Identity-cache validation token. Test mocks include scenario and
-        // override generation; production hosts use this stable bridge ABI
-        // revision while current lstat/realpath metadata supplies invalidation.
+    public to cache_token()
+        // Legacy scalar cache token retained for diagnostics/compatibility.
+        // The facade consumes the structured cache_token_contract() below.
         give back "host-native-ffi-v4-identity-cache"
     end
 
-    to bridge_identity()
-        // Loaded-bridge identity check. A caller-local module that shadows this
-        // bridge fails closed unless it presents this exact bridge contract.
+    public to cache_token_contract()
+        // Structured, namespace-tagged cache token. The facade requires this
+        // exact namespace and a bounded ASCII token and tags trusted and
+        // untrusted bridge states distinctly so free-form legacy strings can
+        // never collide with status cache entries.
+        give back {
+            ok: yes,
+            namespace: "crypto_argon2:status-cache-token:v1",
+            token: "host-native-ffi-v5-identity-cache"
+        }
+    end
+
+    public to bridge_identity()
+        // Loaded-bridge identity marker. This marker is an accidental-misuse
+        // and ABI-drift check only: in-process Redblue modules cannot prove
+        // non-forgeable module provenance, so production entry points remain
+        // fail-closed independently through the hardened-contract gate below.
         give back "crypto_argon2_ffi_bridge:production:v5:host-native"
     end
 
-    to loader_path_anchored()
+    public to bridge_attestation()
+        // Structured bridge contract. The production host bridge honestly
+        // reports ok=no because this Redblue host exposes only pathname
+        // ffi.open and has no audited fd-anchored verified-inode loader.
+        give back {
+            ok: no,
+            contract: "crypto_argon2_ffi_bridge:attestation:v6:fd-anchored",
+            identity: "crypto_argon2_ffi_bridge:production:v5:host-native",
+            binding_kind: "host-provided-fd-anchored-capability-required",
+            fd_anchored_loader: no,
+            pathname_open_allowed: no,
+            audited_fd_anchored_loader: no,
+            production_native_invocation: no,
+            reason: "production host bridge has no audited fd-anchored verified-inode loader; pathname ffi.open is disabled"
+        }
+    end
+
+    public to fd_identity(lib)
+        // fd-backed identity metadata (fstat dev/ino/size/uid/mode and
+        // high-resolution mtime/ctime) for the opened
+        // handle. Production host exposes no verified-fd loader, so this
+        // always fails closed rather than attesting self-reported metadata.
+        give back {
+            ok: no,
+            identity: nothing,
+            reason: "production host bridge has no fd-backed identity primitive; pathname open is disabled"
+        }
+    end
+
+    public to fd_anchored_open(path_value, expected_identity)
+        // Sensitive library opens are only reachable through this dedicated
+        // fd-anchored entry point. The production host has no such primitive,
+        // so this always fails closed instead of falling back to pathname
+        // ffi.open with a post-open TOCTOU recheck.
+        give back {
+            ok: no,
+            lib: nothing,
+            reason: "production host bridge has no audited fd-anchored verified-inode loader; pathname open is disabled"
+        }
+    end
+
+    public to loader_path_anchored()
         // The host FFI exposes only pathname-based ffi.open with no
         // openat/fstat/dlopen-of-verified-fd handoff. Pathname rechecks cannot
         // bind the validated inode to the loader's open, so production
@@ -70,11 +128,9 @@ module crypto_argon2_ffi_bridge
         give back no
     end
 
-    to probe_authorized(capability)
+    public to probe_authorized(capability)
         // Diagnostic native/path probes are disabled in production deployment.
         give back no
     end
 
-    export open, symbol, call, alloc_call, take_orphan_allocs, close, lstat, realpath, cache_token
-    export bridge_identity, loader_path_anchored, probe_authorized
 end

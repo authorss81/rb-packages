@@ -154,12 +154,14 @@ test "mocked native FFI hostile scenarios fail closed with complete cleanup"
             expect summary.double_free to be no
             expect summary.overflow to be no
             expect summary.close_count to be summary.open_count
-            if scenario.name is "asn1_free_throw" or scenario.name is "asn1_set0_throw" then
+            if scenario.name is "asn1_free_throw" then
                 expect summary.live_count > 0 to be yes
-                if scenario.name is "asn1_free_throw" then
-                    expect contains(status.demotion_reason, "holder free failed") to be yes
-                end
+                expect contains(status.demotion_reason, "holder free failed") to be yes
             else
+                // Copy-semantics ASN1_STRING_set keeps the OPENSSL_buf2hexstr
+                // allocation caller-owned: even pre-copy/post-copy throws and
+                // failing/non-text probes release both buffer and holder exactly
+                // once (no ambiguous ownership transfer / leak).
                 expect summary.live_count to be 0
                 expect summary.free_count to be summary.alloc_count
             end

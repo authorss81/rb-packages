@@ -146,13 +146,19 @@ test "production verification floors remain raise-only and production guards fai
         set selected to B.test_set_scenario("kat")
         expect selected to be yes
         set kat_encoded to "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$+oMPEIU1KxM8sbBZuz4VsA"
-        // Stored metadata enforces the 16-byte tag floor and production caps
-        // behaviorally; undersized tags and out-of-cap costs are rejected.
-        expect F.argon2_production_encoded_metadata(kat_encoded).tag_length to be 16
-        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4P") to be nothing
+        // Production metadata enforces strict Argon2id, m >= 19456, t >= 2,
+        // the 16-byte tag floor, and all bounded production caps.
+        set production_encoded to "$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA"
+        expect F.argon2_production_encoded_metadata(production_encoded).tag_length to be 16
+        expect F.argon2_production_encoded_metadata(kat_encoded) to be nothing
+        expect F.argon2_production_encoded_metadata("$argon2i$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+        expect F.argon2_production_encoded_metadata("$argon2d$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=19455,t=2,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=19456,t=1,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4P") to be nothing
         expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=7,t=1,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
-        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=8,t=13,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
-        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=8,t=1,p=17$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=19456,t=13,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
+        expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=19456,t=2,p=17$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
         expect F.argon2_production_encoded_metadata("$argon2id$v=19$m=131072,t=5,p=1$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA") to be nothing
 
         // Both production-named entry points remain fail-closed before opening
