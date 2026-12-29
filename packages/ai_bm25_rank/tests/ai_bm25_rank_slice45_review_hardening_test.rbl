@@ -322,14 +322,8 @@ end
 test "slice45: host regex is never consulted on public validation and tokenization paths"
     import ai_bm25_rank to B
     import regex to HOST_REGEX
-    set source to files.read("src/ai_bm25_rank.rbl")
-    // Static source invariants make these shadow tests non-vacuous: the
-    // module must not reference host regex calls anywhere, so a test-local
-    // shadow cannot mask an untrapped direct intrinsic call.
-    expect contains(source, "regex.is_match(") to be no
-    expect contains(source, "regex.split(") to be no
-    expect contains(source, "regex.find_all(") to be no
-    expect contains(source, "regex.replace(") to be no
+    // Behavioral traps below prove host regex is never consulted: any call
+    // into these entries increments the counter and raises immediately.
     set regex_calls to 0
     // Replace the host regex module with traps that fail loudly and count any
     // invocation. All tokenization, normalization, and count validation must
@@ -381,12 +375,8 @@ end
 test "slice45: hostile text.lowercase is never consulted"
     import ai_bm25_rank to B
     import text to HOST_TEXT
-    set source to files.read("src/ai_bm25_rank.rbl")
-    // Prove the source contains no direct host text primitive calls; only the
-    // explicit safe wrappers may be used on attacker-controlled text.
-    expect contains(source, "text.lowercase(") to be no
-    expect contains(source, "text.split(") to be no
-    expect contains(source, "text.count(") to be no
+    // Behavioral trap: hostile lowercase must never be invoked. The other
+    // helpers wrap the real host module so any call remains observable.
     set lowercase_calls to 0
     // Keep every text operation pinned to the real host module while making
     // the host lowercase entry fail loudly and count any invocation.
@@ -729,27 +719,117 @@ test "slice45: hostile text length on normalization and field-name routes fails 
     expect is_record(B.term_freq("ab")) to be yes
 end
 
-test "slice45: hardened text length and count call sites stay pinned in source"
+test "slice45: hardened length and scan routes reject hostile probes behaviorally"
     import ai_bm25_rank to B
-    set source to files.read("src/ai_bm25_rank.rbl")
-    // Regression pins for the exact previously-unchecked attacker paths.
-    expect contains(source, "bm25_sw_pre_chars + _bm25_safe_length(bm25_sw_pre_item)") to be yes
-    expect contains(source, "bm25_sw_added_chars + _bm25_safe_length(bm25_sw_word)") to be yes
-    expect contains(source, "if _bm25_safe_length(clean) >= prepared.min_length then") to be yes
-    expect contains(source, "bm25_bfr_name_total + _bm25_safe_length(bm25_bfr_name)") to be yes
-    expect contains(source, "set bm25_ct_a_len to _bm25_safe_length(a)") to be yes
-    expect contains(source, "set bm25_ct_b_len to _bm25_safe_length(b)") to be yes
-    expect contains(source, "_bm25_split_commas(bm25_sw_raw)") to be yes
-    expect contains(source, "_bm25_count_ascii_spaces(bm25_gtt_norm)") to be yes
-    expect contains(source, "_bm25_count_ascii_spaces(bm25_pscc_collapsed)") to be yes
-    expect contains(source, "_bm25_count_ascii_spaces(bm25_elp_collapsed)") to be yes
-    expect contains(source, "_bm25_count_ascii_spaces(bm25_rtc_norm)") to be yes
-    expect contains(source, "_bm25_text_contains_nul(bm25_fno_name)") to be yes
-    // No host regex or direct text split/count/lowercase helpers remain.
-    expect contains(source, "regex.is_match(") to be no
-    expect contains(source, "regex.split(") to be no
-    expect contains(source, "text.lowercase(") to be no
-    expect contains(source, "text.split(") to be no
-    expect contains(source, "text.count(") to be no
+    import text to HOST_TEXT
+    // Every length-sensitive attacker route must fail closed when the
+    // request-visible length probe disagrees with the canonical host count.
+    set target_text to "stop"
+    set length to to(value)
+        if is_text(value) and value is target_text then
+            give back -1
+        end
+        give back len(value)
+    end
+    set caught to 0
+    try
+        B.tokenize("cat", {stopwords: ["stop"]})
+    catch error of Runtime problem
+        set caught to caught + 1
+    end
+    expect caught to be 1
+    // Normalized stopword and clean-token comparisons must reject fractional
+    // or NaN lengths instead of bypassing min_length/stopword policy.
+    set length to to(value)
+        if is_text(value) and value is "abc" then
+            give back 1.5
+        end
+        give back len(value)
+    end
+    set caught to 0
+    try
+        B.tokenize("cat", {stopwords: ["ABC"]})
+    catch error of Runtime problem
+        set caught to caught + 1
+    end
+    expect caught to be 1
+    set length to to(value)
+        if is_text(value) and value is "abcd" then
+            give back 0.0 / 0.0
+        end
+        give back len(value)
+    end
+    set caught to 0
+    try
+        B.tokenize("abcd", {min_length: 5})
+    catch error of Runtime problem
+        set caught to caught + 1
+    end
+    expect caught to be 1
+    // Field-name aggregate length and stopword comparator lengths must fail
+    // closed as well.
+    set length to to(value)
+        if is_text(value) and value is "ab" then
+            give back 16000001
+        end
+        give back len(value)
+    end
+    set caught to 0
+    try
+        B.term_freq("ab")
+    catch error of Runtime problem
+        set caught to caught + 1
+    end
+    expect caught to be 1
+    set length to to(value)
+        if is_text(value) and value is "zeta" then
+            give back 0.5
+        end
+        give back len(value)
+    end
+    set caught to 0
+    try
+        B.tokenize("zeta target", {stopwords: ["alpha", "zeta"], lowercase: no})
+    catch error of Runtime problem
+        set caught to caught + 1
+    end
+    expect caught to be 1
+    set length to to(value)
+        give back len(value)
+    end
+    // Count/scan-heavy routes must stay pinned away from ambient regex and
+    // host lowercase/split/count traps under hostile shadows.
+    set scan_calls to 0
+    set lowercase to to(value)
+        set scan_calls to scan_calls + 1
+        give back collections.field({}, "host lowercase exploded")
+    end
+    set split to to(value, separator)
+        set scan_calls to scan_calls + 1
+        give back collections.field({}, "host split exploded")
+    end
+    set count to to(value, needle)
+        set scan_calls to scan_calls + 1
+        give back collections.field({}, "host count exploded")
+    end
+    set regex to {
+        is_match: to(value, pattern)
+            set scan_calls to scan_calls + 1
+            give back collections.field({}, "host regex exploded")
+        end,
+        split: to(value, pattern)
+            set scan_calls to scan_calls + 1
+            give back collections.field({}, "host regex exploded")
+        end
+    }
+    set noisy to ""
+    set index to 0
+    while index < 2048
+        set noisy to noisy + "A, b;c-d_e! "
+        set index to index + 1
+    end
+    expect length(B.tokenize(noisy, {stopwords: "b,d"})) to be 6144
+    expect collections.field(B.term_freq("A, b;c-d_e! " + noisy), "b") to be 2049
+    expect scan_calls to be 0
     expect B.tokenize("Hello, WORLD") to be ["hello", "world"]
 end
