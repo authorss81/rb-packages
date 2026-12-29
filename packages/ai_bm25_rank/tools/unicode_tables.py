@@ -315,6 +315,42 @@ def composition_block(version):
     ])
 
 
+def compat_fold_pattern():
+    # Codepoints whose NFKD compatibility fold differs from their canonical
+    # NFD form, including single-codepoint folds such as NBSP or fullwidth
+    # forms. This is the exact set stored in _bm25_compat_keys and lets
+    # normalization bypass the per-codepoint fold when none are present.
+    codepoints = []
+    for cp in range(0x110000):
+        if HANGUL_BASE <= cp <= HANGUL_END:
+            continue
+        ch = chr(cp)
+        nfkd = unicodedata.normalize("NFKD", ch)
+        nfd = unicodedata.normalize("NFD", ch)
+        if nfkd != nfd:
+            codepoints.append(cp)
+
+    def enc_cp(cp):
+        ch = chr(cp)
+        if ch == "\\":
+            return "\\\\"
+        if ch == '"':
+            return '\\"'
+        if ch in "]^[-":
+            return "\\\\" + ch
+        if cp < 0x20 or cp == 0x7F:
+            return "\\u%04X" % cp
+        return ch
+
+    parts = []
+    for start, end in ranges_of(codepoints):
+        if start == end:
+            parts.append(enc_cp(start))
+        else:
+            parts.append(enc_cp(start) + "-" + enc_cp(end))
+    return "[" + "".join(parts) + "]"
+
+
 def compat_block(version):
     entries = []
     for cp in range(0x110000):
@@ -343,6 +379,10 @@ def compat_block(version):
         "    // including mathematical alphanumerics, circled/superscript digits,",
         "    // halfwidth Katakana, Arabic presentation forms, Roman numerals, NBSP,",
         "    // and all compatibility ligatures.",
+        "    // Codepoints whose compatibility fold differs from canonical NFD.",
+        "    // Normalization uses this single bounded probe to skip per-codepoint",
+        "    // compatibility table lookups for tokens with no folding at all.",
+        '    constant BM25_COMPAT_FOLD_PATTERN to "%s"' % compat_fold_pattern(),
         "    // Codepoints whose compatibility expansion yields more than one code",
         "    // point. Normalization budgeting checks this bounded class once per raw",
         "    // token to charge the true 18-codepoint NFKD expansion ceiling only when",

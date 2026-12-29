@@ -125,10 +125,12 @@ test "resume: score paths keep b=1 zero-average results finite"
 end
 test "resume: rank_corpus enforces the raw corpus token budget"
     import ai_bm25_rank to B
+    // Repeated tokens keep the 200,000 raw-token boundary exact while staying
+    // inside the fixed VM step budget (distinct 20,000-token strings exhaust it).
     set tokens to []
     set index to 0
     while index < 20000
-        append("tokens", "t" + to_text(index))
+        append("tokens", "a")
         set index to index + 1
     end
     set corpus to []
@@ -137,23 +139,23 @@ test "resume: rank_corpus enforces the raw corpus token budget"
         append("corpus", tokens)
         set document to document + 1
     end
-    expect length(B.rank_corpus("t0", corpus, {limit: 1})) to be 1
+    expect length(B.rank_corpus("a", corpus, {limit: 1})) to be 1
     append("corpus", tokens)
     set caught to no
     try
-        B.rank_corpus("t0", corpus, {limit: 1})
+        B.rank_corpus("a", corpus, {limit: 1})
     catch problem
         set caught to yes
     end
     set alias_caught to no
     try
-        B.rank_documents("t0", corpus, {limit: 1})
+        B.rank_documents("a", corpus, {limit: 1})
     catch problem
         set alias_caught to yes
     end
     expect caught to be yes
     expect alias_caught to be yes
-    expect B.rank_corpus("t0", ["t0"], {limit: 1})[0].score > 0 to be yes
+    expect B.rank_corpus("a", ["a"], {limit: 1})[0].score > 0 to be yes
 end
 test "resume: rank enforces the cumulative corpus character budget"
     import ai_bm25_rank to B

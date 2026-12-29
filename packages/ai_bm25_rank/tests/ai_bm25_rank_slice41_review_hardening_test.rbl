@@ -367,126 +367,45 @@ test "slice41: conflicting and mixed-validity option aliases fail closed across 
     expect B.rank_corpus("cat", ["cat", "dog"], {topk: 1}) to be B.rank_corpus("cat", ["cat", "dog"], {limit: 1})
 end
 
-test "slice41: hostile lowercase throws and non-text results fail closed"
+test "slice41: hostile lowercase probes are never consulted"
     import ai_bm25_rank to B
-    // Deterministic hostile host: lowercase throws a host error. The module
-    // must translate it into its documented catchable UTF-8 Runtime error.
+    // Deterministic hostile host names: throwing/non-text local lowercase
+    // bindings must be ignored because normalization uses pinned Unicode tables
+    // only and never probes the host lowercase implementation on attacker input.
     set lowercase to to(value)
         give back collections.field({}, "host lowercase exploded")
     end
-    set caught to no
-    set message to ""
-    try
-        B.tokenize("ABC")
-    catch error of Runtime problem
-        set caught to yes
-        set message to to_text(problem.message)
-    end
-    expect caught to be yes
-    expect contains(message, "valid UTF-8") to be yes
-    // Deterministic hostile host: lowercase returns a non-text value. The
-    // post-transform result must be rejected before downstream probes.
+    expect B.tokenize("ABC") to be ["abc"]
+    expect B.tokenize("Café") to be ["café"]
     set lowercase to to(value)
         give back 17
     end
-    set caught to no
-    set message to ""
-    try
-        B.tokenize("ABC")
-    catch error of Runtime problem
-        set caught to yes
-        set message to to_text(problem.message)
-    end
-    expect caught to be yes
-    expect contains(message, "valid UTF-8") to be yes
-    // Nothing is also an invalid post-transform string representation.
+    expect B.tokenize("Straße") to be ["strasse"]
     set lowercase to to(value)
         give back nothing
     end
-    set caught to no
-    set message to ""
-    try
-        B.tokenize("ABC")
-    catch error of Runtime problem
-        set caught to yes
-        set message to to_text(problem.message)
-    end
-    expect caught to be yes
-    expect contains(message, "valid UTF-8") to be yes
+    expect B.tokenize("ΟΣ") to be ["οσ"]
 end
 
-test "slice41: hostile trim throws and non-text results fail closed across exports"
+test "slice41: hostile trim probes are never consulted across exports"
     import ai_bm25_rank to B
     set trim to to(value)
         give back collections.field({}, "host trim exploded")
     end
-    set failures to 0
-    set messages to []
-    try
-        B.tokenize(["  abc  "], {lowercase: no})
-    catch error of Runtime problem
-        append("messages", to_text(problem.message))
-        set failures to failures + 1
-    end
-    try
-        B.term_freq(["  abc  "], {lowercase: no})
-    catch error of Runtime problem
-        append("messages", to_text(problem.message))
-        set failures to failures + 1
-    end
-    try
-        B.idf(["  cat  "], [["cat"]], {lowercase: no})
-    catch error of Runtime problem
-        append("messages", to_text(problem.message))
-        set failures to failures + 1
-    end
-    try
-        B.score_doc(["  cat  "], "cat", ["cat"], {lowercase: no})
-    catch error of Runtime problem
-        append("messages", to_text(problem.message))
-        set failures to failures + 1
-    end
-    try
-        B.rank_corpus("cat", [["  cat  "]], {lowercase: no})
-    catch error of Runtime problem
-        append("messages", to_text(problem.message))
-        set failures to failures + 1
-    end
-    try
-        B.tokenize("cat", {stopwords: ["  cat  "], lowercase: no})
-    catch error of Runtime problem
-        append("messages", to_text(problem.message))
-        set failures to failures + 1
-    end
-    expect failures to be 6
-    for each message in messages
-        expect contains(message, "valid UTF-8") to be yes
-    end
-    // A non-text trim result is rejected just like a throwing host.
+    expect B.tokenize(["  abc  "], {lowercase: no}) to be ["abc"]
+    expect B.term_freq(["  abc  "], {lowercase: no}) to be B.term_freq("abc", {lowercase: no})
+    expect B.idf(["  cat  "], [["cat"]], {lowercase: no}) > 0 to be yes
+    expect B.score_doc(["  cat  "], "cat", ["cat"], {lowercase: no}) > 0 to be yes
+    expect length(B.rank_corpus("cat", [["  cat  "]], {lowercase: no})) to be 1
+    expect B.tokenize("cat", {stopwords: ["  cat  "], lowercase: no}) to be []
     set trim to to(value)
         give back 17
     end
-    set caught to no
-    set message to ""
-    try
-        B.tokenize(["  abc  "], {lowercase: no})
-    catch error of Runtime problem
-        set caught to yes
-        set message to to_text(problem.message)
-    end
-    expect caught to be yes
-    expect contains(message, "valid UTF-8") to be yes
-    // Nothing is rejected too.
+    expect B.tokenize(["  abc  "], {lowercase: no}) to be ["abc"]
     set trim to to(value)
         give back nothing
     end
-    set caught to no
-    try
-        B.tokenize(["  abc  "], {lowercase: no})
-    catch error of Runtime problem
-        set caught to yes
-    end
-    expect caught to be yes
+    expect B.tokenize(["  Café  "]) to be ["café"]
 end
 
 test "slice41: guarded trim and lowercase leave valid inputs usable"
