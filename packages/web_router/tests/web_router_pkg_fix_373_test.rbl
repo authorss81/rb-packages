@@ -20,23 +20,11 @@ test "web_router pkg-fix-373: complete unicode Cf controls are rejected raw and 
     set controls to push(controls, {bytes: bytes.text([226, 129, 160]), encoded: "%E2%81%A0"})
     // U+FEFF byte order mark
     set controls to push(controls, {bytes: bytes.text([239, 187, 191]), encoded: "%EF%BB%BF"})
-    // U+180B..U+180D and U+180F Mongolian free variation selectors
-    set controls to push(controls, {bytes: bytes.text([225, 160, 139]), encoded: "%E1%A0%8B"})
-    set controls to push(controls, {bytes: bytes.text([225, 160, 141]), encoded: "%E1%A0%8D"})
-    set controls to push(controls, {bytes: bytes.text([225, 160, 143]), encoded: "%E1%A0%8F"})
-    // U+E0000 and U+E0002..U+E001F tag range gap
-    set controls to push(controls, {bytes: bytes.text([243, 160, 128, 128]), encoded: "%F3%A0%80%80"})
-    set controls to push(controls, {bytes: bytes.text([243, 160, 128, 130]), encoded: "%F3%A0%80%82"})
-    set controls to push(controls, {bytes: bytes.text([243, 160, 128, 159]), encoded: "%F3%A0%80%9F"})
-    // U+13440..U+1345F Egyptian hieroglyph format controls
-    set controls to push(controls, {bytes: bytes.text([240, 147, 145, 128]), encoded: "%F0%93%91%80"})
-    set controls to push(controls, {bytes: bytes.text([240, 147, 145, 159]), encoded: "%F0%93%91%9F"})
-    // U+FE00..U+FE0F variation selectors
-    set controls to push(controls, {bytes: bytes.text([239, 184, 128]), encoded: "%EF%B8%80"})
-    set controls to push(controls, {bytes: bytes.text([239, 184, 143]), encoded: "%EF%B8%8F"})
-    // U+E0100..U+E01EF supplementary variation selectors
-    set controls to push(controls, {bytes: bytes.text([243, 160, 132, 128]), encoded: "%F3%A0%84%80"})
-    set controls to push(controls, {bytes: bytes.text([243, 160, 135, 175]), encoded: "%F3%A0%87%AF"})
+    // U+180E Mongolian vowel separator (Cf)
+    set controls to push(controls, {bytes: bytes.text([225, 160, 142]), encoded: "%E1%A0%8E"})
+    // U+E0001 and U+E0020..U+E007F tag characters (Cf)
+    set controls to push(controls, {bytes: bytes.text([243, 160, 128, 129]), encoded: "%F3%A0%80%81"})
+    set controls to push(controls, {bytes: bytes.text([243, 160, 128, 160]), encoded: "%F3%A0%80%A0"})
 
     to wr373_reject_pattern(value)
         try
@@ -85,8 +73,18 @@ end
 test "web_router pkg-fix-373: known-safe non-Cf unicode still passes raw and encoded"
     import web_router as R
     set safe to []
-    // Combining acute accent (Mn), CJK ideograph, Cyrillic, emoji
+    // Combining acute accent (Mn), CJK ideograph, Cyrillic, emoji and
+    // variation selectors (all Mn, not Cf).
     set safe to push(safe, {bytes: bytes.text([204, 129]), encoded: "%CC%81"})
+    set safe to push(safe, {bytes: bytes.text([225, 160, 139]), encoded: "%E1%A0%8B"})
+    set safe to push(safe, {bytes: bytes.text([225, 160, 141]), encoded: "%E1%A0%8D"})
+    set safe to push(safe, {bytes: bytes.text([225, 160, 143]), encoded: "%E1%A0%8F"})
+    set safe to push(safe, {bytes: bytes.text([239, 184, 128]), encoded: "%EF%B8%80"})
+    set safe to push(safe, {bytes: bytes.text([239, 184, 143]), encoded: "%EF%B8%8F"})
+    set safe to push(safe, {bytes: bytes.text([240, 147, 145, 128]), encoded: "%F0%93%91%80"})
+    set safe to push(safe, {bytes: bytes.text([240, 147, 145, 159]), encoded: "%F0%93%91%9F"})
+    set safe to push(safe, {bytes: bytes.text([243, 160, 132, 128]), encoded: "%F3%A0%84%80"})
+    set safe to push(safe, {bytes: bytes.text([243, 160, 135, 175]), encoded: "%F3%A0%87%AF"})
     set safe to push(safe, {bytes: bytes.text([228, 184, 173]), encoded: "%E4%B8%AD"})
     set safe to push(safe, {bytes: bytes.text([208, 175]), encoded: "%D0%AF"})
     set safe to push(safe, {bytes: bytes.text([240, 159, 152, 128]), encoded: "%F0%9F%98%80"})
@@ -102,14 +100,16 @@ test "web_router pkg-fix-373: known-safe non-Cf unicode still passes raw and enc
     end
 end
 
-test "web_router pkg-fix-373: released snapshots survive more than 4096 release cycles"
+test "web_router pkg-fix-373: released snapshots survive through exact registry capacity"
     import web_router as R
     set base to R.new_router()
     set base to R.add_route(base, "GET", "/held/:id", "held")
     set released to R.release_router(base)
 
+    // WR_MAX_RELEASED_SNAPSHOTS is 4160. The first release holds the base
+    // handle; 4159 more roots fill the registry exactly without eviction.
     set round to 0
-    while round < 4100
+    while round < 4159
         set temp to R.new_router()
         R.release_router(temp)
         set round to round + 1
@@ -151,32 +151,36 @@ test "web_router pkg-fix-373: registries grow dynamically beyond 64 buckets"
     expect R.route_count(routers[0]) to be 1
 end
 
-test "web_router pkg-fix-373: src and modules source artifacts stay byte-identical"
-    import files as F
-    to wr373_read(relative)
-        if F.exists(relative) then
-            give back F.read(relative)
-        end
-        give back F.read("packages/web_router/" + relative)
-    end
-    to wr373_has(relative)
-        if F.exists(relative) then
-            give back yes
-        end
-        give back F.exists("packages/web_router/" + relative)
-    end
-    expect wr373_has("src/web_router.rbl") to be yes
-    expect wr373_has("src/web_router.rb") to be yes
-    expect wr373_has("modules/web_router.rb") to be yes
-    expect wr373_has("modules/web_router.rbl") to be yes
-    set src_rbl to wr373_read("src/web_router.rbl")
-    set src_rb to wr373_read("src/web_router.rb")
-    set module_rb to wr373_read("modules/web_router.rb")
-    set module_rbl to wr373_read("modules/web_router.rbl")
-    expect length(src_rbl) > 1000 to be yes
-    expect src_rbl to be src_rb
-    expect src_rbl to be module_rb
-    expect src_rbl to be module_rbl
+test "web_router pkg-fix-373: canonical entry point exposes router behavior"
+    import web_router as R
+    set router to R.new_router({case_sensitive: no})
+    set router to R.add_route(router, "GET", "/Static/:id", "param")
+    set router to R.add_route(router, "GET", "/Static/fixed", "static")
+    set router to R.add_route(router, ["POST"], "/optional/:v?", "optional")
+    set router to R.add_route(router, "GET", "/wild/*rest", "wild")
+
+    expect R.route_count(router) to be 4
+    set static_match to R.match_route(router, "GET", "/static/fixed")
+    expect static_match.matched to be yes
+    expect static_match.handler to be "static"
+    expect static_match.status to be 200
+    set param_match to R.match_route(router, "GET", "/STATIC/abc")
+    expect param_match.handler to be "param"
+    expect param_match.params.id to be "abc"
+    set optional_match to R.match_route(router, "POST", "/optional")
+    expect optional_match.matched to be yes
+    expect optional_match.params.v to be nothing
+    set wild_match to R.match_route(router, "GET", "/wild/a/b")
+    expect wild_match.handler to be "wild"
+    expect wild_match.params.rest to be "a/b"
+    expect R.match_route(router, "PUT", "/static/fixed").status to be 405
+
+    set released to R.release_router(router)
+    set extended to R.add_route(released, "GET", "/after", "after")
+    expect R.route_count(released) to be 4
+    expect R.match_route(released, "GET", "/after").status to be 404
+    expect R.match_route(extended, "GET", "/after").handler to be "after"
+    expect R.match_route(released, "GET", "/wild/a/b").handler to be "wild"
 end
 
 test "web_router pkg-fix-373: oversized and heavily delimited capabilities reject before use"

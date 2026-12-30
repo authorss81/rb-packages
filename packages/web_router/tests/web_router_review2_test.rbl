@@ -47,14 +47,62 @@ test "web_router review2: U+0601-U+0604 Cf controls reject raw and percent-encod
     expect R.route_count(router) to be 1
 end
 
-test "web_router review2: request target validation rejects path spaces but ignores query spaces"
+test "web_router review2: request target validation is uniform across path and query/fragment"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/admin", "admin")
 
-    expect R.match_route(router, "GET", "/admin?q=hello world").handler to be "admin"
-    expect R.match_route(router, "GET", "/admin#frag with space").handler to be "admin"
-    expect R.match_route(router, "GET", "/admin?q=a" + bytes.text([92]) + "b").handler to be "admin"
+    // Raw spaces, backslashes and Unicode whitespace anywhere in the complete
+    // request target are malformed, not only in the path before '?'/'#'.
+    set nbsp to bytes.text([194, 160])
+    set backslash to bytes.text([92])
+    set bad_targets to [
+        "/admin?q=hello world",
+        "/admin#frag with space",
+        "/admin?q=a" + backslash + "b",
+        "/admin#frag" + backslash,
+        "/admin?q=" + nbsp,
+        "/admin?q=" + nbsp + "x",
+        "/admin#frag" + nbsp,
+        "/admin?q=" + bytes.text([226, 128, 168]),
+        "/admin#frag" + bytes.text([226, 128, 169]),
+        " /admin?x=1",
+        "/admin?x=1 ",
+        nbsp + "/admin?x=1"
+    ]
+    for each bad_target in bad_targets
+        set bad_target_message to ""
+        try
+            R.match_route(router, "GET", bad_target)
+        catch error of Runtime failure
+            set bad_target_message to failure.message
+        end
+        expect text.contains(bad_target_message, "web_router:") to be yes
+    end
+    expect R.match_route(router, "GET", "/admin?q=hello%20world").handler to be "admin"
+    expect R.match_route(router, "GET", "/admin#frag%20with%20space").handler to be "admin"
+
+    // Raw controls in query/fragment must be rejected unconditionally, even
+    // when the same target also contains Unicode whitespace.
+    for each control in [bytes.text([13]), bytes.text([10]), bytes.text([9])]
+        for each separator in ["?", "#"]
+            for each bad_target in [
+                "/admin" + separator + "x=" + control,
+                "/admin" + separator + control + "x=1",
+                "/admin" + separator + "x=" + control + nbsp,
+                "/admin" + separator + "x=" + nbsp + control,
+                control + "/admin" + separator + "x=1"
+            ]
+                set control_message to ""
+                try
+                    R.match_route(router, "GET", bad_target)
+                catch error of Runtime failure
+                    set control_message to failure.message
+                end
+                expect text.contains(control_message, "web_router:") to be yes
+            end
+        end
+    end
 
     for each bad in [" /admin", "/admin ", "/ad min", "/admin ", "  /admin?x=1"]
         set target_message to ""
@@ -641,16 +689,32 @@ test "web_router review2: exposed route records are defensive copies"
     expect R.match_route(router, "GET", "/safe/1").handler to be "orig"
     expect R.match_route(router, "GET", "/safe/1").route.methods to be ["GET"]
 
+    // Live handle tampering is validated with the same integrity checks as
+    // released handles instead of silently trusting registry state.
     set tampered_live to router
     set tampered_live.routes to []
-    expect R.match_route(tampered_live, "GET", "/safe/1").handler to be "orig"
+    set tampered_live_message to ""
+    try
+        R.match_route(tampered_live, "GET", "/safe/1")
+    catch error of Runtime failure
+        set tampered_live_message to failure.message
+    end
+    expect text.contains(tampered_live_message, "web_router:") to be yes
+    expect text.contains(tampered_live_message, "routes were modified") to be yes
 
     set injected_live to router
     set evil_live_route to router.routes[0]
     set evil_live_route.pattern to "/injected"
     set evil_live_route.handler to "injected"
     set injected_live.routes to [evil_live_route]
-    expect R.match_route(injected_live, "GET", "/injected").status to be 404
+    set injected_live_message to ""
+    try
+        R.match_route(injected_live, "GET", "/injected")
+    catch error of Runtime failure
+        set injected_live_message to failure.message
+    end
+    expect text.contains(injected_live_message, "web_router:") to be yes
+    expect text.contains(injected_live_message, "routes were modified") to be yes
     expect R.match_route(router, "GET", "/safe/1").handler to be "orig"
 end
 

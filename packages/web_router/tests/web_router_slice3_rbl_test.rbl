@@ -278,12 +278,19 @@ test "web_router rbl: encoded separators stay literal unless explicitly decoded"
     set explicit to R.new_router({decode_separators: yes})
     expect explicit.decode_separators to be yes
     set explicit to R.add_route(explicit, "GET", "/f/:v", "f")
+    // Separator-invariant captures: decoding separators must never allow a
+    // single-segment parameter to acquire a slash or backslash boundary.
     set decoded_slash to R.match_route(explicit, "GET", "/f/a%2Fb")
-    expect decoded_slash.params.v to be "a/b"
-    expect decoded_slash.raw_params.v to be "a%2Fb"
+    expect decoded_slash.matched to be no
+    expect decoded_slash.status to be 404
     set decoded_back to R.match_route(explicit, "GET", "/f/a%5Cb")
-    expect decoded_back.params.v to be "a" + backslash + "b"
-    expect decoded_back.raw_params.v to be "a%5Cb"
+    expect decoded_back.matched to be no
+    expect decoded_back.status to be 404
+    expect R.match_route(explicit, "GET", "/f/plain").params.v to be "plain"
+    set explicit to R.add_route(explicit, "GET", "/o/:v?", "o")
+    expect R.match_route(explicit, "GET", "/o/a%2Fb").matched to be no
+    expect R.match_route(explicit, "GET", "/o/a%5Cb").matched to be no
+    expect R.match_route(explicit, "GET", "/o/plain").params.v to be "plain"
 
     set explicit to R.add_route(explicit, "GET", "/w/*rest", "w")
     set explicit to R.add_route(explicit, "GET", "/w/a%2Fb", "static-encoded")
@@ -513,11 +520,27 @@ test "web_router rbl: result and public field mutation cannot corrupt live route
     expect fresh.allowed_methods to be ["GET", "HEAD"]
     expect fresh.params.id to be "42"
 
+    // Public handle fields are validated on live handles; callers cannot
+    // silently rewrite route_count/routes and continue using the handle.
     set exposed to router
     set exposed.routes to []
     set exposed.route_count to 99
-    expect R.route_count(exposed) to be 1
-    expect R.match_route(exposed, "GET", "/iso/7").handler.kind to be "orig"
+    set exposed_count_rejected to no
+    try
+        R.route_count(exposed)
+    catch error of Runtime failure
+        set exposed_count_rejected to text.contains(failure.message, "web_router:") and text.contains(failure.message, "routes were modified")
+    end
+    expect exposed_count_rejected to be yes
+    set exposed_match_rejected to no
+    try
+        R.match_route(exposed, "GET", "/iso/7")
+    catch error of Runtime failure
+        set exposed_match_rejected to text.contains(failure.message, "web_router:") and text.contains(failure.message, "routes were modified")
+    end
+    expect exposed_match_rejected to be yes
+    expect R.route_count(router) to be 1
+    expect R.match_route(router, "GET", "/iso/7").handler.kind to be "orig"
 
     set broken to router
     set broken.routes to "not-a-list"

@@ -47,14 +47,24 @@ test "web_router: add_route stores routes and reports the count"
     expect router.routes[0].handler to be "home"
 end
 
-test "web_router: add_route normalizes methods and pattern slashes"
+test "web_router: add_route normalizes methods and leading slash while rejecting repeated or trailing slashes"
     import web_router as R
     set router to R.new_router()
-    set router to R.add_route(router, "post", "users//:id/", "create")
+    set router to R.add_route(router, "post", "users/:id", "create")
     expect router.routes[0].methods to be ["POST"]
-    expect router.routes[0].pattern to be "/users//:id/"
+    expect router.routes[0].pattern to be "/users/:id"
     expect router.routes[0].segments[0].value to be "users"
     expect router.routes[0].segments[1].name to be "id"
+    for each bad in ["/users//:id", "/users/:id/", "//", "///", "users//:id/"]
+        set rejected to no
+        try
+            R.add_route(router, "GET", bad, "bad")
+        catch error of Runtime failure
+            set rejected to text.contains(failure.message, "web_router:")
+        end
+        expect rejected to be yes
+    end
+    expect R.route_count(router) to be 1
 end
 
 test "web_router: add_route accepts a list of methods"
@@ -470,7 +480,7 @@ end
 test "web_router: match_route rejects trailing duplicate and relative targets"
     import web_router as R
     set router to R.new_router()
-    set router to R.add_route(router, "GET", "/a/b/", "ab")
+    set router to R.add_route(router, "GET", "/a/b", "ab")
     expect R.match_route(router, "GET", "/a/b").matched to be yes
 
     to wr_match_rejected(value)
@@ -900,9 +910,10 @@ test "web_router: an origin-form query-only request path matches the root route"
     expect rejected to be yes
 end
 
-test "web_router: split_segments leaves a query string attached to the segment"
+test "web_router: split_segments strips query strings and fragments like match_route"
     import web_router as R
-    expect R.split_segments("/a?x=1") to be ["a?x=1"]
+    expect R.split_segments("/a?x=1") to be ["a"]
+    expect R.split_segments("/a/b?x=1#frag") to be ["a", "b"]
 end
 
 test "web_router: invalid percent-encoded UTF-8 is rejected"
@@ -1117,12 +1128,21 @@ test "web_router: match_route handles empty routers and rejects empty paths"
     expect root.status to be 404
 end
 
-test "web_router: a pattern of only slashes matches the root route"
+test "web_router: repeated slash patterns reject while root pattern matches"
     import web_router as R
     set router to R.new_router()
-    set router to R.add_route(router, "GET", "///", "root")
-    expect router.routes[0].pattern to be "///"
+    set router to R.add_route(router, "GET", "/", "root")
+    expect router.routes[0].pattern to be "/"
     expect R.match_route(router, "GET", "/").handler to be "root"
+    for each bad_pattern in ["///", "//", "/a//b", "/a/"]
+        set pattern_rejected to no
+        try
+            R.add_route(router, "GET", bad_pattern, "bad")
+        catch error of Runtime failure
+            set pattern_rejected to text.contains(failure.message, "web_router:")
+        end
+        expect pattern_rejected to be yes
+    end
     for each bad in ["", "///", "//"]
         set bad_rejected to no
         try

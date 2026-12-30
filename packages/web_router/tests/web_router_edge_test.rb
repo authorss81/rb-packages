@@ -188,9 +188,10 @@ test "web_router edge: encoded slash and backslash stay inside one parameter"
 
     set explicit to R.new_router({decode_separators: yes})
     set explicit to R.add_route(explicit, "GET", "/f/:v", "f")
-    expect R.match_route(explicit, "GET", "/f/a%2Fb").params.v to be "a/b"
-    expect R.match_route(explicit, "GET", "/f/a%5Cb").params.v to be "a\\b"
-    expect R.match_route(explicit, "GET", "/f/a%2Fb").raw_params.v to be "a%2Fb"
+    expect R.match_route(explicit, "GET", "/f/a%2Fb").matched to be no
+    expect R.match_route(explicit, "GET", "/f/a%5Cb").matched to be no
+    expect R.match_route(explicit, "GET", "/f/a%2Fb").status to be 404
+    expect R.match_route(explicit, "GET", "/f/plain").params.v to be "plain"
 end
 
 test "web_router edge: dot segments are rejected before routing"
@@ -264,7 +265,14 @@ test "web_router edge: request methods and targets reject raw surrounding spaces
 
     expect router.routes[0].methods to be ["GET"]
     expect R.match_route(router, "get", "/x").handler to be "x"
-    expect R.match_route(router, "GET", "/x?q=hello world").handler to be "x"
+    expect R.match_route(router, "GET", "/x?q=hello%20world").handler to be "x"
+    set query_space_message to ""
+    try
+        R.match_route(router, "GET", "/x?q=hello world")
+    catch error of Runtime failure
+        set query_space_message to failure.message
+    end
+    expect text.contains(query_space_message, "web_router:") to be yes
 
     set method_message to ""
     try
@@ -540,7 +548,7 @@ end
 test "web_router edge: trailing and repeated request slashes reject"
     import web_router as R
     set router to R.new_router()
-    set router to R.add_route(router, "GET", "/a/", "a")
+    set router to R.add_route(router, "GET", "/a", "a")
 
     expect R.match_route(router, "GET", "/a").handler to be "a"
     to wr_edge_reject_slash(value)

@@ -229,7 +229,7 @@ test "web_router stress: near-limit non-ASCII traversal scan stays bounded"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/:value", "capture")
-    set chunk to bytes.text([226, 128, 164])
+    set chunk to bytes.text([226, 128, 160])
     set chunks to []
     set index to 0
     while index < 8000

@@ -10,8 +10,10 @@ required.
 
 ## Import
 
-The package publishes its module from `src/web_router.rb`; the importable copy
-at `modules/web_router.rb` is the entry point used by `rb test` and `rb run`.
+The canonical source is `src/web_router.rbl`. The `src/web_router.rb`,
+`modules/web_router.rbl` and `modules/web_router.rb` paths are symlinks to that
+single canonical source, so `modules/web_router.rb` remains the entry point used
+by `rb test` and `rb run` and the artifacts cannot drift.
 
 ```redblue
 import web_router as R
@@ -39,8 +41,20 @@ supported fields:
 Boolean options accept `yes`/`no`, numeric `1`/`0`, or the text words `true`,
 `false`, `1`, `0`, `on`, `off`. Limit options must be positive integers within
 the documented implementation bounds; zero, fractional and non-numeric values
-are rejected. The module registry holds at most 4096 live routers at once;
-release routers that are no longer needed so their ids can be reclaimed.
+are rejected. Per-request trie traversal and segment matching use hard caps
+(1048577 trie nodes, matching one node per aggregate route segment plus the
+root, and 262144 segment work steps) independent of configured maxima, so a
+hostile request against a maximally configured router fails closed instead of
+performing billions of steps. Request-scoped budget exhaustion returns a
+structured `matched: no`, `status: 413`, `budget_exceeded: yes` result (with a
+`reason` field naming the exhausted budget) instead of raising an uncaught
+runtime failure. Boolean options reject oversized text before trimming or
+lowercasing. Normal live and released handles resolve in O(1) by authenticating
+the capability token and matching the immutable shared route list; only an
+unrecognized or rebuilt route list falls back to a bounded structural
+verification walk under its cumulative budget. The module registry holds at
+most 4096 live routers at once; release routers that are no longer needed so
+their ids can be reclaimed.
 
 ```redblue
 set router to R.new_router({case_sensitive: no})
@@ -60,7 +74,10 @@ become `POST`. Non-ASCII whitespace such as U+00A0, U+2003 or U+3000 is not
 trimmed away; raw Unicode whitespace at the edges of a method, pattern or
 request target is rejected rather than silently canonicalized. `pattern`
 is a slash separated path; a missing leading slash is
-added. `handler` may be any value. `name` is optional metadata.
+added. `handler` and `name` may contain only `nothing`, `yes`/`no`, text,
+numbers, lists, and records, nested within the documented copy limits; opaque
+or mutable runtime values such as functions and collection objects are rejected.
+`name` is optional metadata.
 
 Two shorter forms are also accepted:
 
@@ -71,7 +88,7 @@ R.add_route(router, {method: "GET", path: "/", handler: "home"})
 
 The two-argument form treats the first argument as the pattern and the second as
 the handler whenever the first argument looks like a path. The handler may be
-any value, including text that itself looks like a path, such as
+any supported copied value, including text that itself looks like a path, such as
 `views/home.html`, `https://example.com/x`, `""`, or `/`. A handler is required
 in that form.
 
@@ -109,11 +126,15 @@ Pattern segments:
 
 Patterns normalize repeated and trailing slashes, while request targets must
 use strict origin-form: a leading `/` is required and repeated or trailing
-slashes are rejected so they cannot alias another route. A catch-all may
+slashes are rejected so they cannot alias another route. As with route methods,
+surrounding ASCII spaces are trimmed before pattern validation and configured
+length bounds are enforced before that trim, so oversized inputs cannot force
+large temporary copies or scans. A catch-all may
 capture zero segments, in which case its value is `""`. With
-`decode_separators: yes`, wildcard captures reject decoded separator bytes
-that would collapse segment boundaries; single parameter captures keep their
-decoded value. Static segments take precedence over
+`decode_separators: yes`, all captures reject decoded separator bytes that
+would collapse segment boundaries: single parameters, optional parameters and
+wildcards remain separator-invariant rather than acquiring `/` or `\`. Static
+segments take precedence over
 parameters, and parameters take precedence over a catch-all. When the match
 score and static-segment count tie, routes with fewer parameters and no
 catch-all win, so an exact route is never shadowed by a zero-length catch-all or
@@ -145,7 +166,7 @@ Matches a request and returns a result record:
 | Field | Meaning |
 | --- | --- |
 | `matched` | `yes` when a route matched the method and path. |
-| `status` | `200` on a match, `405` when the path exists for another method, `404` otherwise. |
+| `status` | `200` on a match, `405` when the path exists for another method, `404` otherwise, and `413` when a per-request matching budget is exhausted. |
 | `method_allowed` | `yes` when the request method is allowed for the path. |
 | `path` | The slash-normalized request path used for matching. Percent escapes are retained (decoding happens per segment), so `path` may differ textually from decoded captures. |
 | `method` | The normalized request method. |
@@ -154,7 +175,9 @@ Matches a request and returns a result record:
 | `route` | The winning route record, or `nothing`. |
 | `handler` | The winning handler, or `nothing`. |
 | `params` | A record of decoded captured parameters. |
-| `allowed_methods` | Sorted methods allowed for the path; includes `HEAD` when `GET` exists. |
+| `allowed_methods` | Sorted methods allowed for the path; includes `HEAD` when `GET` exists. Empty on a budget result. |
+| `budget_exceeded` | `yes` on a `413` budget-exhaustion result; `no` on ordinary match, `404` and `405` results. |
+| `reason` | Budget diagnostic text on a `413` result; `""` otherwise. |
 
 Query strings and fragments are ignored. Captured parameter values are
 percent-decoded with a byte-oriented, per-octet recovery contract: every valid
@@ -168,7 +191,9 @@ controls U+0080–U+009F, the line/paragraph separators U+2028/U+2029, and the
 complete Unicode `Cf` format set: U+00AD, U+0600–U+0605, U+061C, U+06DD, U+070F,
 U+0890–U+0891, U+08E2, U+180E, U+200B–U+200F, U+202A–U+202E, U+2060–U+206F,
 U+FFF9–U+FFFB, U+110BD, U+110CD, U+13430–U+1343F, U+1BCA0–U+1BCA3,
-U+1D173–U+1D17A, U+E0001, U+E0020–U+E007F and U+FEFF. Static pattern segments are also
+U+1D173–U+1D17A, U+E0001, U+E0020–U+E007F and U+FEFF. Unicode variation
+selectors (for example U+FE00–U+FE0F and U+E0100–U+E01EF) are `Mn`, not `Cf`,
+and remain valid text. Static pattern segments are also
 percent-decoded for comparison, as is the request target, so `/café` matches
 `/caf%C3%A9` and encoded pattern segments such as `/a%3Fb`, `/a%23b`, and
 `/a%2Fb` can be registered and matched. Canonical static keys use
@@ -213,13 +238,14 @@ rather than reinterpreted as a path. Two-argument forms are strictly positional
 `(method, path)`; swapped arguments such as `match_route(router, "/x", "GET")`
 or an empty method paired with a method-looking target are rejected rather than
 reinterpreted.
-Raw ASCII spaces and backslashes are validated only in the path portion of the
-request target, after the query string and fragment are stripped, so
-`/a?q=hello world` is accepted while a raw space in the path itself is rejected.
+Raw ASCII spaces, backslashes, controls and Unicode whitespace are validated
+uniformly across the complete request target before the query string or
+fragment is stripped, so malformed bytes cannot hide in `?query` or `#fragment`.
 Leading and trailing spaces in a request target are not trimmed. Because a
 valid method token is never treated as a path, methods containing `#` such as
 `X#Y` stay methods while request targets such as `/a#frag` still lose their
-fragment.
+fragment. Encoded spaces such as `/a?q=hello%20world` remain valid because the
+raw target is well formed.
 
 ### `method_allowed(router, method, path)`
 
@@ -274,7 +300,9 @@ R.release_router(router)
 
 Malformed input raises a catchable Redblue runtime error. This includes
 non-text routers, paths, methods or patterns; NUL and other raw ASCII control
-characters; raw Unicode `Cc`/`Cf` controls (C1 U+0080–U+009F, U+2028/U+2029 and
+characters; raw ASCII space U+0020 inside patterns and request targets (raw
+method-edge spaces are rejected rather than trimmed; route patterns trim only
+their surrounding ASCII spaces); raw Unicode `Cc`/`Cf` controls (C1 U+0080–U+009F, U+2028/U+2029 and
 the complete `Cf` set listed under `match_route`, including U+0600, U+061C,
 U+180E, tag characters and a leading BOM); invalid method characters; a missing
 handler in the two-argument short form;
@@ -286,8 +314,20 @@ percent-encoding. Raw control characters and percent-encoded controls such as
 `%09`, `%7F`, `%C2%85`, `%E2%80%AE`, `%00` or encoded Cf sequences are rejected
 in methods, patterns and request targets/decoding contexts before
 canonicalization, rather than being rewritten to U+FFFD inside captures.
-Capability tokens are bounded to 128 bytes and validated before hashing or
-splitting, and deep-copy handler/name payloads bound scalar and total bytes.
+Percent-encoded ASCII space `%20` is the single explicit ASCII whitespace
+exception: it is supported consistently as path-segment data in static route
+patterns, request paths and decoded captures (while raw spaces remain
+rejected), and it is never treated as a segment separator or dot-segment token.
+Double-encoding `%2520` decodes exactly once to the literal text `%20`. Other
+ASCII whitespace escapes (`%09`, `%0A`, `%0B`, `%0C`, `%0D`) are controls and
+are rejected.
+NFKC compatibility slash, backslash, dot and percent lookalikes are rejected in
+patterns, captures and static keys (including raw and percent-encoded forms).
+The internal keyed route index uses keyed SHA-256 over canonical key bytes, not
+a seed-parameterized polynomial, so equal-length key collisions cannot be
+constructed offline. Capability tokens are bounded to 128 bytes and validated
+before hashing or splitting, and deep-copy handler/name payloads bound scalar
+and total bytes.
 Only route registration methods and patterns trim
 surrounding ASCII spaces; request methods and request targets never trim them,
 so `" GET "`, `" /admin"` and `"/admin "` are rejected. Other Unicode whitespace
