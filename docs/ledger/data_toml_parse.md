@@ -414,3 +414,127 @@ Package: `packages/data_toml_parse`
 - Ran every `tests/` file for the package individually with `rb test`, including
   `_diff_full_test.rbl` (2229/2229), `_corpus_full_test.rbl` (708/708), and
   `_value_full_test.rbl` (266/266); all 59 test files exited 0.
+
+# data_toml_parse — Fix330 Flat Stringify Work-Budget Precharge
+
+Package: `packages/data_toml_parse`
+
+## Changes
+
+- `_dtp_try_stringify_flat_table` now passes the accumulated validation work to
+  `_dtp_fast_flat_wrapper_piece`, which rejects with
+  `TOML validation exceeds maximum supported work` before performing expensive
+  per-wrapper validation/formatting for public typed values and internal
+  wrappers.
+- Added `_dtp_exact_integer_validated` so the integer typed-field path validates
+  and range-checks each raw spelling once instead of rescanning huge raw integer
+  spellings multiple times.
+- Mirrored the source change into `modules/data_toml_parse.rb`.
+
+## Verification
+
+- `tests/data_toml_parse_slice27_fix330_review_decimal_work_test.rbl`: 2/2
+  passing.
+- `ops-core/verify.sh data_toml_parse`: exit 0
+  (`[PASS] Package 'data_toml_parse' passed delta verification (62 test file(s)).`).
+
+# data_toml_parse — Fix330 Exported Builder Gate Consistency and Hostile-Record Regression
+
+Package: `packages/data_toml_parse`
+
+## Changes
+
+- Unified `_dtp_builder_head`, `_dtp_builder_map`, and `_dtp_builder_with`
+  on `_dtp_require_active_call_context()` (and `_dtp_require_parse_phase()`
+  for `_dtp_builder_with`), matching the rest of the exported internal
+  builder/array constructor and traverser gate without adding hot-path
+  shape-walk overhead.
+- Mirrored the source change into `modules/data_toml_parse.rb`.
+- Added hostile-record regression coverage in
+  `tests/data_toml_parse_slice30_fix330_export_surface_hardening_test.rbl` and
+  `tests/data_toml_parse_slice33_fix330_export_hostile_regression_test.rbl`
+  invoking exported required-argument builders, linked-list walkers, budget
+  helpers, capability entry points, and inert `_dtp_reset_state` with forged
+  and cyclic records.
+
+## Verification
+
+- `rb test tests/data_toml_parse_slice30_fix330_export_surface_hardening_test.rbl`: 3/3 passing.
+- `rb test tests/data_toml_parse_slice32_fix330_export_surface_hostile_args_test.rbl`: 1/1 passing.
+- `rb test tests/data_toml_parse_slice33_fix330_export_hostile_regression_test.rbl`: 1/1 passing.
+
+# data_toml_parse — Fix330 Review Round-3 Remediation and Secret-Lifecycle Lockdown
+
+Package: `packages/data_toml_parse`
+
+## Changes
+
+- `_dtp_quote_string` now charges and validates the closing delimiter against
+  the caller's exact output budget before appending it, eliminating a
+  one-byte budget overrun on exact-boundary stringification.
+- `_dtp_try_line_continuation` now charges every skipped space, tab, newline,
+  and CRLF (including a byte-index fast path for ASCII sources) to the
+  parse-work budget, closing the multiline-continuation DoS accounting gap.
+- `_dtp_location` now precomputes line-start offsets once with `text.split`
+  and binary-searches them for large near-EOF failures (charging the scan to
+  parse work) instead of rescanning the source character-by-character.
+- Secret lifecycle helpers (`_dtp_mint_bootstrap_capability`,
+  `_dtp_ensure_runtime_ready`, `_dtp_ensure_secret`,
+  `_dtp_derive_secret_component`, `_dtp_clear_secret_state`) are gated on a
+  one-shot private init permit and an authenticated initialization window;
+  `_dtp_reset_state` is permanently inert for direct external calls while
+  internal code uses `_dtp_reset_state_active`.
+- Builder, array-builder, and item-materialization traversers validate their
+  linked-list shapes and bound traversal steps; flat-wrapper stringification
+  pre-charges validation work before expensive per-entry checks.
+- Mirrored all source changes into `modules/data_toml_parse.rb`.
+- Added regression coverage in `tests/data_toml_parse_slice32_fix330_export_surface_hostile_args_test.rbl`,
+  `tests/data_toml_parse_slice33_fix330_export_hostile_regression_test.rbl`,
+  `tests/data_toml_parse_slice34_fix330_secret_lifecycle_lockdown_test.rbl`,
+  and `tests/data_toml_parse_slice35_fix330_review_work_budget_test.rbl`
+  (exact output budgets, huge continuation whitespace runs, near-EOF large
+  malformed sources, and hostile lifecycle/builder arguments).
+
+## Verification
+
+- Eliminated a hot-path performance regression from the exported budget-gate
+  checks: internal parser/serializer loops now use unchecked `_dtp_charge_active`,
+  `_dtp_budget_check_active`, `_dtp_lookup_work_check_active`, and
+  `_dtp_node_charge_active` helpers after the public capability boundary has
+  validated the call, while exported names keep full capability and numeric
+  argument gating for hostile direct calls. This restores linear parse timing
+  for `tests/data_toml_parse_slice10_fix330_review_blockers_test.rbl`.
+- `rb lint src/data_toml_parse.rb`: exit 0.
+- `rb test tests/data_toml_parse_slice10_fix330_review_blockers_test.rbl`: 4/4 passing.
+- `rb test` on slice30, 32, 33, 34, 35: 9/9 passing.
+- `ops-core/verify.sh data_toml_parse`: exit 0 (all tests/ files passing).
+
+# data_toml_parse — Fix330 Resumed Adversarial Boundary Coverage
+
+Package: `packages/data_toml_parse`
+
+## Changes
+
+- Added `tests/data_toml_parse_slice36_fix330_adversarial_boundary_test.rbl`
+  covering exact UTF-8/escape output-budget boundaries for `_dtp_quote_string`,
+  non-ASCII multiline continuation whitespace charging and CRLF validation,
+  and repeated near-EOF large malformed parses with bounded recovery.
+- Fixed a shared-DAG public typed validation performance regression surfaced
+  by `data_toml_parse_slice6_fix330_review_pass_test.rbl`: identical validated
+  public typed scalar spellings encountered repeatedly in one traversal still
+  charge validation work per occurrence (preserving the work-budget rejection)
+  but no longer repeat the full raw spelling rescan. Extracted
+  `_dtp_public_typed_work_known` and kept `_dtp_validate_public_typed_known`
+  behavior unchanged for direct callers. Cache matching is type-guarded with
+  nested checks so mixed number/decimal public scalar values never attempt a
+  cross-type equality comparison.
+- Verified the existing `src/data_toml_parse.rb` implementation and its
+  `modules/data_toml_parse.rb` mirror remain byte-identical.
+
+## Verification
+
+- `rb test tests/data_toml_parse_slice36_fix330_adversarial_boundary_test.rbl`:
+  3/3 passing.
+- `rb test tests/data_toml_parse_slice6_fix330_review_pass_test.rbl`: 2/2 passing.
+- `rb lint src/data_toml_parse.rb`: exit 0.
+- Full `ops-core/verify.sh data_toml_parse` rerun pending.

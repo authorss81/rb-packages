@@ -854,3 +854,85 @@ test "slice30 fix330 every exported internal helper fails closed or stays inert"
     expect T.toml_get(T.parse_toml(rendered), ["arr", 0]) to be 1
     expect T.toml_stringify(baseline) to be rendered
 end
+
+test "slice30 fix330 required-argument exported helpers fail closed on hostile records"
+    import data_toml_parse as T
+    set baseline to T.parse_toml("v = 11\narr = [1, 2]\n")
+    set forged_array to {tail: {value: 1, prev: nothing}, count: 1000000000}
+    set forged_builder to {head: {key: "a", value: 1, slot: 1, update: no, next: nothing}, map: nothing}
+    set cyclic_item to {value: 1}
+    set cyclic_item.next to cyclic_item
+    set cyclic_node to {key: "a", value: 1, slot: 1, update: no}
+    set cyclic_node.next to cyclic_node
+    set cyclic_builder to {head: cyclic_node}
+    set cyclic_builder.map to nothing
+    set hostile_calls to [
+        to
+            T._dtp_array_builder_append(forged_array, 9)
+        end,
+        to
+            T._dtp_array_builder_set(forged_array, 1000000000, 9)
+        end,
+        to
+            T._dtp_array_builder_get(forged_array, 0)
+        end,
+        to
+            T._dtp_array_builder_last(forged_array)
+        end,
+        to
+            T._dtp_builder_names(forged_builder)
+        end,
+        to
+            T._dtp_builder_names(cyclic_builder)
+        end,
+        to
+            T._dtp_builder_names_values(cyclic_builder)
+        end,
+        to
+            T._dtp_builder_with(forged_builder, nothing, nothing)
+        end,
+        to
+            T._dtp_materialize_items(nothing, cyclic_item, 1000000000)
+        end,
+        to
+            T._dtp_materialize_items(["x"], cyclic_item, 1)
+        end,
+        to
+            T._dtp_parse_charge(1000000000)
+        end,
+        to
+            T._dtp_lookup_work_check(1000000000)
+        end,
+        to
+            T._dtp_parse_budget_check()
+        end,
+        to
+            T._dtp_parse_node_charge()
+        end,
+        to
+            T._dtp_require_active_call("forged-capability", "forged-frame")
+        end
+    ]
+    for each hostile_call in hostile_calls
+        set rejected to no
+        set message to ""
+        try
+            set ignored to hostile_call()
+        catch error of Runtime failure
+            set rejected to yes
+            set message to failure.message
+        end
+        expect rejected to be yes
+        expect contains(message, "invalid internal TOML capability") to be yes
+        expect T.toml_get(baseline, "v") to be 11
+        expect T.toml_get(baseline, ["arr", 1]) to be 2
+        expect T.toml_stringify({ok: 3}) to be "ok = 3"
+        expect T.toml_get(T.parse_toml("fresh = 5\n"), "fresh") to be 5
+    end
+    T._dtp_reset_state()
+    expect T._dtp_is_array_builder(forged_array) to be no
+    expect T._dtp_is_builder(forged_builder) to be no
+    expect length(keys(forged_array)) to be 2
+    expect length(keys(forged_builder)) to be 2
+    expect T.toml_stringify(T.parse_toml(T.toml_stringify(baseline))) to be T.toml_stringify(baseline)
+end

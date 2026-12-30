@@ -34,6 +34,8 @@ module data_toml_parse
     // Redblue closure scope rather than per-call module-level snapshots.
     set _dtp_make_state to to ()
         set _dtp_bootstrap_capability to nothing
+        set _dtp_init_permit to nothing
+        set _dtp_secret_work_busy to no
         set _dtp_source to ""
         set _dtp_source_bytes to []
         set _dtp_ascii_source to no
@@ -59,6 +61,7 @@ module data_toml_parse
         set _dtp_bare_slots to []
         set _dtp_bare_slot_seed to -1
         set _dtp_ascii_chars to []
+        set _dtp_line_starts to []
         set _dtp_bom_offset to 0
         set _dtp_call_busy to no
         set _dtp_call_serial to 0
@@ -102,6 +105,43 @@ module data_toml_parse
         give back text.slice(_dtp_source, index, 1)
     end
 
+    to _dtp_line_offsets_chunk(lines, start_index, end_index, offset, starts)
+        // Process at most 65536 lines per call so the source-size cap can
+        // never trip host per-loop iteration limits.
+        set loc_starts to starts
+        set loc_offset to offset
+        set loc_index to start_index
+        while loc_index is less than end_index
+            set loc_offset to loc_offset + length(lines[loc_index]) + 1
+            append("loc_starts", loc_offset)
+            set loc_index to loc_index + 1
+        end
+        give back [loc_starts, loc_offset]
+    end
+
+    to _dtp_build_line_starts(source)
+        // Precompute character offsets of line starts once per parse so error
+        // locations are O(log lines) instead of rescanning/slicing the whole
+        // source on the failure path. Built-in text.split handles the bulk
+        // scan without a per-character interpreter loop.
+        set bls_starts to [0]
+        set bls_lines to text.split(source, "\n")
+        set bls_limit to length(bls_lines) - 1
+        set bls_index to 0
+        set bls_offset to 0
+        while bls_index is less than bls_limit
+            set bls_end to bls_index + 65536
+            if bls_end is greater than bls_limit then
+                set bls_end to bls_limit
+            end
+            set bls_result to _dtp_line_offsets_chunk(bls_lines, bls_index, bls_end, bls_offset, bls_starts)
+            set bls_starts to bls_result[0]
+            set bls_offset to bls_result[1]
+            set bls_index to bls_end
+        end
+        give back bls_starts
+    end
+
     to _dtp_location()
         if _dtp_active is no then
             give back ""
@@ -115,15 +155,44 @@ module data_toml_parse
         end
         set loc_line to 1
         set loc_column to 1
-        set loc_index to 0
-        while loc_index is less than loc_pos
-            if _dtp_char_at(loc_index) is "\n" then
-                set loc_line to loc_line + 1
-                set loc_column to 1
-            else
-                set loc_column to loc_column + 1
+        if loc_pos is less than or equal to 4096 then
+            // Small failure positions are cheaper to scan directly than to
+            // allocate line offset tables.
+            set loc_index to 0
+            while loc_index is less than loc_pos
+                if _dtp_char_at(loc_index) is "\n" then
+                    set loc_line to loc_line + 1
+                    set loc_column to 1
+                else
+                    set loc_column to loc_column + 1
+                end
+                set loc_index to loc_index + 1
             end
-            set loc_index to loc_index + 1
+        else
+            // For large near-EOF failures, build line offsets once with
+            // built-in text.split and binary-search them instead of slicing
+            // the full source character-by-character.
+            if length(_dtp_line_starts) is 0 then
+                set _dtp_line_starts to _dtp_build_line_starts(_dtp_source)
+                if _dtp_active is yes then
+                    set _dtp_parse_work to _dtp_parse_work + _dtp_total
+                end
+            end
+            set loc_line_start to 0
+            set loc_starts to _dtp_line_starts
+            set loc_lo to 0
+            set loc_hi to length(loc_starts) - 1
+            while loc_lo is less than or equal to loc_hi
+                set loc_mid to floor((loc_lo + loc_hi) / 2)
+                if loc_starts[loc_mid] is less than or equal to loc_pos then
+                    set loc_line to loc_mid + 1
+                    set loc_line_start to loc_starts[loc_mid]
+                    set loc_lo to loc_mid + 1
+                else
+                    set loc_hi to loc_mid - 1
+                end
+            end
+            set loc_column to loc_pos - loc_line_start + 1
         end
         if loc_line is 1 and _dtp_bom_offset is greater than 0 then
             // A stripped UTF-8 BOM is still one source character, so report
@@ -133,13 +202,10 @@ module data_toml_parse
         give back " at line " + to_text(loc_line) + ", column " + to_text(loc_column)
     end
 
-    to _dtp_reset_state()
-        // Internal reset helper: only an active capability-guarded public call
-        // may mutate parser-global containers, so direct module calls cannot
-        // clear or poison state owned by another operation.
-        if _dtp_call_busy is not yes then
-            give back nothing
-        end
+    to _dtp_reset_state_active()
+        // Internal reset helper: only an authenticated active capability call
+        // may mutate parser-global containers.
+        _dtp_require_active_call_context()
         set _dtp_source to ""
         set _dtp_source_bytes to []
         set _dtp_ascii_source to no
@@ -161,8 +227,16 @@ module data_toml_parse
         set _dtp_bare_slots to []
         set _dtp_bare_slot_seed to -1
         set _dtp_ascii_chars to []
+        set _dtp_line_starts to []
         set _dtp_bom_offset to 0
         set _dtp_cycle_work_left to DTP_MAX_CYCLE_CHECK_WORK
+    end
+
+    to _dtp_reset_state()
+        // Exported legacy reset name is permanently inert: direct module calls
+        // have no capability/frame pair and may not wipe state owned by an
+        // active public call. Internal code uses _dtp_reset_state_active().
+        give back nothing
     end
 
     to _dtp_decimal_to_text_bounded(value)
@@ -293,7 +367,9 @@ module data_toml_parse
 
     to _dtp_fail(reason)
         set fail_location to _dtp_location()
-        _dtp_reset_state()
+        if _dtp_call_busy is yes and _dtp_call_token is not nothing then
+            _dtp_reset_state_active()
+        end
         assert(no, "data_toml_parse: " + reason + fail_location)
         // Defense in depth: assertions can be disabled in production builds.
         // Indexing an empty list raises unconditionally, so callers can never
@@ -476,7 +552,10 @@ module data_toml_parse
         give back csv_final.value
     end
 
-    to _dtp_parse_budget_check()
+    // Internal fast variants used only by authenticated parser/serializer
+    // internals after the public capability boundary has validated the call.
+    // The exported names below remain fully gated against direct hostile calls.
+    to _dtp_budget_check_active()
         if _dtp_active is not yes then
             give back nothing
         end
@@ -489,7 +568,7 @@ module data_toml_parse
         give back nothing
     end
 
-    to _dtp_parse_charge(amount)
+    to _dtp_charge_active(amount)
         if _dtp_active is not yes then
             give back nothing
         end
@@ -497,23 +576,60 @@ module data_toml_parse
         // Enforce budgets incrementally during speculative flat-array attempts
         // too: a hostile array prefix must abort as soon as it crosses a limit
         // instead of parsing to completion before the post-attempt check.
-        _dtp_parse_budget_check()
+        // Keep the hot path inline to avoid an extra interpreter call per
+        // charged character.
+        if _dtp_parse_work is greater than DTP_MAX_PARSE_WORK then
+            _dtp_fail("TOML parse work exceeds maximum supported size")
+        end
+        if _dtp_parse_nodes is greater than DTP_MAX_PARSE_NODES then
+            _dtp_fail("TOML document node count exceeds maximum supported size")
+        end
         give back nothing
     end
 
-    to _dtp_lookup_work_check(work)
+    to _dtp_lookup_work_check_active(work)
         if work is greater than DTP_MAX_LOOKUP_WORK then
             _dtp_fail("TOML lookup exceeds maximum supported work")
         end
         give back nothing
     end
 
-    to _dtp_parse_node_charge()
+    to _dtp_node_charge_active()
         if _dtp_active is not yes then
             give back nothing
         end
         set _dtp_parse_nodes to _dtp_parse_nodes + 1
-        _dtp_parse_budget_check()
+        _dtp_budget_check_active()
+        give back nothing
+    end
+
+    to _dtp_parse_budget_check()
+        _dtp_require_active_call_context()
+        _dtp_budget_check_active()
+        give back nothing
+    end
+
+    to _dtp_parse_charge(amount)
+        _dtp_require_active_call_context()
+        if not is_number(amount) or not _dtp_is_finite_number(amount) or amount is less than 0 then
+            _dtp_fail("invalid internal TOML state")
+        end
+        _dtp_charge_active(amount)
+        give back nothing
+    end
+
+    to _dtp_lookup_work_check(work)
+        _dtp_require_active_call_context()
+        if not is_number(work) or not _dtp_is_finite_number(work) or work is less than 0 then
+            _dtp_fail("invalid internal TOML state")
+        end
+        _dtp_lookup_work_check_active(work)
+        give back nothing
+    end
+
+    to _dtp_parse_node_charge()
+        _dtp_require_active_call_context()
+        _dtp_node_charge_active()
         give back nothing
     end
 
@@ -1067,14 +1183,20 @@ module data_toml_parse
         give back lowercase(hs_outer)
     end
 
-    to _dtp_mint_bootstrap_capability()
+    to _dtp_mint_bootstrap_capability(permit)
         // Lazily mint the process-private bootstrap capability inside a
-        // guarded public entry path. No CSPRNG work happens at module load;
-        // transient entropy failure leaves the module callable-but-unready
-        // and a later call retries.
+        // guarded public entry path. Direct module calls lack the one-shot
+        // private init permit and fail closed. The minted capability is never
+        // returned across the export boundary.
+        if not is_text(permit) or not is_text(_dtp_init_permit) then
+            _dtp_capability_fail()
+        end
+        if not _dtp_const_eq_text(permit, _dtp_init_permit) then
+            _dtp_capability_fail()
+        end
         if is_text(_dtp_bootstrap_capability) then
             if length(_dtp_bootstrap_capability) >= 32 then
-                give back _dtp_bootstrap_capability
+                give back nothing
             end
         end
         set _dtp_bootstrap_capability to nothing
@@ -1093,21 +1215,43 @@ module data_toml_parse
             end
             set mbc_attempt to mbc_attempt + 1
         end
-        give back _dtp_bootstrap_capability
-    end
-
-    to _dtp_ensure_runtime_ready()
-        // Only public API entry points call this: it lazily mints the
-        // bootstrap capability, then derives the module secret subkeys.
-        set err_bootstrap to _dtp_mint_bootstrap_capability()
-        if not is_text(err_bootstrap) then
+        if not is_text(_dtp_bootstrap_capability) then
             _dtp_capability_fail()
         end
-        _dtp_ensure_secret(err_bootstrap)
+        give back nothing
+    end
+
+    to _dtp_ensure_runtime_ready(permit)
+        // Only public API entry points call this with a one-shot random
+        // private init permit stored in module state; direct calls fail
+        // closed and can never force secret initialization or rotation.
+        if not is_text(permit) or not is_text(_dtp_init_permit) then
+            _dtp_capability_fail()
+        end
+        if not _dtp_const_eq_text(permit, _dtp_init_permit) then
+            _dtp_capability_fail()
+        end
+        _dtp_mint_bootstrap_capability(permit)
+        _dtp_ensure_secret(permit)
         give back nothing
     end
 
     to _dtp_derive_secret_component(label, root_hex)
+        // Internal derivation primitive: callable only while _dtp_ensure_secret
+        // owns the authenticated initialization window. Never expose as an
+        // external hash oracle.
+        if _dtp_secret_work_busy is not yes then
+            _dtp_capability_fail()
+        end
+        if not is_text(_dtp_init_permit) then
+            _dtp_capability_fail()
+        end
+        if not is_text(label) or not is_text(root_hex) then
+            _dtp_capability_fail()
+        end
+        if length(root_hex) is not 64 then
+            _dtp_capability_fail()
+        end
         set dsc_digest to nothing
         try
             set dsc_digest to hash_sha256(label + root_hex)
@@ -1125,30 +1269,39 @@ module data_toml_parse
     end
 
     to _dtp_clear_secret_state()
+        // Secret teardown is only valid inside an authenticated active call
+        // or while the guarded initialization routine owns the crypto window.
+        if _dtp_secret_work_busy is not yes then
+            _dtp_require_active_call_context()
+        end
         set _dtp_internal_secret to nothing
         set _dtp_internal_secret_bytes to nothing
         set _dtp_capability_secret to nothing
         set _dtp_marker_secret to nothing
         set _dtp_salt_secret to nothing
         set _dtp_secret_ready to no
+        set _dtp_secret_initialized to no
         set _dtp_builder_tag to ""
         set _dtp_builder_tag_bytes to []
         set _dtp_hmac_ipad_bytes to []
         set _dtp_hmac_opad_bytes to []
     end
 
-    to _dtp_ensure_secret(capability)
+    to _dtp_ensure_secret(permit)
         // Lazily derive independent domain-separated subkeys from the OS
         // CSPRNG: one for capability tokens, one for HMAC-SHA-256 MACs, one
         // for private marker names, and one for dictionary/map hash salts.
-        // Only public API entry points pass the lazily minted bootstrap
-        // capability; direct module calls fail closed instead of forcing
+        // Only the guarded runtime-ready path supplies the one-shot private
+        // init permit; direct module calls fail closed instead of forcing
         // secret initialization or rotating global state. Missing entropy
         // leaves the module unready for a later bounded retry.
-        if not is_text(capability) or not is_text(_dtp_bootstrap_capability) then
+        if not is_text(permit) or not is_text(_dtp_init_permit) then
             _dtp_capability_fail()
         end
-        if not _dtp_const_eq_text(capability, _dtp_bootstrap_capability) then
+        if not _dtp_const_eq_text(permit, _dtp_init_permit) then
+            _dtp_capability_fail()
+        end
+        if not is_text(_dtp_bootstrap_capability) then
             _dtp_capability_fail()
         end
         if _dtp_secret_initialized is yes and _dtp_secret_ready is yes then
@@ -1157,6 +1310,8 @@ module data_toml_parse
         // Never mark initialization complete until every derivation stage has
         // succeeded. A transient CSPRNG/hash failure leaves this false so a
         // later call retries instead of permanently bricking the module.
+        set _dtp_secret_work_busy to yes
+        try
         set _dtp_secret_initialized to no
         _dtp_clear_secret_state()
         set es_samples to []
@@ -1252,6 +1407,7 @@ module data_toml_parse
                     set es_marker_ok to yes
                 end
             end
+            set es_stage_failed to no
             if es_marker_ok is yes then
                 set _dtp_wrapper_field to "dtpw_" + text.slice(es_marker_digest, 0, 16)
                 set _dtp_builder_field to "dtpb_" + text.slice(es_marker_digest, 16, 16)
@@ -1259,12 +1415,18 @@ module data_toml_parse
                 set _dtp_array_tag to "a2_" + text.slice(es_marker_digest, 48, 12)
             else
                 _dtp_clear_secret_state()
-                give back nothing
+                set es_stage_failed to yes
             end
-            if _dtp_derive_hash_salts(_dtp_capability_secret) is not yes then
-                _dtp_clear_secret_state()
-                give back nothing
+            if es_stage_failed is no then
+                if _dtp_derive_hash_salts(_dtp_capability_secret) is not yes then
+                    _dtp_clear_secret_state()
+                    set es_stage_failed to yes
+                end
             end
+            if es_stage_failed is yes then
+                set _dtp_builder_tag to ""
+                set _dtp_builder_tag_bytes to []
+            else
             set es_builder_mac to _dtp_hmac_secret_hex("dtp-builder:" + _dtp_builder_field, _dtp_capability_secret)
             set es_builder_mac_ok to no
             if is_text(es_builder_mac) then
@@ -1314,6 +1476,7 @@ module data_toml_parse
             if not is_list(_dtp_builder_tag) or length(_dtp_builder_tag) is not 7 then
                 _dtp_clear_secret_state()
             end
+            end
         end
         set es_final_ok to no
         if _dtp_secret_ready is yes then
@@ -1327,6 +1490,9 @@ module data_toml_parse
             set _dtp_secret_initialized to yes
         else
             set _dtp_secret_initialized to no
+        end
+        finally
+            set _dtp_secret_work_busy to no
         end
         give back nothing
     end
@@ -1348,35 +1514,141 @@ module data_toml_parse
             give back no
         end
         set cbt_diff to 0
-        set cbt_index to 0
-        while cbt_index < 7
-            set cbt_chunk to tag[cbt_index]
-            if not is_number(cbt_chunk) then
-                give back no
-            end
-            // Reject NaN/Infinity without the overhead of helper calls; both
-            // fail the self-difference test. Then enforce the public 40-bit
-            // integer chunk range before squaring so squaring cannot overflow.
-            if cbt_chunk - cbt_chunk is not 0 then
-                give back no
-            end
-            if cbt_chunk < 0 or cbt_chunk >= 1099511627776 then
-                give back no
-            end
-            if cbt_chunk is not floor(cbt_chunk) then
-                give back no
-            end
-            set cbt_expected to _dtp_builder_tag[cbt_index]
-            if not is_number(cbt_expected) then
-                give back no
-            end
-            set cbt_delta to cbt_chunk - cbt_expected
-            if cbt_delta - cbt_delta is not 0 then
-                give back no
-            end
-            set cbt_diff to cbt_diff + cbt_delta * cbt_delta
-            set cbt_index to cbt_index + 1
+        // Fixed seven-chunk unroll keeps the constant-time comparison shape
+        // without interpreter loop overhead on hot parser paths.
+        set cbt_chunk to tag[0]
+        if not is_number(cbt_chunk) then
+            give back no
         end
+        if not (cbt_chunk >= 0) or not (cbt_chunk < 1099511627776) then
+            give back no
+        end
+        if cbt_chunk is not floor(cbt_chunk) then
+            give back no
+        end
+        set cbt_expected to _dtp_builder_tag[0]
+        if not is_number(cbt_expected) then
+            give back no
+        end
+        set cbt_delta to cbt_chunk - cbt_expected
+        if cbt_delta - cbt_delta is not 0 then
+            give back no
+        end
+        set cbt_diff to cbt_diff + cbt_delta * cbt_delta
+        set cbt_chunk to tag[1]
+        if not is_number(cbt_chunk) then
+            give back no
+        end
+        if not (cbt_chunk >= 0) or not (cbt_chunk < 1099511627776) then
+            give back no
+        end
+        if cbt_chunk is not floor(cbt_chunk) then
+            give back no
+        end
+        set cbt_expected to _dtp_builder_tag[1]
+        if not is_number(cbt_expected) then
+            give back no
+        end
+        set cbt_delta to cbt_chunk - cbt_expected
+        if cbt_delta - cbt_delta is not 0 then
+            give back no
+        end
+        set cbt_diff to cbt_diff + cbt_delta * cbt_delta
+        set cbt_chunk to tag[2]
+        if not is_number(cbt_chunk) then
+            give back no
+        end
+        if not (cbt_chunk >= 0) or not (cbt_chunk < 1099511627776) then
+            give back no
+        end
+        if cbt_chunk is not floor(cbt_chunk) then
+            give back no
+        end
+        set cbt_expected to _dtp_builder_tag[2]
+        if not is_number(cbt_expected) then
+            give back no
+        end
+        set cbt_delta to cbt_chunk - cbt_expected
+        if cbt_delta - cbt_delta is not 0 then
+            give back no
+        end
+        set cbt_diff to cbt_diff + cbt_delta * cbt_delta
+        set cbt_chunk to tag[3]
+        if not is_number(cbt_chunk) then
+            give back no
+        end
+        if not (cbt_chunk >= 0) or not (cbt_chunk < 1099511627776) then
+            give back no
+        end
+        if cbt_chunk is not floor(cbt_chunk) then
+            give back no
+        end
+        set cbt_expected to _dtp_builder_tag[3]
+        if not is_number(cbt_expected) then
+            give back no
+        end
+        set cbt_delta to cbt_chunk - cbt_expected
+        if cbt_delta - cbt_delta is not 0 then
+            give back no
+        end
+        set cbt_diff to cbt_diff + cbt_delta * cbt_delta
+        set cbt_chunk to tag[4]
+        if not is_number(cbt_chunk) then
+            give back no
+        end
+        if not (cbt_chunk >= 0) or not (cbt_chunk < 1099511627776) then
+            give back no
+        end
+        if cbt_chunk is not floor(cbt_chunk) then
+            give back no
+        end
+        set cbt_expected to _dtp_builder_tag[4]
+        if not is_number(cbt_expected) then
+            give back no
+        end
+        set cbt_delta to cbt_chunk - cbt_expected
+        if cbt_delta - cbt_delta is not 0 then
+            give back no
+        end
+        set cbt_diff to cbt_diff + cbt_delta * cbt_delta
+        set cbt_chunk to tag[5]
+        if not is_number(cbt_chunk) then
+            give back no
+        end
+        if not (cbt_chunk >= 0) or not (cbt_chunk < 1099511627776) then
+            give back no
+        end
+        if cbt_chunk is not floor(cbt_chunk) then
+            give back no
+        end
+        set cbt_expected to _dtp_builder_tag[5]
+        if not is_number(cbt_expected) then
+            give back no
+        end
+        set cbt_delta to cbt_chunk - cbt_expected
+        if cbt_delta - cbt_delta is not 0 then
+            give back no
+        end
+        set cbt_diff to cbt_diff + cbt_delta * cbt_delta
+        set cbt_chunk to tag[6]
+        if not is_number(cbt_chunk) then
+            give back no
+        end
+        if not (cbt_chunk >= 0) or not (cbt_chunk < 1099511627776) then
+            give back no
+        end
+        if cbt_chunk is not floor(cbt_chunk) then
+            give back no
+        end
+        set cbt_expected to _dtp_builder_tag[6]
+        if not is_number(cbt_expected) then
+            give back no
+        end
+        set cbt_delta to cbt_chunk - cbt_expected
+        if cbt_delta - cbt_delta is not 0 then
+            give back no
+        end
+        set cbt_diff to cbt_diff + cbt_delta * cbt_delta
         if cbt_diff is 0 then
             give back yes
         end
@@ -1404,7 +1676,7 @@ module data_toml_parse
         if ht_byte_len is greater than DTP_MAX_SLOT_TEXT_LENGTH then
             _dtp_fail("TOML key exceeds maximum supported length")
         end
-        _dtp_parse_charge(ht_byte_len + 1)
+        _dtp_charge_active(ht_byte_len + 1)
         set ht_hash to _dtp_hash_seed
         set ht_index to 0
         while ht_index is less than length(ht_bytes)
@@ -1434,7 +1706,7 @@ module data_toml_parse
         if ms_byte_len is greater than DTP_MAX_SLOT_TEXT_LENGTH then
             _dtp_fail("TOML key exceeds maximum supported length")
         end
-        _dtp_parse_charge(ms_byte_len + 1)
+        _dtp_charge_active(ms_byte_len + 1)
         give back {key: key}
     end
 
@@ -1490,7 +1762,7 @@ module data_toml_parse
             set mps_names to map_root.names
             set mps_vals to []
             set mps_index to 0
-            _dtp_parse_charge(length(mps_names) + 1)
+            _dtp_charge_active(length(mps_names) + 1)
             while mps_index is less than length(mps_names)
                 if mps_names[mps_index] is mps_key then
                     append("mps_vals", value)
@@ -1504,7 +1776,7 @@ module data_toml_parse
         // Redblue list assignment/append preserves value semantics, so the
         // new map snapshot never mutates an existing map's names/vals lists.
         set mps_names to map_root.names
-        _dtp_parse_charge(length(mps_names) + 1)
+        _dtp_charge_active(length(mps_names) + 1)
         append("mps_names", mps_key)
         set mps_vals to map_root.vals
         append("mps_vals", value)
@@ -1540,7 +1812,7 @@ module data_toml_parse
         // Redblue list assignment/append preserves value semantics, so the
         // new map snapshot never mutates an existing map's names/vals lists.
         set mas_names to map_root.names
-        _dtp_parse_charge(length(mas_names) + 1)
+        _dtp_charge_active(length(mas_names) + 1)
         append("mas_names", mas_key)
         set mas_vals to map_root.vals
         append("mas_vals", value)
@@ -1566,7 +1838,7 @@ module data_toml_parse
         set mp_slot to _dtp_map_slot(key)
         set mp_result to _dtp_map_put_slot_status(map_root, mp_slot, value)
         if _dtp_active is yes and mp_result[0] is no then
-            _dtp_parse_node_charge()
+            _dtp_node_charge_active()
         end
         give back mp_result[1]
     end
@@ -1579,38 +1851,74 @@ module data_toml_parse
     end
 
     to _dtp_new_builder()
+        _dtp_require_active_call_context()
         _dtp_require_parse_phase()
-        _dtp_parse_node_charge()
+        _dtp_node_charge_active()
         give back collections.namedtuple([_dtp_builder_field, "head", "map"], [_dtp_builder_tag, nothing, nothing])
     end
 
-    to _dtp_is_array_builder(value)
+    to _dtp_array_node_valid(node)
+        if not is_record(node) then
+            give back no
+        end
+        set anv_keys to keys(node)
+        if length(anv_keys) is not 2 then
+            give back no
+        end
+        if not contains(anv_keys, "value") or not contains(anv_keys, "prev") then
+            give back no
+        end
+        give back yes
+    end
+
+    to _dtp_array_builder_shape_valid(value)
         if not is_record(value) then
             give back no
         end
         if _dtp_array_tag is "" then
             give back no
         end
-        set iab_keys to keys(value)
-        if length(iab_keys) is not 3 then
+        set absv_keys to keys(value)
+        if length(absv_keys) is not 3 then
             give back no
         end
-        if not contains(iab_keys, _dtp_array_field) or not contains(iab_keys, "tail") or not contains(iab_keys, "count") then
+        if not contains(absv_keys, _dtp_array_field) or not contains(absv_keys, "tail") or not contains(absv_keys, "count") then
             give back no
         end
-        set iab_tag to nothing
+        set absv_tag to nothing
+        set absv_tail to nothing
+        set absv_count to nothing
         try
-            set iab_tag to collections.field(value, _dtp_array_field)
+            set absv_tag to collections.field(value, _dtp_array_field)
+            set absv_tail to collections.field(value, "tail")
+            set absv_count to collections.field(value, "count")
         catch problem
             give back no
         end
-        if not is_text(iab_tag) or iab_tag is not _dtp_array_tag then
+        if not is_text(absv_tag) or absv_tag is not _dtp_array_tag then
             give back no
+        end
+        if not _dtp_is_index(absv_count) or absv_count is greater than DTP_MAX_TRAVERSAL_NODES then
+            give back no
+        end
+        if absv_count is 0 then
+            if absv_tail is not nothing then
+                give back no
+            end
+        else
+            if not _dtp_array_node_valid(absv_tail) then
+                give back no
+            end
         end
         give back yes
     end
 
+    to _dtp_is_array_builder(value)
+        give back _dtp_array_builder_shape_valid(value)
+    end
+
     to _dtp_new_array_builder()
+        _dtp_require_active_call_context()
         _dtp_require_parse_phase()
         if _dtp_array_tag is "" then
             _dtp_fail("invalid internal TOML array")
@@ -1619,23 +1927,51 @@ module data_toml_parse
     end
 
     to _dtp_array_builder_count(array)
+        _dtp_require_active_call_context()
+        _dtp_require_parse_phase()
+        if not _dtp_array_builder_shape_valid(array) then
+            _dtp_capability_fail()
+        end
         give back collections.field(array, "count")
     end
 
     to _dtp_array_builder_last(array)
-        set abl_count to _dtp_array_builder_count(array)
+        _dtp_require_active_call_context()
+        _dtp_require_parse_phase()
+        if not _dtp_array_builder_shape_valid(array) then
+            _dtp_capability_fail()
+        end
+        set abl_count to collections.field(array, "count")
         if abl_count is less than 1 then
             _dtp_fail("an array table parent must be a table")
         end
         set abl_tail to collections.field(array, "tail")
+        if not _dtp_array_node_valid(abl_tail) then
+            _dtp_fail("invalid internal TOML array")
+        end
         give back collections.field(abl_tail, "value")
     end
 
     to _dtp_array_builder_append(array, value)
-        _dtp_parse_node_charge()
+        _dtp_require_active_call_context()
+        _dtp_require_parse_phase()
+        if not _dtp_array_builder_shape_valid(array) then
+            _dtp_capability_fail()
+        end
+        set aba_count to collections.field(array, "count")
+        if aba_count is greater than or equal to DTP_MAX_TRAVERSAL_NODES then
+            _dtp_fail("TOML document node count exceeds maximum supported size")
+        end
+        _dtp_node_charge_active()
         set aba_old_tail to collections.field(array, "tail")
+        if aba_count is 0 and aba_old_tail is not nothing then
+            _dtp_fail("invalid internal TOML array")
+        end
+        if aba_count is greater than 0 and not _dtp_array_node_valid(aba_old_tail) then
+            _dtp_fail("invalid internal TOML array")
+        end
         set aba_tail to {value: value, prev: aba_old_tail}
-        set aba_count to _dtp_array_builder_count(array) + 1
+        set aba_count to aba_count + 1
         give back collections.namedtuple([_dtp_array_field, "tail", "count"], [_dtp_array_tag, aba_tail, aba_count])
     end
 
@@ -1647,10 +1983,14 @@ module data_toml_parse
         if length(bv_keys) is not 3 then
             give back no
         end
-        for each bv_required in [_dtp_builder_field, "head", "map"]
-            if not contains(bv_keys, bv_required) then
-                give back no
-            end
+        if not contains(bv_keys, _dtp_builder_field) then
+            give back no
+        end
+        if not contains(bv_keys, "head") then
+            give back no
+        end
+        if not contains(bv_keys, "map") then
+            give back no
         end
         if _dtp_secret_ready is not yes then
             give back no
@@ -1685,25 +2025,66 @@ module data_toml_parse
         give back no
     end
 
+    to _dtp_builder_node_valid(node)
+        if not is_record(node) then
+            give back no
+        end
+        set bnvk_keys to keys(node)
+        if length(bnvk_keys) is not 5 then
+            give back no
+        end
+        for each bnvk_required in ["key", "value", "slot", "update", "next"]
+            if not contains(bnvk_keys, bnvk_required) then
+                give back no
+            end
+        end
+        try
+            if not is_text(collections.field(node, "key")) then
+                give back no
+            end
+            if type_of(collections.field(node, "update")) is not "yes/no" then
+                give back no
+            end
+        catch problem
+            give back no
+        end
+        give back yes
+    end
+
     to _dtp_builder_head(value)
+        _dtp_require_active_call_context()
         give back collections.field(value, "head")
     end
 
     to _dtp_builder_map(value)
+        _dtp_require_active_call_context()
         give back collections.field(value, "map")
     end
 
     to _dtp_builder_with(value, head, map_root)
+        _dtp_require_active_call_context()
         _dtp_require_parse_phase()
         give back collections.namedtuple([_dtp_builder_field, "head", "map"], [_dtp_builder_tag, head, map_root])
     end
 
     to _dtp_builder_names(value)
+        _dtp_require_active_call_context()
+        if not _dtp_builder_shape_valid(value) then
+            _dtp_capability_fail()
+        end
         set bn_reversed to []
-        set bn_node to _dtp_builder_head(value)
+        set bn_node to collections.field(value, "head")
+        set bn_steps to 0
         while bn_node is not nothing
-            append("bn_reversed", bn_node.key)
-            set bn_node to bn_node.next
+            set bn_steps to bn_steps + 1
+            if bn_steps is greater than DTP_MAX_TRAVERSAL_NODES then
+                _dtp_fail("TOML value traversal exceeds maximum supported size")
+            end
+            if not _dtp_builder_node_valid(bn_node) then
+                _dtp_fail("invalid internal TOML builder")
+            end
+            append("bn_reversed", collections.field(bn_node, "key"))
+            set bn_node to collections.field(bn_node, "next")
         end
         set bn_names to []
         set bn_index to length(bn_reversed) - 1
@@ -1718,15 +2099,27 @@ module data_toml_parse
         // Traverse the linked-order head once. Overwrites append an update
         // marker at the head instead of rebuilding the list; the original
         // insertion position is preserved and the latest value wins.
+        _dtp_require_active_call_context()
+        if not _dtp_builder_shape_valid(value) then
+            _dtp_capability_fail()
+        end
         set bnv_reversed to []
-        set bnv_node to _dtp_builder_head(value)
+        set bnv_node to collections.field(value, "head")
         set bnv_has_update to no
+        set bnv_steps to 0
         while bnv_node is not nothing
+            set bnv_steps to bnv_steps + 1
+            if bnv_steps is greater than DTP_MAX_TRAVERSAL_NODES then
+                _dtp_fail("TOML value traversal exceeds maximum supported size")
+            end
+            if not _dtp_builder_node_valid(bnv_node) then
+                _dtp_fail("invalid internal TOML builder")
+            end
             append("bnv_reversed", bnv_node)
-            if bnv_node.update is yes then
+            if collections.field(bnv_node, "update") is yes then
                 set bnv_has_update to yes
             end
-            set bnv_node to bnv_node.next
+            set bnv_node to collections.field(bnv_node, "next")
         end
         set bnv_updates to nothing
         if bnv_has_update is yes then
@@ -1734,8 +2127,8 @@ module data_toml_parse
             set bnv_index to length(bnv_reversed) - 1
             while bnv_index is greater than or equal to 0
                 set bnv_node to bnv_reversed[bnv_index]
-                if bnv_node.update is yes then
-                    set bnv_updates to collections.put(bnv_updates, bnv_node.slot, bnv_node.value)
+                if collections.field(bnv_node, "update") is yes then
+                    set bnv_updates to collections.put(bnv_updates, collections.field(bnv_node, "slot"), collections.field(bnv_node, "value"))
                 end
                 set bnv_index to bnv_index - 1
             end
@@ -1745,14 +2138,14 @@ module data_toml_parse
         set bnv_index to length(bnv_reversed) - 1
         while bnv_index is greater than or equal to 0
             set bnv_node to bnv_reversed[bnv_index]
-            if bnv_node.update is no then
-                append("bnv_names", bnv_node.key)
+            if collections.field(bnv_node, "update") is no then
+                append("bnv_names", collections.field(bnv_node, "key"))
                 if bnv_updates is nothing then
-                    append("bnv_values", bnv_node.value)
+                    append("bnv_values", collections.field(bnv_node, "value"))
                 else
-                    set bnv_updated to collections.get(bnv_updates, bnv_node.slot)
+                    set bnv_updated to collections.get(bnv_updates, collections.field(bnv_node, "slot"))
                     if bnv_updated is nothing or bnv_updated.value is nothing then
-                        append("bnv_values", bnv_node.value)
+                        append("bnv_values", collections.field(bnv_node, "value"))
                     else
                         append("bnv_values", bnv_updated.value)
                     end
@@ -1764,6 +2157,7 @@ module data_toml_parse
     end
 
     to _dtp_builder_values(value)
+        _dtp_require_active_call_context()
         set bv_pair to _dtp_builder_names_values(value)
         give back bv_pair[1]
     end
@@ -2238,7 +2632,7 @@ module data_toml_parse
                 // latest value and insertion order walks the linked head.
                 // Charge every visited link so wide-table lookups cannot hide
                 // O(N*M) quadratic work outside the parse work budget.
-                _dtp_parse_charge(1)
+                _dtp_charge_active(1)
                 if df_node.key is key then
                     give back df_node.value
                 end
@@ -2588,6 +2982,7 @@ module data_toml_parse
         end
         // Validate the complete shape before assigning any global field so a
         // malformed snapshot can never partially corrupt parser state.
+        set rs_old_source to _dtp_source
         set _dtp_source to snapshot[0]
         set _dtp_chars to _dtp_copy_state_value(snapshot[1])
         set _dtp_pos to snapshot[2]
@@ -2612,6 +3007,9 @@ module data_toml_parse
         set _dtp_bare_slot_seed to snapshot[21]
         set _dtp_ascii_chars to _dtp_copy_state_value(snapshot[22])
         set _dtp_cycle_work_left to snapshot[23]
+        if rs_old_source is not snapshot[0] then
+            set _dtp_line_starts to []
+        end
         give back nothing
     end
 
@@ -3176,6 +3574,10 @@ module data_toml_parse
         if not _dtp_valid_integer_raw(raw) then
             _dtp_fail("invalid internal integer value")
         end
+        give back _dtp_exact_integer_validated(raw)
+    end
+
+    to _dtp_exact_integer_validated(raw)
         set ei_text to text.replace(raw, "_", "")
         set ei_negative to no
         if starts_with(ei_text, "+") then
@@ -3335,7 +3737,7 @@ module data_toml_parse
             set rs_slot to _dtp_map_slot(key)
             set rs_result to _dtp_map_add_slot_status(rs_map, rs_slot, yes)
             if rs_result[0] is no then
-                _dtp_parse_node_charge()
+                _dtp_node_charge_active()
                 set rs_head to {key: key, value: value, slot: rs_slot, update: no, next: rs_head}
             else
                 set rs_head to {key: key, value: value, slot: rs_slot, update: yes, next: rs_head}
@@ -3349,7 +3751,7 @@ module data_toml_parse
         set rs_names to keys(record)
         set rs_values to []
         set rs_found to no
-        _dtp_parse_charge(length(rs_names) + 1)
+        _dtp_charge_active(length(rs_names) + 1)
         for each rs_name in rs_names
             if rs_name is key then
                 append("rs_values", value)
@@ -3376,7 +3778,7 @@ module data_toml_parse
         if bpn_result[0] is yes then
             _dtp_fail("duplicate TOML key")
         end
-        _dtp_parse_node_charge()
+        _dtp_node_charge_active()
         set bpn_map to bpn_result[1]
         set bpn_head to {key: key, value: value, slot: bpn_slot, update: no, next: _dtp_builder_head(builder)}
         give back _dtp_builder_with(builder, bpn_head, bpn_map)
@@ -3450,7 +3852,12 @@ module data_toml_parse
     end
 
     to _dtp_array_builder_get(array, index)
-        set abg_count to _dtp_array_builder_count(array)
+        _dtp_require_active_call_context()
+        _dtp_require_parse_phase()
+        if not _dtp_array_builder_shape_valid(array) then
+            _dtp_capability_fail()
+        end
+        set abg_count to collections.field(array, "count")
         if not _dtp_is_index(index) then
             give back {found: no, value: nothing}
         end
@@ -3462,18 +3869,29 @@ module data_toml_parse
         set abg_node to collections.field(array, "tail")
         set abg_walked to 0
         while abg_walked < abg_steps
-            _dtp_parse_charge(1)
+            _dtp_charge_active(1)
+            if not _dtp_array_node_valid(abg_node) then
+                _dtp_fail("invalid internal TOML array")
+            end
             set abg_node to collections.field(abg_node, "prev")
             set abg_walked to abg_walked + 1
         end
         if abg_node is nothing then
             give back {found: no, value: nothing}
         end
+        if not _dtp_array_node_valid(abg_node) then
+            _dtp_fail("invalid internal TOML array")
+        end
         give back {found: yes, value: collections.field(abg_node, "value")}
     end
 
     to _dtp_array_builder_set(array, index, value)
-        set abs_count to _dtp_array_builder_count(array)
+        _dtp_require_active_call_context()
+        _dtp_require_parse_phase()
+        if not _dtp_array_builder_shape_valid(array) then
+            _dtp_capability_fail()
+        end
+        set abs_count to collections.field(array, "count")
         if not _dtp_is_index(index) then
             _dtp_fail("array index is out of range")
         end
@@ -3487,6 +3905,9 @@ module data_toml_parse
         set abs_dist to abs_count - 1 - abs_index
         if abs_dist is 0 then
             set abs_old_tail to collections.field(array, "tail")
+            if not _dtp_array_node_valid(abs_old_tail) then
+                _dtp_fail("invalid internal TOML array")
+            end
             set abs_new_tail to {value: value, prev: collections.field(abs_old_tail, "prev")}
             give back collections.namedtuple([_dtp_array_field, "tail", "count"], [_dtp_array_tag, abs_new_tail, abs_count])
         end
@@ -3494,18 +3915,21 @@ module data_toml_parse
         set abs_node to collections.field(array, "tail")
         set abs_step to 0
         while abs_step < abs_dist
-            _dtp_parse_charge(1)
+            _dtp_charge_active(1)
+            if not _dtp_array_node_valid(abs_node) then
+                _dtp_fail("invalid internal TOML array")
+            end
             append("abs_suffix", collections.field(abs_node, "value"))
             set abs_node to collections.field(abs_node, "prev")
             set abs_step to abs_step + 1
         end
-        if abs_node is nothing then
+        if not _dtp_array_node_valid(abs_node) then
             _dtp_fail("array index is out of range")
         end
         set abs_rebuilt to {value: value, prev: collections.field(abs_node, "prev")}
         set abs_step to abs_dist - 1
         while abs_step is greater than or equal to 0
-            _dtp_parse_charge(1)
+            _dtp_charge_active(1)
             set abs_rebuilt to {value: abs_suffix[abs_step], prev: abs_rebuilt}
             set abs_step to abs_step - 1
         end
@@ -3563,9 +3987,9 @@ module data_toml_parse
         if length(path) is greater than DTP_MAX_DEPTH + 1 then
             _dtp_fail("TOML path exceeds maximum depth")
         end
-        _dtp_parse_charge(length(path) + 1)
+        _dtp_charge_active(length(path) + 1)
         set gp_work to length(path) + 1
-        _dtp_lookup_work_check(gp_work)
+        _dtp_lookup_work_check_active(gp_work)
         set gp_current to container
         set gp_index to 0
         set gp_steps to 0
@@ -3584,7 +4008,7 @@ module data_toml_parse
                 set gp_part_work to gp_part_work + gp_part_bytes
             end
             set gp_work to gp_work + gp_part_work
-            _dtp_lookup_work_check(gp_work)
+            _dtp_lookup_work_check_active(gp_work)
             if is_list(gp_current) then
                 // Array traversal requires a strict non-negative integral
                 // index. Non-index text or arbitrary values are a missing
@@ -3654,8 +4078,8 @@ module data_toml_parse
                     set gp_keys to keys(gp_current)
                     set gp_key_charge to length(gp_keys) + 1
                     set gp_work to gp_work + gp_key_charge
-                    _dtp_parse_charge(gp_key_charge)
-                    _dtp_lookup_work_check(gp_work)
+                    _dtp_charge_active(gp_key_charge)
+                    _dtp_lookup_work_check_active(gp_work)
                     if _dtp_has_builder_marker(gp_current) or _dtp_is_builder(gp_current) or _dtp_has_legacy_nil_marker(gp_current, gp_keys, "__dtp_builder__") then
                         _dtp_fail("invalid internal TOML builder")
                     end
@@ -3704,13 +4128,38 @@ module data_toml_parse
         give back prefix_result
     end
 
+    to _dtp_path_parse_charge(amount)
+        // Local budget hooks for the direct-callable path probe. When a
+        // capability-guarded parse owns state they charge normally; direct
+        // calls outside a parse stay inert instead of reaching the exported
+        // capability-gated budget helpers.
+        if _dtp_active is not yes then
+            give back nothing
+        end
+        set _dtp_parse_work to _dtp_parse_work + amount
+        if _dtp_parse_work is greater than DTP_MAX_PARSE_WORK then
+            _dtp_fail("TOML parse work exceeds maximum supported size")
+        end
+        if _dtp_parse_nodes is greater than DTP_MAX_PARSE_NODES then
+            _dtp_fail("TOML document node count exceeds maximum supported size")
+        end
+        give back nothing
+    end
+
+    to _dtp_path_work_check(work)
+        if work is greater than DTP_MAX_LOOKUP_WORK then
+            _dtp_fail("TOML lookup exceeds maximum supported work")
+        end
+        give back nothing
+    end
+
     to _dtp_path_hits_array_text(container, path)
         if length(path) is greater than DTP_MAX_DEPTH + 1 then
             _dtp_fail("TOML path exceeds maximum depth")
         end
-        _dtp_parse_charge(length(path) + 1)
+        _dtp_path_parse_charge(length(path) + 1)
         set ha_work to length(path) + 1
-        _dtp_lookup_work_check(ha_work)
+        _dtp_path_work_check(ha_work)
         set ha_current to container
         set ha_index to 0
         set ha_steps to 0
@@ -3728,7 +4177,7 @@ module data_toml_parse
                 end
                 set ha_work to ha_work + ha_part_bytes
             end
-            _dtp_lookup_work_check(ha_work)
+            _dtp_path_work_check(ha_work)
             if is_list(ha_current) then
                 if not _dtp_is_index(ha_part) then
                     give back yes
@@ -3781,8 +4230,8 @@ module data_toml_parse
                             end
                         end
                         set ha_work to ha_work + ha_key_charge
-                        _dtp_parse_charge(ha_key_charge)
-                        _dtp_lookup_work_check(ha_work)
+                        _dtp_path_parse_charge(ha_key_charge)
+                        _dtp_path_work_check(ha_work)
                         if contains(ha_keys, _dtp_builder_field) then
                             _dtp_fail("invalid internal TOML builder")
                         end
@@ -3823,7 +4272,7 @@ module data_toml_parse
                     _dtp_fail("TOML value exceeds maximum depth")
                 end
                 set pc_work to pc_work + length(pc_current) + 1
-                _dtp_lookup_work_check(pc_work)
+                _dtp_lookup_work_check_active(pc_work)
                 if _dtp_is_index(key) then
                     set pc_position to _dtp_to_index(key)
                     if pc_position is less than 0 or pc_position is greater than length(pc_current) then
@@ -3832,7 +4281,7 @@ module data_toml_parse
                     set pc_result to []
                     set pc_index to 0
                     while pc_index is less than length(pc_current)
-                        _dtp_parse_charge(1)
+                        _dtp_charge_active(1)
                         if pc_index is pc_position then
                             append("pc_result", value)
                         else
@@ -3841,7 +4290,7 @@ module data_toml_parse
                         set pc_index to pc_index + 1
                     end
                     if pc_position is length(pc_current) then
-                        _dtp_parse_charge(1)
+                        _dtp_charge_active(1)
                         append("pc_result", value)
                     end
                     set pc_current to pc_result
@@ -3860,7 +4309,7 @@ module data_toml_parse
                     _dtp_fail("TOML value exceeds maximum depth")
                 end
                 set pc_work to pc_work + _dtp_array_builder_count(pc_current) + 1
-                _dtp_lookup_work_check(pc_work)
+                _dtp_lookup_work_check_active(pc_work)
                 if _dtp_is_index(key) then
                     set pc_current to _dtp_array_builder_set(pc_current, key, value)
                     set pc_done to yes
@@ -3899,16 +4348,16 @@ module data_toml_parse
                 end
                 set pc_current to pc_rebuilt
                 set pc_total_work to pc_total_work + length(pc_level) + 1
-                _dtp_parse_charge(length(pc_level) + 1)
-                _dtp_lookup_work_check(pc_total_work)
+                _dtp_charge_active(length(pc_level) + 1)
+                _dtp_lookup_work_check_active(pc_total_work)
             else
                 set pc_level to pc_level_rec.value
                 set pc_old_tail to collections.field(pc_level, "tail")
                 set pc_new_tail to {value: pc_current, prev: collections.field(pc_old_tail, "prev")}
                 set pc_current to collections.namedtuple([_dtp_array_field, "tail", "count"], [_dtp_array_tag, pc_new_tail, _dtp_array_builder_count(pc_level)])
                 set pc_total_work to pc_total_work + 1
-                _dtp_parse_charge(1)
-                _dtp_lookup_work_check(pc_total_work)
+                _dtp_charge_active(1)
+                _dtp_lookup_work_check_active(pc_total_work)
             end
             set pc_level_index to pc_level_index - 1
         end
@@ -3939,8 +4388,8 @@ module data_toml_parse
                 set sp_step_charge to sp_step_charge + _dtp_byte_len(sp_key)
             end
             set sp_work to sp_work + sp_step_charge
-            _dtp_parse_charge(sp_step_charge)
-            _dtp_lookup_work_check(sp_work)
+            _dtp_charge_active(sp_step_charge)
+            _dtp_lookup_work_check_active(sp_work)
             set sp_next to nothing
             set sp_descended_only to no
             if is_list(sp_current) then
@@ -3967,9 +4416,31 @@ module data_toml_parse
                     set sp_current to _dtp_array_builder_last(sp_current)
                     set sp_descended_only to yes
                 end
-            else if is_record(sp_current) and not _dtp_is_wrapper(sp_current) then
-                if _dtp_has(sp_current, sp_key) then
-                    set sp_next to _dtp_field(sp_current, sp_key)
+            else if is_record(sp_current) then
+                if _dtp_is_builder(sp_current) then
+                    // Validate the builder tag once for both membership and
+                    // value lookup instead of paying it inside _dtp_has and
+                    // _dtp_field separately on every path level.
+                    if _dtp_map_lookup(_dtp_builder_map(sp_current), sp_key) is not nothing then
+                        set sp_bnode to _dtp_builder_head(sp_current)
+                        set sp_bfound to no
+                        while sp_bnode is not nothing
+                            _dtp_charge_active(1)
+                            if sp_bnode.key is sp_key then
+                                set sp_next to sp_bnode.value
+                                set sp_bfound to yes
+                                break
+                            end
+                            set sp_bnode to sp_bnode.next
+                        end
+                        if sp_bfound is no then
+                            _dtp_fail("missing field '" + _dtp_excerpt(sp_key) + "'")
+                        end
+                    end
+                else if not _dtp_is_wrapper(sp_current) then
+                    if _dtp_has_direct_field(sp_current, sp_key) then
+                        set sp_next to collections.field(sp_current, sp_key)
+                    end
                 end
             end
             if sp_descended_only is yes then
@@ -4001,7 +4472,26 @@ module data_toml_parse
             else
                 set sp_parent to _dtp_empty_for([path[sp_depth]])
             end
-            set sp_built to _dtp_put_child(sp_parent, path[sp_depth], sp_built)
+            set sp_rebuild_key to path[sp_depth]
+            if _dtp_is_builder(sp_parent) then
+                // Inline builder update avoids _dtp_put_child/_dtp_record_set
+                // revalidating the same authentic builder tag at every level
+                // while preserving reserved-key, node-charge and update-flag
+                // semantics exactly.
+                _dtp_reject_reserved_key(sp_rebuild_key)
+                set sp_bslot to _dtp_map_slot(sp_rebuild_key)
+                set sp_bres to _dtp_map_add_slot_status(_dtp_builder_map(sp_parent), sp_bslot, yes)
+                if sp_bres[0] is no then
+                    _dtp_node_charge_active()
+                    set sp_bupdate to no
+                else
+                    set sp_bupdate to yes
+                end
+                set sp_bhead to {key: sp_rebuild_key, value: sp_built, slot: sp_bslot, update: sp_bupdate, next: _dtp_builder_head(sp_parent)}
+                set sp_built to _dtp_builder_with(sp_parent, sp_bhead, sp_bres[1])
+            else
+                set sp_built to _dtp_put_child(sp_parent, sp_rebuild_key, sp_built)
+            end
             set sp_depth to sp_depth - 1
         end
         give back sp_built
@@ -4023,7 +4513,7 @@ module data_toml_parse
         set hp_current to container
         set hp_index to 0
         while hp_index is less than length(path)
-            _dtp_parse_charge(1)
+            _dtp_charge_active(1)
             if is_list(hp_current) then
                 if length(hp_current) is 0 then
                     _dtp_fail("an array table parent must be a table")
@@ -4065,7 +4555,7 @@ module data_toml_parse
         set ri_resolved to []
         set ri_index to 0
         while ri_index is less than length(path)
-            _dtp_parse_charge(1)
+            _dtp_charge_active(1)
             if is_list(ri_current) then
                 if length(ri_current) is 0 then
                     _dtp_fail("an array table parent must be a table")
@@ -4098,7 +4588,7 @@ module data_toml_parse
             set ri_index to ri_index + 1
         end
         while is_list(ri_current) or _dtp_is_array_builder(ri_current)
-            _dtp_parse_charge(1)
+            _dtp_charge_active(1)
             if is_list(ri_current) then
                 if length(ri_current) is 0 then
                     _dtp_fail("an array table parent must be a table")
@@ -4123,7 +4613,7 @@ module data_toml_parse
     end
 
     to _dtp_append_instance_part(current, part)
-        _dtp_parse_charge(1)
+        _dtp_charge_active(1)
         if current is "" then
             give back part
         end
@@ -4162,7 +4652,7 @@ module data_toml_parse
         if kph_byte_len is greater than DTP_MAX_SLOT_TEXT_LENGTH then
             _dtp_fail("TOML key exceeds maximum supported length")
         end
-        _dtp_parse_charge((kph_byte_len + 1) * 2)
+        _dtp_charge_active((kph_byte_len + 1) * 2)
         set kph_first to _dtp_hash_seed
         set kph_second to _dtp_hash_seed
         set kph_index to 0
@@ -4193,7 +4683,7 @@ module data_toml_parse
                 _dtp_fail("TOML key registry exceeds maximum supported collision work")
             end
             set kph_entry to kph_entries[kph_index]
-            _dtp_parse_charge(length(kph_text) + 1)
+            _dtp_charge_active(length(kph_text) + 1)
             if kph_entry[0] is kph_text then
                 if kph_entry[1] is 0 then
                     give back kph_base
@@ -4214,7 +4704,7 @@ module data_toml_parse
 
     to _dtp_prefix_child(parent_id, marker, part)
         _dtp_require_active_call_context()
-        _dtp_parse_charge(1)
+        _dtp_charge_active(1)
         set pc_child_key to parent_id + "|" + marker + "|" + part
         set pc_slot to _dtp_map_slot(pc_child_key)
         set pc_entry to _dtp_map_lookup_slot(_dtp_prefix_ids, pc_slot)
@@ -4233,7 +4723,7 @@ module data_toml_parse
         set pk_parent_id to "root"
         set pk_index to 0
         while pk_index is less than length(path)
-            _dtp_parse_charge(1)
+            _dtp_charge_active(1)
             set pk_key to path[pk_index]
             set pk_handled to no
             if is_list(pk_current) then
@@ -4376,8 +4866,8 @@ module data_toml_parse
                 set et_step_charge to et_step_charge + _dtp_byte_len(et_key)
             end
             set et_work to et_work + et_step_charge
-            _dtp_parse_charge(et_step_charge)
-            _dtp_lookup_work_check(et_work)
+            _dtp_charge_active(et_step_charge)
+            _dtp_lookup_work_check_active(et_work)
             set et_next to nothing
             set et_consumed to yes
             if is_list(et_current) then
@@ -4444,7 +4934,7 @@ module data_toml_parse
         set pr_parent to parent_id
         set pr_index to start_depth
         while pr_index is less than length(path)
-            _dtp_parse_charge(1)
+            _dtp_charge_active(1)
             set pr_key to path[pr_index]
             set pr_part to "k" + _dtp_key_part_hash(pr_key)
             set pr_child_id to _dtp_prefix_child(pr_parent, "r", pr_part)
@@ -4464,7 +4954,7 @@ module data_toml_parse
         set au_slot to _dtp_map_slot(value)
         set au_result to _dtp_map_add_slot_status(items, au_slot, yes)
         if _dtp_active is yes and au_result[0] is no then
-            _dtp_parse_node_charge()
+            _dtp_node_charge_active()
         end
         give back au_result[1]
     end
@@ -4475,7 +4965,7 @@ module data_toml_parse
         set spc_slot to _dtp_map_slot(value)
         set spc_result to _dtp_map_add_slot_status(items, spc_slot, yes)
         if _dtp_active is yes and spc_result[0] is no then
-            _dtp_parse_node_charge()
+            _dtp_node_charge_active()
         end
         give back spc_result
     end
@@ -4510,14 +5000,37 @@ module data_toml_parse
         set dpc_current to container
         set dpc_index to 0
         while dpc_index is less than length(path) - 1
-            if not is_record(dpc_current) or _dtp_is_wrapper(dpc_current) or _dtp_is_array_builder(dpc_current) then
+            if not is_record(dpc_current) then
                 give back no
             end
             set dpc_key to path[dpc_index]
-            if not _dtp_has(dpc_current, dpc_key) then
-                give back no
+            if _dtp_is_builder(dpc_current) then
+                if _dtp_map_lookup(_dtp_builder_map(dpc_current), dpc_key) is nothing then
+                    give back no
+                end
+                set dpc_bnode to _dtp_builder_head(dpc_current)
+                set dpc_bfound to no
+                while dpc_bnode is not nothing
+                    _dtp_charge_active(1)
+                    if dpc_bnode.key is dpc_key then
+                        set dpc_next to dpc_bnode.value
+                        set dpc_bfound to yes
+                        break
+                    end
+                    set dpc_bnode to dpc_bnode.next
+                end
+                if dpc_bfound is no then
+                    _dtp_fail("missing field '" + _dtp_excerpt(dpc_key) + "'")
+                end
+            else
+                if _dtp_is_wrapper(dpc_current) or _dtp_is_array_builder(dpc_current) then
+                    give back no
+                end
+                if not _dtp_has_direct_field(dpc_current, dpc_key) then
+                    give back no
+                end
+                set dpc_next to collections.field(dpc_current, dpc_key)
             end
-            set dpc_next to _dtp_field(dpc_current, dpc_key)
             if is_record(dpc_next) and not _dtp_is_wrapper(dpc_next) and not _dtp_is_array_builder(dpc_next) then
                 set dpc_current to dpc_next
             else
@@ -4698,7 +5211,7 @@ module data_toml_parse
                 set ss_pos to ss_pos + 1
             end
             set _dtp_pos to ss_pos
-            _dtp_parse_charge(ss_work)
+            _dtp_charge_active(ss_work)
             give back nothing
         end
         set ss_running to yes
@@ -4716,7 +5229,7 @@ module data_toml_parse
             end
         end
         set _dtp_pos to ss_pos
-        _dtp_parse_charge(ss_work)
+        _dtp_charge_active(ss_work)
     end
 
     to _dtp_skip_comment()
@@ -4756,7 +5269,7 @@ module data_toml_parse
                 end
             end
             set _dtp_pos to sc_pos
-            _dtp_parse_charge(sc_work)
+            _dtp_charge_active(sc_work)
             give back nothing
         end
         if sc_pos is greater than or equal to 0 then
@@ -4786,7 +5299,7 @@ module data_toml_parse
             end
         end
         set _dtp_pos to sc_pos
-        _dtp_parse_charge(sc_work)
+        _dtp_charge_active(sc_work)
     end
 
     to _dtp_skip_document_space()
@@ -4827,7 +5340,7 @@ module data_toml_parse
                 end
             end
             set _dtp_pos to sd_pos
-            _dtp_parse_charge(sd_work)
+            _dtp_charge_active(sd_work)
             give back nothing
         end
         set sd_running to yes
@@ -4862,7 +5375,7 @@ module data_toml_parse
             end
         end
         set _dtp_pos to sd_pos
-        _dtp_parse_charge(sd_work)
+        _dtp_charge_active(sd_work)
     end
 
     to _dtp_finish_line()
@@ -4881,7 +5394,7 @@ module data_toml_parse
                 set fl_work to fl_work + 1
                 set fl_pos to fl_pos + 1
             end
-            _dtp_parse_charge(fl_work)
+            _dtp_charge_active(fl_work)
             set fl_is_comment to no
             if fl_pos is greater than or equal to 0 and fl_pos is less than fl_total then
                 if fl_bytes[fl_pos] is 35 then
@@ -4927,7 +5440,7 @@ module data_toml_parse
                 break
             end
         end
-        _dtp_parse_charge(fl_work)
+        _dtp_charge_active(fl_work)
         set fl_is_comment to no
         if fl_pos is greater than or equal to 0 then
             if fl_pos is less than fl_total then
@@ -5074,7 +5587,7 @@ module data_toml_parse
                     end
                     set bsa_text to text.slice(_dtp_source, bsa_start, bsa_pos - bsa_start)
                     set _dtp_pos to bsa_pos + 1
-                    _dtp_parse_charge(bsa_work)
+                    _dtp_charge_active(bsa_work)
                     give back bsa_text
                 end
                 if bsa_byte is 92 then
@@ -5094,7 +5607,7 @@ module data_toml_parse
                     set bsa_pos to bsa_pos + 1
                 end
             end
-            _dtp_parse_charge(bsa_work)
+            _dtp_charge_active(bsa_work)
             if bsa_escape is no then
                 set _dtp_pos to bsa_pos
                 _dtp_fail("unterminated basic string")
@@ -5144,7 +5657,7 @@ module data_toml_parse
             end
         end
         set _dtp_pos to bs_pos
-        _dtp_parse_charge(bs_work)
+        _dtp_charge_active(bs_work)
         give back text.join(bs_parts, "")
     end
 
@@ -5184,44 +5697,125 @@ module data_toml_parse
             end
         end
         set _dtp_pos to ls_pos
-        _dtp_parse_charge(ls_work)
+        _dtp_charge_active(ls_work)
         give back text.join(ls_parts, "")
     end
 
     to _dtp_try_line_continuation()
         _dtp_require_active_call_context()
+        if _dtp_ascii_source is yes then
+            // Fast byte-index path for the common ASCII case: continuation
+            // whitespace runs can span hundreds of kilobytes and must be
+            // charged without per-character text slicing.
+            set lc_bytes to _dtp_source_bytes
+            set lc_total to _dtp_total
+            set lc_look to _dtp_pos
+            set lc_work to 0
+            while lc_look is less than lc_total
+                set lc_byte to lc_bytes[lc_look]
+                if lc_byte is 32 or lc_byte is 9 then
+                    set lc_look to lc_look + 1
+                    set lc_work to lc_work + 1
+                else
+                    break
+                end
+            end
+            if lc_look is greater than or equal to lc_total then
+                _dtp_charge_active(lc_work)
+                give back no
+            end
+            set lc_byte to lc_bytes[lc_look]
+            if lc_byte is not 10 and lc_byte is not 13 then
+                _dtp_charge_active(lc_work)
+                give back no
+            end
+            if lc_byte is 13 then
+                if lc_look + 1 is greater than or equal to lc_total or lc_bytes[lc_look + 1] is not 10 then
+                    set _dtp_pos to lc_look + 1
+                    _dtp_charge_active(lc_work)
+                    _dtp_fail("a carriage return must be followed by a line feed")
+                end
+                set lc_look to lc_look + 2
+                set lc_work to lc_work + 2
+            else
+                set lc_look to lc_look + 1
+                set lc_work to lc_work + 1
+            end
+            set lc_running to yes
+            while lc_running is yes and lc_look is less than lc_total
+                set lc_byte to lc_bytes[lc_look]
+                if lc_byte is 32 or lc_byte is 9 or lc_byte is 10 then
+                    set lc_look to lc_look + 1
+                    set lc_work to lc_work + 1
+                else if lc_byte is 13 then
+                    if lc_look + 1 is greater than or equal to lc_total or lc_bytes[lc_look + 1] is not 10 then
+                        set _dtp_pos to lc_look + 1
+                        _dtp_charge_active(lc_work)
+                        _dtp_fail("a carriage return must be followed by a line feed")
+                    end
+                    set lc_look to lc_look + 2
+                    set lc_work to lc_work + 2
+                else
+                    set lc_running to no
+                end
+            end
+            set _dtp_pos to lc_look
+            _dtp_charge_active(lc_work)
+            give back yes
+        end
+        // Non-ASCII source path: work directly against character indexes
+        // instead of paying _dtp_peek/_dtp_advance calls per skipped byte.
+        set lc_source to _dtp_source
+        set lc_total to _dtp_total
         set lc_look to _dtp_pos
-        while lc_look is less than _dtp_total
-            set lc_character to _dtp_char_at(lc_look)
+        set lc_work to 0
+        while lc_look is less than lc_total
+            set lc_character to text.slice(lc_source, lc_look, 1)
             if lc_character is " " or lc_character is "\t" then
                 set lc_look to lc_look + 1
+                set lc_work to lc_work + 1
             else
                 break
             end
         end
-        if lc_look is greater than or equal to _dtp_total then
+        if lc_look is greater than or equal to lc_total then
+            _dtp_charge_active(lc_work)
             give back no
         end
-        set lc_character to _dtp_char_at(lc_look)
+        set lc_character to text.slice(lc_source, lc_look, 1)
         if lc_character is not "\n" and lc_character is not "\r" then
+            _dtp_charge_active(lc_work)
             give back no
         end
         set _dtp_pos to lc_look
+        set lc_before_newline to _dtp_pos
         _dtp_consume_newline()
+        set lc_work to lc_work + (_dtp_pos - lc_before_newline)
+        set lc_look to _dtp_pos
         set lc_running to yes
         while lc_running is yes
-            set lc_character to _dtp_peek()
-            if lc_character is " " or lc_character is "\t" or lc_character is "\n" then
-                _dtp_advance(1)
-            else if lc_character is "\r" then
-                if _dtp_peek_at(1) is not "\n" then
-                    _dtp_fail("a carriage return must be followed by a line feed")
-                end
-                _dtp_advance(2)
-            else
+            if lc_look is greater than or equal to lc_total then
                 set lc_running to no
+            else
+                set lc_character to text.slice(lc_source, lc_look, 1)
+                if lc_character is " " or lc_character is "\t" or lc_character is "\n" then
+                    set lc_look to lc_look + 1
+                    set lc_work to lc_work + 1
+                else if lc_character is "\r" then
+                    if lc_look + 1 is greater than or equal to lc_total or text.slice(lc_source, lc_look + 1, 1) is not "\n" then
+                        set _dtp_pos to lc_look
+                        _dtp_charge_active(lc_work)
+                        _dtp_fail("a carriage return must be followed by a line feed")
+                    end
+                    set lc_look to lc_look + 2
+                    set lc_work to lc_work + 2
+                else
+                    set lc_running to no
+                end
             end
         end
+        set _dtp_pos to lc_look
+        _dtp_charge_active(lc_work)
         give back yes
     end
 
@@ -5321,7 +5915,7 @@ module data_toml_parse
                 _dtp_advance(1)
             end
         end
-        _dtp_parse_charge(mb_work)
+        _dtp_charge_active(mb_work)
         give back text.join(mb_parts, "")
     end
 
@@ -5411,7 +6005,7 @@ module data_toml_parse
                 _dtp_advance(1)
             end
         end
-        _dtp_parse_charge(ml_work)
+        _dtp_charge_active(ml_work)
         give back text.join(ml_parts, "")
     end
 
@@ -5496,7 +6090,7 @@ module data_toml_parse
         set kp_path to []
         set kp_running to yes
         while kp_running is yes
-            _dtp_parse_charge(1)
+            _dtp_charge_active(1)
             _dtp_skip_spaces()
             set kp_key to _dtp_parse_key()
             append("kp_path", kp_key)
@@ -6397,11 +6991,39 @@ module data_toml_parse
     end
 
     to _dtp_materialize_items(prefix, item_head, item_count)
+        _dtp_require_active_call_context()
+        _dtp_require_parse_phase()
+        if not is_number(item_count) or not _dtp_is_index(item_count) or item_count is greater than DTP_MAX_TRAVERSAL_NODES then
+            _dtp_fail("invalid internal TOML state")
+        end
+        if prefix is not nothing and not is_list(prefix) then
+            _dtp_fail("invalid internal TOML state")
+        end
+        set mi_prefix_len to 0
+        if prefix is not nothing then
+            set mi_prefix_len to length(prefix)
+        end
+        if mi_prefix_len is greater than item_count then
+            _dtp_fail("invalid internal TOML state")
+        end
+        set mi_linked_count to item_count - mi_prefix_len
         set mi_reversed to []
         set mi_node to item_head
-        while mi_node is not nothing
-            append("mi_reversed", mi_node.value)
-            set mi_node to mi_node.next
+        set mi_steps to 0
+        while mi_steps < mi_linked_count
+            if not is_record(mi_node) then
+                _dtp_fail("invalid internal TOML state")
+            end
+            set mi_keys to keys(mi_node)
+            if length(mi_keys) is not 2 or not contains(mi_keys, "value") or not contains(mi_keys, "next") then
+                _dtp_fail("invalid internal TOML state")
+            end
+            append("mi_reversed", collections.field(mi_node, "value"))
+            set mi_node to collections.field(mi_node, "next")
+            set mi_steps to mi_steps + 1
+        end
+        if mi_node is not nothing then
+            _dtp_fail("invalid internal TOML state")
         end
         set mi_items to []
         if prefix is not nothing then
@@ -6449,7 +7071,7 @@ module data_toml_parse
             if fa_character is "[" or fa_character is "{" then
                 give back _dtp_flat_result(no, nothing, fa_items, fa_start_nodes, fa_start_work)
             end
-            _dtp_parse_charge(1)
+            _dtp_charge_active(1)
             set fa_value to nothing
             if fa_character is "\"" then
                 if _dtp_starts_with_text("\"\"\"") then
@@ -6478,7 +7100,7 @@ module data_toml_parse
                     set fa_value to _dtp_parse_scalar_token(fa_token)
                 end
             end
-            _dtp_parse_node_charge()
+            _dtp_node_charge_active()
             append("fa_items", fa_value)
             _dtp_skip_collection_space()
             if _dtp_at_end() then
@@ -6517,7 +7139,7 @@ module data_toml_parse
             // and paid for, so the general parser adopts it without reparsing.
             set _dtp_parse_nodes to fa_base_nodes + fa_try.nodes
             set _dtp_parse_work to fa_base_work + fa_try.work
-            _dtp_parse_budget_check()
+            _dtp_budget_check_active()
             if fa_try.ok is yes then
                 give back fa_try.value
             end
@@ -6562,7 +7184,7 @@ module data_toml_parse
         set vp_done to no
         set vp_mode to "value"
         while vp_done is no
-            _dtp_parse_charge(1)
+            _dtp_charge_active(1)
             set vp_has_value to no
             set vp_value to nothing
             set vp_has_parent to no
@@ -6738,7 +7360,7 @@ module data_toml_parse
                     set vp_top to vp_top_result.value
                     set vp_stack to vp_top_result.stack
                     if vp_top.kind is "array" then
-                        _dtp_parse_node_charge()
+                        _dtp_node_charge_active()
                         set vp_top.item_head to {value: vp_value, next: vp_top.item_head}
                         set vp_top.item_count to vp_top.item_count + 1
                         set vp_stack to _dtp_stack_replace_top(vp_stack, vp_top)
@@ -7222,6 +7844,10 @@ module data_toml_parse
             append("qs_parts", qs_piece)
             set qs_index to qs_index + 1
         end
+        set qs_size to qs_size + 1
+        if qs_size is greater than budget then
+            _dtp_fail("TOML output exceeds maximum supported size")
+        end
         append("qs_parts", "\"")
         give back text.join(qs_parts, "")
     end
@@ -7426,7 +8052,8 @@ module data_toml_parse
             if not _dtp_valid_integer_raw(raw) or not _dtp_integer_raw_in_range(raw) then
                 _dtp_fail("invalid internal integer value")
             end
-            set iw_exact_text to might fail _dtp_integer_exact_text(raw)
+            set iw_exact to _dtp_exact_integer_validated(raw)
+            set iw_exact_text to _dtp_decimal_to_text_bounded(iw_exact)
             if iw_exact_text is nothing then
                 _dtp_fail("invalid internal integer value")
             end
@@ -7709,7 +8336,7 @@ module data_toml_parse
         give back work
     end
 
-    to _dtp_validate_public_typed_known(typed_value, work, count)
+    to _dtp_public_typed_work_known(typed_value, work, count)
         set pvt_parts to _dtp_public_typed_parts(typed_value)
         if pvt_parts is nothing then
             _dtp_fail("invalid internal TOML wrapper")
@@ -7726,6 +8353,12 @@ module data_toml_parse
         if work is greater than DTP_MAX_VALIDATION_WORK then
             _dtp_fail("TOML validation exceeds maximum supported work")
         end
+        give back [work, pvt_parts]
+    end
+
+    to _dtp_validate_public_typed_known(typed_value, work, count)
+        set pvt_result to _dtp_public_typed_work_known(typed_value, work, count)
+        set work to pvt_result[0]
         _dtp_format_public_typed_value(typed_value)
         give back work
     end
@@ -7735,6 +8368,7 @@ module data_toml_parse
         set vw_stack to collections.push_right(collections.deque([]), [value, nothing, 0, nothing, 1, vw_root_mirror])
         set vw_nodes to 0
         set vw_work to 0
+        set vw_typed_seen to []
         set vw_cycle_budget to DTP_MAX_CYCLE_CHECK_WORK
         while length(vw_stack) is greater than 0
             set vw_popped to collections.pop_right(vw_stack)
@@ -7777,7 +8411,32 @@ module data_toml_parse
                 set vw_cycle_budget to vw_cycle_budget - vw_cycle_result[1]
             end
             if vw_is_typed is yes then
-                set vw_work to _dtp_validate_public_typed_known(vw_value, vw_work, vw_mult)
+                set vw_typed_result to _dtp_public_typed_work_known(vw_value, vw_work, vw_mult)
+                set vw_work to vw_typed_result[0]
+                set vw_typed_parts to vw_typed_result[1]
+                // Shared public typed objects in a DAG still charge validation
+                // work per occurrence, but an identical already-validated
+                // scalar spelling does not need repeated full raw rescanning.
+                set vw_typed_known to no
+                if is_text(vw_typed_parts.kind) and is_text(vw_typed_parts.raw) then
+                    set vw_typed_value_type to type_of(vw_typed_parts.value)
+                    for each vw_seen in vw_typed_seen
+                        if type_of(vw_seen.value) is vw_typed_value_type then
+                            if vw_seen.kind is vw_typed_parts.kind then
+                                if vw_seen.raw is vw_typed_parts.raw then
+                                    if vw_seen.value is vw_typed_parts.value then
+                                        set vw_typed_known to yes
+                                        break
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+                if vw_typed_known is no then
+                    _dtp_format_public_typed_value(vw_value)
+                    append("vw_typed_seen", {kind: vw_typed_parts.kind, value: vw_typed_parts.value, raw: vw_typed_parts.raw})
+                end
             end
             if vw_is_list is yes then
                 if vw_depth is greater than DTP_MAX_DEPTH then
@@ -7974,7 +8633,21 @@ module data_toml_parse
     end
 
     to _dtp_lookup(table, path, fallback, exact)
-        _dtp_ensure_runtime_ready()
+        set tg_permit to nothing
+        try
+            set tg_permit to uuid.generate()
+        catch problem
+            set tg_permit to nothing
+        end
+        if not is_text(tg_permit) then
+            _dtp_capability_fail()
+        end
+        set _dtp_init_permit to tg_permit
+        try
+            _dtp_ensure_runtime_ready(tg_permit)
+        finally
+            set _dtp_init_permit to nothing
+        end
         set tg_frame to _dtp_begin_call(_dtp_capability_secret)
         set tg_result to fallback
         try
@@ -8172,7 +8845,21 @@ module data_toml_parse
     end
 
     to toml_table_keys(table, path)
-        _dtp_ensure_runtime_ready()
+        set tk_permit to nothing
+        try
+            set tk_permit to uuid.generate()
+        catch problem
+            set tk_permit to nothing
+        end
+        if not is_text(tk_permit) then
+            _dtp_capability_fail()
+        end
+        set _dtp_init_permit to tk_permit
+        try
+            _dtp_ensure_runtime_ready(tk_permit)
+        finally
+            set _dtp_init_permit to nothing
+        end
         set tk_frame to _dtp_begin_call(_dtp_capability_secret)
         set tk_result to []
         try
@@ -8360,7 +9047,7 @@ module data_toml_parse
                     set fz_array_node to collections.field(fz_value, "tail")
                     set fz_array_index to 0
                     while fz_array_index < fz_array_count
-                        _dtp_parse_charge(1)
+                        _dtp_charge_active(1)
                         if fz_array_node is nothing then
                             _dtp_fail("invalid internal TOML array")
                         end
@@ -8472,7 +9159,7 @@ module data_toml_parse
         if not _dtp_frame_valid(frame) then
             _dtp_capability_fail()
         end
-        _dtp_reset_state()
+        _dtp_reset_state_active()
         if not is_text(source) then
             _dtp_fail("parse_toml expects text")
         end
@@ -8531,7 +9218,7 @@ module data_toml_parse
         set _dtp_active to yes
         set pt_flat_fast to _dtp_try_parse_simple_flat()
         if pt_flat_fast is not nothing then
-            _dtp_reset_state()
+            _dtp_reset_state_active()
             give back pt_flat_fast[0]
         end
         set pt_root to _dtp_new_builder()
@@ -8550,7 +9237,7 @@ module data_toml_parse
         set pt_array_tables to _dtp_new_set()
         set pt_running to yes
         while pt_running is yes
-            _dtp_parse_charge(1)
+            _dtp_charge_active(1)
             _dtp_skip_document_space()
             if _dtp_at_end() then
                 set pt_running to no
@@ -8637,7 +9324,7 @@ module data_toml_parse
                     if pt_fast_entry is not nothing then
                         set pt_fast_key to pt_fast_entry[0]
                         set pt_fast_value to pt_fast_entry[1]
-                        _dtp_parse_charge(1)
+                        _dtp_charge_active(1)
                         set pt_fast_key_id to _dtp_prefix_child("root", "r", "k" + _dtp_key_part_hash(pt_fast_key))
                         set pt_root to _dtp_builder_put_new(pt_root, pt_fast_key, pt_fast_value)
                         set pt_seen_keys to _dtp_add_unique(pt_seen_keys, pt_fast_key_id)
@@ -8791,12 +9478,26 @@ module data_toml_parse
             end
         end
         set pt_final to _dtp_finalize(pt_root)
-        _dtp_reset_state()
+        _dtp_reset_state_active()
         give back pt_final
     end
 
     to parse_toml(source)
-        _dtp_ensure_runtime_ready()
+        set pt_permit to nothing
+        try
+            set pt_permit to uuid.generate()
+        catch problem
+            set pt_permit to nothing
+        end
+        if not is_text(pt_permit) then
+            _dtp_capability_fail()
+        end
+        set _dtp_init_permit to pt_permit
+        try
+            _dtp_ensure_runtime_ready(pt_permit)
+        finally
+            set _dtp_init_permit to nothing
+        end
         set pt_frame to _dtp_begin_call(_dtp_capability_secret)
         set pt_result to nothing
         try
@@ -8805,9 +9506,9 @@ module data_toml_parse
             set _dtp_cycle_budget_active to yes
             set pt_snapshot to _dtp_snapshot_state(_dtp_capability_secret, pt_frame)
             try
-                _dtp_reset_state()
+                _dtp_reset_state_active()
                 set pt_result to _dtp_parse_impl(source, pt_frame)
-                _dtp_reset_state()
+                _dtp_reset_state_active()
             finally
                 _dtp_restore_state(pt_snapshot, _dtp_capability_secret, pt_frame)
             end
@@ -9247,11 +9948,14 @@ module data_toml_parse
         end
     end
 
-    to _dtp_fast_flat_wrapper_piece(wrapper)
+    to _dtp_fast_flat_wrapper_piece(wrapper, work_so_far)
         _dtp_require_active_call_context()
         // Validate and format one typed leaf in a flat scalar table. Internal
         // authenticated wrappers never leave parse_toml; public typed value
         // records are validated structurally and by range consistency.
+        // Charge the raw-work budget before performing validation/formatting
+        // so hostile wide tables reject without paying repeated expensive
+        // per-entry work first.
         if _dtp_is_public_typed_value(wrapper) then
             set ffw_pub_parts to _dtp_public_typed_parts(wrapper)
             set ffw_pub_raw to ffw_pub_parts.raw
@@ -9262,6 +9966,9 @@ module data_toml_parse
                     _dtp_fail("invalid internal TOML wrapper")
                 end
                 set ffw_pub_work to ffw_pub_bytes * 16
+            end
+            if work_so_far + ffw_pub_work is greater than DTP_MAX_VALIDATION_WORK then
+                _dtp_fail("TOML validation exceeds maximum supported work")
             end
             give back [_dtp_format_public_typed_value(wrapper), ffw_pub_work]
         end
@@ -9290,6 +9997,9 @@ module data_toml_parse
             set ffw_work_add to ffw_raw_bytes * 16
         else
             set ffw_work_add to 0
+        end
+        if work_so_far + ffw_work_add is greater than DTP_MAX_VALIDATION_WORK then
+            _dtp_fail("TOML validation exceeds maximum supported work")
         end
         if ffw_kind is "integer" and is_text(ffw_raw) then
             if _dtp_fast_integer_raw_ok(ffw_raw) and _dtp_wrapper_integer_value_matches(ffw_raw, ffw_value) then
@@ -9354,7 +10064,7 @@ module data_toml_parse
             end
             set ftf_piece to nothing
             if ftf_is_accounted_wrapper is yes then
-                set ftf_fast_wrap to _dtp_fast_flat_wrapper_piece(ftf_value)
+                set ftf_fast_wrap to _dtp_fast_flat_wrapper_piece(ftf_value, ftf_work)
                 set ftf_piece to ftf_fast_wrap[0]
                 set ftf_work to ftf_work + ftf_fast_wrap[1]
                 if ftf_work is greater than DTP_MAX_VALIDATION_WORK then
@@ -9383,7 +10093,7 @@ module data_toml_parse
 
     to _dtp_stringify_impl(value)
         _dtp_require_active_call_context()
-        _dtp_reset_state()
+        _dtp_reset_state_active()
         if not is_record(value) then
             _dtp_fail("toml_stringify expects a table record")
         end
@@ -9395,22 +10105,36 @@ module data_toml_parse
         _dtp_reject_public_internal(value)
         set ts_flat to _dtp_try_stringify_flat_table(value)
         if ts_flat is not nothing then
-            _dtp_reset_state()
+            _dtp_reset_state_active()
             give back ts_flat
         end
-        _dtp_reset_state()
+        _dtp_reset_state_active()
         _dtp_validate_wrapper_tree(value)
         _dtp_emit_table(value, [])
         set ts_result to text.join(_dtp_out_lines, "\n")
         if _dtp_byte_len(ts_result) is greater than DTP_MAX_SOURCE_LENGTH then
             _dtp_fail("TOML output exceeds maximum supported size")
         end
-        _dtp_reset_state()
+        _dtp_reset_state_active()
         give back ts_result
     end
 
     to toml_stringify(value)
-        _dtp_ensure_runtime_ready()
+        set ts_permit to nothing
+        try
+            set ts_permit to uuid.generate()
+        catch problem
+            set ts_permit to nothing
+        end
+        if not is_text(ts_permit) then
+            _dtp_capability_fail()
+        end
+        set _dtp_init_permit to ts_permit
+        try
+            _dtp_ensure_runtime_ready(ts_permit)
+        finally
+            set _dtp_init_permit to nothing
+        end
         set ts_frame to _dtp_begin_call(_dtp_capability_secret)
         set ts_final to ""
         try
@@ -9419,9 +10143,9 @@ module data_toml_parse
             set _dtp_cycle_budget_active to yes
             set ts_snapshot to _dtp_snapshot_state(_dtp_capability_secret, ts_frame)
             try
-                _dtp_reset_state()
+                _dtp_reset_state_active()
                 set ts_final to _dtp_stringify_impl(value)
-                _dtp_reset_state()
+                _dtp_reset_state_active()
             finally
                 _dtp_restore_state(ts_snapshot, _dtp_capability_secret, ts_frame)
             end
@@ -9433,5 +10157,5 @@ module data_toml_parse
         give back ts_final
     end
 
-    export _dtp_char_at, _dtp_location, _dtp_reset_state, _dtp_decimal_to_text_bounded, _dtp_is_finite_number, _dtp_state_number_ok, _dtp_state_bool_ok, _dtp_utf8_len_bounded, _dtp_fail, _dtp_capability_fail, _dtp_require_active_call_context, _dtp_copy_state_value, _dtp_parse_budget_check, _dtp_parse_charge, _dtp_lookup_work_check, _dtp_parse_node_charge, _dtp_empty_record, _dtp_byte_len, _dtp_utf8_len, _dtp_excerpt, _dtp_hex_to_bytes, _dtp_byte_xor, _dtp_valid_byte_list, _dtp_hmac_sha256_hex, _dtp_const_eq_text, _dtp_derive_hash_salts, _dtp_capability_valid, _dtp_frame_valid, _dtp_require_active_call, _dtp_snapshot_state, _dtp_end_call, _dtp_busy_fail, _dtp_begin_call, _dtp_hmac_secret_hex, _dtp_ensure_secret, _dtp_const_eq_builder_tag, _dtp_hash_text, _dtp_map_slot, _dtp_map_entry_missing, _dtp_map_lookup_slot, _dtp_map_put_slot_status, _dtp_map_add_slot_status, _dtp_map_put_slot, _dtp_map_lookup, _dtp_map_put, _dtp_require_parse_phase, _dtp_new_builder, _dtp_is_array_builder, _dtp_new_array_builder, _dtp_array_builder_count, _dtp_array_builder_last, _dtp_array_builder_append, _dtp_builder_shape_valid, _dtp_is_builder, _dtp_builder_head, _dtp_builder_map, _dtp_builder_with, _dtp_builder_names, _dtp_builder_names_values, _dtp_builder_values, _dtp_is_digit, _dtp_is_hex_char, _dtp_is_bare_char, _dtp_is_forbidden_control, _dtp_strip_leading_zeros, _dtp_has_legacy_nil_marker, _dtp_public_typed_record, _dtp_public_typed_parts, _dtp_public_special_float, _dtp_is_public_typed_value, _dtp_is_public_special_float, _dtp_wrapper_value_text, _dtp_wrapper_digest, _dtp_wrapper_register, _dtp_wrapper_tag_value, _dtp_wrap, _dtp_is_wrapper, _dtp_wrapper_shape_valid, _dtp_reserved_key_message, _dtp_reject_reserved_record_keys, _dtp_reject_public_internal, _dtp_has_direct_field, _dtp_has_builder_marker, _dtp_has, _dtp_field, _dtp_list_set, _dtp_composite_equal_bounded, _dtp_snapshot_nested_valid, _dtp_snapshot_shape_valid, _dtp_restore_state, _dtp_composite_weight_bounded, _dtp_mirror_weight, _dtp_tree_weight_mirror, _dtp_cycle_check_weighted, _dtp_cycle_check_and_weight, _dtp_value_in_ancestors_bounded, _dtp_value_in_ancestors, _dtp_cycle_budget_reset, _dtp_cycle_check_traversal_weighted, _dtp_cycle_check_traversal, _dtp_value_in_ancestors_traversal, _dtp_extend_ancestors, _dtp_descend_ancestors, _dtp_all_digits, _dtp_integer_canonical, _dtp_exact_integer, _dtp_decimal_digits_exceed, _dtp_integer_exact_text, _dtp_integer_text_safe, _dtp_safe_integer, _dtp_reject_reserved_key, _dtp_record_set, _dtp_builder_put_new, _dtp_tail, _dtp_join_paths, _dtp_is_index, _dtp_is_digit_text, _dtp_to_index, _dtp_array_builder_get, _dtp_array_builder_set, _dtp_index_text_value, _dtp_empty_for, _dtp_path_state_found, _dtp_path_state_missing, _dtp_path_state_invalid, _dtp_get_path_state, _dtp_get_path_mode, _dtp_get_path, _dtp_get_path_any, _dtp_prefix, _dtp_path_hits_array_text, _dtp_put_child, _dtp_set_path, _dtp_set_has, _dtp_get_header_parent, _dtp_append_instance_part, _dtp_prefix_reserve, _dtp_key_part_hash, _dtp_prefix_child, _dtp_prefix_keys, _dtp_table_instance_key, _dtp_ensure_table, _dtp_prefix_ids_records, _dtp_new_set, _dtp_add_unique, _dtp_set_put_checked, _dtp_path_in_namespaces, _dtp_prefix_keys_in_namespace, _dtp_dotted_prefix_conflict, _dtp_paths_equal, _dtp_common_prefix_length, _dtp_char_sizes_from_text, _dtp_char_size_at, _dtp_peek, _dtp_peek_at, _dtp_advance, _dtp_at_end, _dtp_starts_with_text, _dtp_consume_newline, _dtp_skip_spaces, _dtp_skip_comment, _dtp_skip_document_space, _dtp_finish_line, _dtp_read_hex, _dtp_unicode_text, _dtp_parse_escape, _dtp_parse_basic_string, _dtp_parse_literal_string, _dtp_try_line_continuation, _dtp_parse_multiline_basic, _dtp_parse_multiline_literal, _dtp_check_key_size, _dtp_parse_key, _dtp_parse_key_path, _dtp_valid_underscores, _dtp_based_bits, _dtp_integer_out_of_range, _dtp_parse_based_integer, _dtp_valid_float, _dtp_is_leap_year, _dtp_days_in_month, _dtp_valid_date, _dtp_valid_time_with_offset, _dtp_valid_time, _dtp_valid_offset, _dtp_valid_datetime, _dtp_parse_number, _dtp_try_ascii_small_integer, _dtp_try_fast_decimal_integer, _dtp_parse_scalar_token, _dtp_skip_collection_space, _dtp_is_date_prefix, _dtp_scan_bare_token, _dtp_drop_last, _dtp_set_last, _dtp_stack_top, _dtp_stack_replace_top, _dtp_materialize_items, _dtp_flat_result, _dtp_try_flat_array, _dtp_parse_value, _dtp_parse_array_table_header, _dtp_parse_table_header, _dtp_finalize_ready, _dtp_try_fast_top_level_assignment, _dtp_try_parse_simple_flat, _dtp_is_table_array, _dtp_hex4, _dtp_quote_string, _dtp_digits_in_base, _dtp_valid_integer_raw, _dtp_integer_raw_in_range, _dtp_valid_float_raw, _dtp_valid_special_float_raw, _dtp_float_raw_overflows, _dtp_exact_integer_number, _dtp_format_integer, _dtp_format_float, _dtp_expected_special_float, _dtp_fast_integer_raw_ok, _dtp_wrapper_integer_value_matches, _dtp_format_typed_fields, _dtp_format_wrapper, _dtp_format_public_typed_value, _dtp_untag, _dtp_validate_wrapper_known, _dtp_validate_public_typed_known, _dtp_validate_wrapper_tree, _dtp_split_path_text, _dtp_lookup_impl, _dtp_lookup, _dtp_format_key, _dtp_format_path, _dtp_format_decimal_expanded, toml_get, toml_get_exact, toml_table_keys, _dtp_format_decimal_text, _dtp_format_number, _dtp_public_from_wrapper, _dtp_finalize, _dtp_parse_impl, parse_toml, _dtp_build_remaining, _dtp_out_remaining, _dtp_add_fragment, _dtp_out_append, _dtp_format_wrapper_validated, _dtp_format_scalar_leaf, _dtp_format_leaf_list, _dtp_format_value, _dtp_emit_table, _dtp_fast_flat_wrapper_piece, _dtp_try_stringify_flat_table, _dtp_stringify_impl, toml_stringify
+    export _dtp_char_at, _dtp_location, _dtp_reset_state, _dtp_decimal_to_text_bounded, _dtp_is_finite_number, _dtp_state_number_ok, _dtp_state_bool_ok, _dtp_utf8_len_bounded, _dtp_fail, _dtp_capability_fail, _dtp_require_active_call_context, _dtp_copy_state_value, _dtp_parse_budget_check, _dtp_parse_charge, _dtp_lookup_work_check, _dtp_parse_node_charge, _dtp_empty_record, _dtp_byte_len, _dtp_utf8_len, _dtp_excerpt, _dtp_hex_to_bytes, _dtp_byte_xor, _dtp_valid_byte_list, _dtp_hmac_sha256_hex, _dtp_const_eq_text, _dtp_derive_hash_salts, _dtp_capability_valid, _dtp_frame_valid, _dtp_require_active_call, _dtp_snapshot_state, _dtp_end_call, _dtp_busy_fail, _dtp_begin_call, _dtp_hmac_secret_hex, _dtp_mint_bootstrap_capability, _dtp_clear_secret_state, _dtp_derive_secret_component, _dtp_ensure_runtime_ready, _dtp_ensure_secret, _dtp_const_eq_builder_tag, _dtp_hash_text, _dtp_map_slot, _dtp_map_entry_missing, _dtp_map_lookup_slot, _dtp_map_put_slot_status, _dtp_map_add_slot_status, _dtp_map_put_slot, _dtp_map_lookup, _dtp_map_put, _dtp_require_parse_phase, _dtp_new_builder, _dtp_is_array_builder, _dtp_new_array_builder, _dtp_array_builder_count, _dtp_array_builder_last, _dtp_array_builder_append, _dtp_builder_shape_valid, _dtp_is_builder, _dtp_builder_head, _dtp_builder_map, _dtp_builder_with, _dtp_builder_names, _dtp_builder_names_values, _dtp_builder_values, _dtp_is_digit, _dtp_is_hex_char, _dtp_is_bare_char, _dtp_is_forbidden_control, _dtp_strip_leading_zeros, _dtp_has_legacy_nil_marker, _dtp_public_typed_record, _dtp_public_typed_parts, _dtp_public_special_float, _dtp_is_public_typed_value, _dtp_is_public_special_float, _dtp_wrapper_value_text, _dtp_wrapper_digest, _dtp_wrapper_register, _dtp_wrapper_tag_value, _dtp_wrap, _dtp_is_wrapper, _dtp_wrapper_shape_valid, _dtp_reserved_key_message, _dtp_reject_reserved_record_keys, _dtp_reject_public_internal, _dtp_has_direct_field, _dtp_has_builder_marker, _dtp_has, _dtp_field, _dtp_list_set, _dtp_composite_equal_bounded, _dtp_snapshot_nested_valid, _dtp_snapshot_shape_valid, _dtp_restore_state, _dtp_composite_weight_bounded, _dtp_mirror_weight, _dtp_tree_weight_mirror, _dtp_cycle_check_weighted, _dtp_cycle_check_and_weight, _dtp_value_in_ancestors_bounded, _dtp_value_in_ancestors, _dtp_cycle_budget_reset, _dtp_cycle_check_traversal_weighted, _dtp_cycle_check_traversal, _dtp_value_in_ancestors_traversal, _dtp_extend_ancestors, _dtp_descend_ancestors, _dtp_all_digits, _dtp_integer_canonical, _dtp_exact_integer, _dtp_decimal_digits_exceed, _dtp_integer_exact_text, _dtp_integer_text_safe, _dtp_safe_integer, _dtp_reject_reserved_key, _dtp_record_set, _dtp_builder_put_new, _dtp_tail, _dtp_join_paths, _dtp_is_index, _dtp_is_digit_text, _dtp_to_index, _dtp_array_builder_get, _dtp_array_builder_set, _dtp_index_text_value, _dtp_empty_for, _dtp_path_state_found, _dtp_path_state_missing, _dtp_path_state_invalid, _dtp_get_path_state, _dtp_get_path_mode, _dtp_get_path, _dtp_get_path_any, _dtp_prefix, _dtp_path_hits_array_text, _dtp_put_child, _dtp_set_path, _dtp_set_has, _dtp_get_header_parent, _dtp_append_instance_part, _dtp_prefix_reserve, _dtp_key_part_hash, _dtp_prefix_child, _dtp_prefix_keys, _dtp_table_instance_key, _dtp_ensure_table, _dtp_prefix_ids_records, _dtp_new_set, _dtp_add_unique, _dtp_set_put_checked, _dtp_path_in_namespaces, _dtp_prefix_keys_in_namespace, _dtp_dotted_prefix_conflict, _dtp_paths_equal, _dtp_common_prefix_length, _dtp_char_sizes_from_text, _dtp_char_size_at, _dtp_peek, _dtp_peek_at, _dtp_advance, _dtp_at_end, _dtp_starts_with_text, _dtp_consume_newline, _dtp_skip_spaces, _dtp_skip_comment, _dtp_skip_document_space, _dtp_finish_line, _dtp_read_hex, _dtp_unicode_text, _dtp_parse_escape, _dtp_parse_basic_string, _dtp_parse_literal_string, _dtp_try_line_continuation, _dtp_parse_multiline_basic, _dtp_parse_multiline_literal, _dtp_check_key_size, _dtp_parse_key, _dtp_parse_key_path, _dtp_valid_underscores, _dtp_based_bits, _dtp_integer_out_of_range, _dtp_parse_based_integer, _dtp_valid_float, _dtp_is_leap_year, _dtp_days_in_month, _dtp_valid_date, _dtp_valid_time_with_offset, _dtp_valid_time, _dtp_valid_offset, _dtp_valid_datetime, _dtp_parse_number, _dtp_try_ascii_small_integer, _dtp_try_fast_decimal_integer, _dtp_parse_scalar_token, _dtp_skip_collection_space, _dtp_is_date_prefix, _dtp_scan_bare_token, _dtp_drop_last, _dtp_set_last, _dtp_stack_top, _dtp_stack_replace_top, _dtp_materialize_items, _dtp_flat_result, _dtp_try_flat_array, _dtp_parse_value, _dtp_parse_array_table_header, _dtp_parse_table_header, _dtp_finalize_ready, _dtp_try_fast_top_level_assignment, _dtp_try_parse_simple_flat, _dtp_is_table_array, _dtp_hex4, _dtp_quote_string, _dtp_digits_in_base, _dtp_valid_integer_raw, _dtp_integer_raw_in_range, _dtp_valid_float_raw, _dtp_valid_special_float_raw, _dtp_float_raw_overflows, _dtp_exact_integer_number, _dtp_format_integer, _dtp_format_float, _dtp_expected_special_float, _dtp_fast_integer_raw_ok, _dtp_wrapper_integer_value_matches, _dtp_format_typed_fields, _dtp_format_wrapper, _dtp_format_public_typed_value, _dtp_untag, _dtp_validate_wrapper_known, _dtp_validate_public_typed_known, _dtp_validate_wrapper_tree, _dtp_split_path_text, _dtp_lookup_impl, _dtp_lookup, _dtp_format_key, _dtp_format_path, _dtp_format_decimal_expanded, toml_get, toml_get_exact, toml_table_keys, _dtp_format_decimal_text, _dtp_format_number, _dtp_public_from_wrapper, _dtp_finalize, _dtp_parse_impl, parse_toml, _dtp_build_remaining, _dtp_out_remaining, _dtp_add_fragment, _dtp_out_append, _dtp_format_wrapper_validated, _dtp_format_scalar_leaf, _dtp_format_leaf_list, _dtp_format_value, _dtp_emit_table, _dtp_fast_flat_wrapper_piece, _dtp_try_stringify_flat_table, _dtp_stringify_impl, toml_stringify
 end
