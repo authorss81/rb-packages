@@ -182,7 +182,7 @@ test "limits and candidate counts reject before expensive query work"
     set corpus to []
     set unit to [1, 0]
     set index to 0
-    while index < 131073
+    while index < 32769
         append("corpus", unit)
         set index to index + 1
     end
@@ -192,7 +192,7 @@ test "limits and candidate counts reject before expensive query work"
     catch error of Runtime failure
         set count_message to failure.message
     end
-    expect contains(count_message, "candidates must contain at most 131072 entries") to be yes
+    expect contains(count_message, "candidates must contain at most 32768 entries") to be yes
     expect contains(count_message, "zero vector") to be no
 end
 
@@ -212,6 +212,27 @@ test "pow2 scaling is exact for powers, gaps, subnormals, and cap"
     expect C.dot_product([1e-160, 1e-160], [1e-160, 1e-160]) > 0 to be yes
 end
 
+test "cosine distance stays precise for near-identical directions"
+    import ai_cosine_similarity to C
+    // True distance is about 5e-17, far below one ulp of similarity near 1.
+    // A naive 1 - cosine_similarity rounds to exactly zero here.
+    set first to [1, 0]
+    set second to [1, 1e-8]
+    set distance to C.cosine_distance(first, second)
+    expect distance > 0 to be yes
+    expect math.abs(distance - 5e-17) < 1e-18 to be yes
+    expect math.abs(distance - C.cosine_distance(second, first)) < 1e-30 to be yes
+    // Extreme magnitudes normalize before differencing and keep the same edge.
+    set huge_first to [1e154, 0]
+    set huge_second to [1e154, 1e146]
+    set huge_distance to C.cosine_distance(huge_first, huge_second)
+    expect huge_distance > 0 to be yes
+    expect math.abs(huge_distance - 5e-17) < 1e-18 to be yes
+    expect C.cosine_distance([1, 0], [1, 0]) to be 0
+    expect C.cosine_distance([1, 0], [0, 1]) to be 1
+    expect C.cosine_distance([1, 0], [0 - 1, 0]) to be 2
+end
+
 test "cosine similarity, distance, normalized dot, and ranking agree near cancellation"
     import ai_cosine_similarity to C
     set first to [1e154, 1e154]
@@ -222,7 +243,7 @@ test "cosine similarity, distance, normalized dot, and ranking agree near cancel
     expect math.abs(cosine - ranked_forward) < 1e-15 to be yes
     expect math.abs(cosine - ranked_reverse) < 1e-15 to be yes
     expect math.abs(cosine - 0.00000005) < 1e-12 to be yes
-    expect math.abs(C.cosine_distance(first, second) - (1 - cosine)) < 1e-15 to be yes
+    expect math.abs(C.cosine_distance(first, second) - (1 - cosine)) < 1e-12 to be yes
     set unit_dot to C.dot_product(C.normalize_vector(first), C.normalize_vector(second))
     expect math.abs(unit_dot - cosine) < 1e-9 to be yes
     set alias_score to C.rank_by_score(first, [{embedding: second}])[0].score

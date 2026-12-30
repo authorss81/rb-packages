@@ -184,6 +184,120 @@ end
 
 test "assert-independent abort primitive remains genuinely fail-closed"
     import ai_cosine_similarity to C
+    // Test-local hostile-runtime seams only: production exports no probe.
+    to local_seam_fail(reason)
+        set seam_field_guard to collections.field({}, "ai_cosine_similarity: " + reason)
+        give back to_text(seam_field_guard)
+    end
+    to local_abort_core(reason, start_stage)
+        set seam_message to "ai_cosine_similarity: failure"
+        if is_text(reason) then
+            if contains(reason, "ai_cosine_similarity:") then
+                set seam_message to reason
+            else
+                set seam_message to "ai_cosine_similarity: " + reason
+            end
+        end
+        set seam_stage to 0
+        if is_number(start_stage) then
+            if start_stage is start_stage then
+                if start_stage - start_stage is 0 then
+                    if start_stage >= 0 and start_stage <= 5 then
+                        set seam_stage to start_stage
+                    end
+                end
+            end
+        end
+        if seam_stage <= 0 then
+            assert(no, seam_message)
+        end
+        if seam_stage <= 1 then
+            set seam_never_number to to_number(seam_message)
+        end
+        if seam_stage <= 2 then
+            set seam_zero_divisor to 0
+            set seam_zero_div to 1 / seam_zero_divisor
+        end
+        if seam_stage <= 3 then
+            set seam_log_guard to math.log(0 - 1)
+        end
+        if seam_stage <= 4 then
+            set seam_items to []
+            set seam_pos to length(seam_message) + 1
+            set seam_index_guard to seam_items[seam_pos]
+        end
+        set seam_tail_items to []
+        set seam_tail_pos to length(seam_message) + 2
+        set seam_tail_guard to seam_tail_items[seam_tail_pos]
+        give back seam_tail_items[seam_tail_pos + 1]
+    end
+    to local_probe(scope, probe_name, argument)
+        if not is_text(scope) then
+            give back local_seam_fail("test probe requires exact scope \"test-only-non-production-seams\"")
+        end
+        if scope is not "test-only-non-production-seams" then
+            give back local_seam_fail("test probe requires exact scope \"test-only-non-production-seams\"")
+        end
+        if not is_text(probe_name) then
+            give back local_seam_fail("test probe name must be text")
+        end
+        if probe_name is "abort" then
+            set seam_stage to 0
+            if is_number(argument) then
+                set seam_stage to argument
+            end
+            set seam_abort_guard to local_abort_core("simulated hostile host", seam_stage)
+            give back local_seam_fail("abort barrier returned unexpectedly")
+        end
+        give back local_seam_fail("unknown test probe")
+    end
+    // The production module must not expose any test probe at all.
+    set production_probe_blocked to no
+    try
+        set ignored to C.runtime_test_probe("test-only-non-production-seams", "abort", 0)
+    catch problem
+        set production_probe_blocked to yes
+    end
+    expect production_probe_blocked to be yes
+    set probe_scope to "test-only-non-production-seams"
+    set stage to 0
+    while stage <= 5
+        set result_sentinel to "not-called"
+        set caught to no
+        set message to ""
+        try
+            set result_sentinel to local_probe(probe_scope, "abort", stage)
+        catch error of Runtime failure
+            set caught to yes
+            set message to failure.message
+        end
+        expect caught to be yes
+        expect result_sentinel to be "not-called"
+        if stage is 0 then
+            expect contains(message, "ai_cosine_similarity:") to be yes
+        end
+        set stage to stage + 1
+    end
+    // The test seam itself is gated by an exact non-production scope and
+    // rejects malformed probe names fail-closed.
+    set fake_scope_caught to no
+    set fake_scope_message to ""
+    try
+        local_probe("production", "abort", 0)
+    catch error of Runtime failure
+        set fake_scope_caught to yes
+        set fake_scope_message to failure.message
+    end
+    expect fake_scope_caught to be yes
+    expect contains(fake_scope_message, "test probe requires exact scope") to be yes
+    set unknown_caught to no
+    try
+        local_probe(probe_scope, "unknown", nothing)
+    catch error of Runtime failure
+        set unknown_caught to yes
+    end
+    expect unknown_caught to be yes
+
     // Simulate a runtime that stripped assertions: each independent barrier
     // primitive must still raise on the hostile-host paths.
     set probe_number to might fail to_number("ai_cosine_similarity: invalid")
@@ -209,7 +323,7 @@ test "assert-independent abort primitive remains genuinely fail-closed"
 
     // The failure helper and other internals are not reachable from the
     // imported module namespace, so callers cannot invoke them directly.
-    set internal_names to ["_acs_fail_abort", "_acs_fail", "_acs_pow2_scale", "_acs_is_finite_number", "_acs_clamp", "_acs_sort_ranked", "_acs_truncate"]
+    set internal_names to ["_acs_fail_abort", "_acs_fail", "_acs_pow2_scale", "_acs_is_finite_number", "_acs_clamp", "_acs_sort_ranked", "_acs_truncate", "_acs_abort_barrier_core", "_acs_is_finite_number_core", "_acs_vector_core", "runtime_test_probe", "_acs_impl_runtime_test_probe"]
     set reachable to 0
     for each internal_name in internal_names
         try

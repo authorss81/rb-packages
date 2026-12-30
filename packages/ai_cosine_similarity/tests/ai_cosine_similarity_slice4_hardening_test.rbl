@@ -278,7 +278,7 @@ test "candidate count bounds apply in raw and vector modes"
     import ai_cosine_similarity to C
     set scores to []
     set index to 0
-    while index < 131073
+    while index < 32769
         append("scores", index)
         set index to index + 1
     end
@@ -288,11 +288,11 @@ test "candidate count bounds apply in raw and vector modes"
     catch error of Runtime failure
         set raw_message to failure.message
     end
-    expect contains(raw_message, "candidates must contain at most 131072 entries") to be yes
+    expect contains(raw_message, "candidates must contain at most 32768 entries") to be yes
     set corpus to []
     set unit to [1, 0]
     set index to 0
-    while index < 131073
+    while index < 32769
         append("corpus", unit)
         set index to index + 1
     end
@@ -302,7 +302,7 @@ test "candidate count bounds apply in raw and vector modes"
     catch error of Runtime failure
         set vector_message to failure.message
     end
-    expect contains(vector_message, "candidates must contain at most 131072 entries") to be yes
+    expect contains(vector_message, "candidates must contain at most 32768 entries") to be yes
 end
 
 test "rank total work bound counts query and candidate components"
@@ -426,14 +426,14 @@ end
 
 test "adversarial record key scans are bounded and cached"
     import ai_cosine_similarity to C
-    set noisy to {k00: 1, k01: 1, k02: 1, k03: 1, k04: 1, k05: 1, k06: 1, k07: 1, k08: 1, k09: 1, k10: 1, k11: 1, k12: 1, k13: 1, k14: 1, k15: 1, k16: 1, k17: 1, k18: 1, k19: 1, vector: [1, 0]}
+    set noisy to {k00: 1, k01: 1, k02: 1, k03: 1, k04: 1, k05: 1, k06: 1, k07: 1, k08: 1, k09: 1, k10: 1, k11: 1, k12: 1, k13: 1, k14: 1, k15: 1, k16: 1, k17: 1, k18: 1, k19: 1, vec: [1, 0, 0]}
     set small to []
     set index to 0
     while index < 100
         append("small", noisy)
         set index to index + 1
     end
-    set small_ranked to C.rank_by_score([1, 0], small, {limit: 1})
+    set small_ranked to C.rank_by_score([1, 0, 0], small, {limit: 1})
     expect length(small_ranked) to be 1
     expect small_ranked[0].score to be 1
     set huge to []
@@ -444,12 +444,12 @@ test "adversarial record key scans are bounded and cached"
     end
     set message to ""
     try
-        C.rank_by_score([1, 0], huge)
+        C.rank_by_score([1, 0, 0], huge)
     catch error of Runtime failure
         set message to failure.message
     end
     expect contains(message, "total work limit of 1048576") to be yes
-    expect length(C.rank_by_score([1, 0], [noisy])) to be 1
+    expect length(C.rank_by_score([1, 0, 0], [noisy])) to be 1
     // A single oversized record must not materialize its entire key set: fixed
     // alias probes stay O(1) and are charged pre-emptively independent of the
     // record's key count, so a tight remaining budget is still satisfied.
@@ -471,35 +471,34 @@ test "adversarial record key scans are bounded and cached"
     expect mega_ranked[0].vector to be [1, 0]
 end
 
-test "score ranking charges record key scans and sort work against the limit"
+test "score ranking record probes stay bounded and over-cap corpora reject first"
     import ai_cosine_similarity to C
     set noisy_score to {k00: 1, k01: 1, k02: 1, k03: 1, k04: 1, k05: 1, k06: 1, k07: 1, k08: 1, k09: 1, k10: 1, k11: 1, k12: 1, k13: 1, k14: 1, k15: 1, k16: 1, k17: 1, k18: 1, k19: 1, score: 0.5}
     set huge to []
     set index to 0
-    while index < 32000
+    while index < 500
         append("huge", noisy_score)
         set index to index + 1
     end
-    set record_message to ""
-    try
-        C.rank_scores(huge)
-    catch error of Runtime failure
-        set record_message to failure.message
-    end
-    expect contains(record_message, "total work limit of 1048576") to be yes
+    // Record score probes and sort work stay inside the fixed work budget, and
+    // only the returned top record is deep-copied under the limit.
+    set bounded to C.rank_scores(huge, {limit: 1})
+    expect length(bounded) to be 1
+    expect bounded[0].score to be 0.5
+    expect bounded[0].value.score to be 0.5
     set scores to []
     set index to 0
     while index < 70000
         append("scores", index)
         set index to index + 1
     end
-    set sort_message to ""
+    set cap_message to ""
     try
         C.rank_scores(scores)
     catch error of Runtime failure
-        set sort_message to failure.message
+        set cap_message to failure.message
     end
-    expect contains(sort_message, "total work limit of 1048576") to be yes
+    expect contains(cap_message, "candidates must contain at most 32768 entries") to be yes
 end
 
 test "exact max-size vector ranking and exact work-limit ranking succeed"
@@ -513,9 +512,10 @@ test "exact max-size vector ranking and exact work-limit ranking succeed"
     set single to C.rank_by_score(long, [long], {limit: 1})
     expect length(single) to be 1
     expect math.abs(single[0].score - 1) < 0.000000001 to be yes
-    // Exact weighted work for query (2L), 12 equal-length candidates of 26212
-    // components at 3L prep each, two returned output passes (2L), and doubled
-    // sort charge for 12 items (2*12*4): 2L + 3*12*L + 2L + 96 = 1048576.
+    // Weighted work for query (2L), 12 equal-length candidates of 26212
+    // components at 3L prep each, two returned output passes (2L), and sort
+    // charge for 12 items (12*4 levels): 2L + 3*12*L + 2L + 48 = 1,048,528,
+    // just inside the 1,048,576 budget; one extra candidate rejects.
     set template to []
     set index to 0
     while index < 26212

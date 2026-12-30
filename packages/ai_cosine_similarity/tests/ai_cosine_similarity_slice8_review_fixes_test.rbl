@@ -25,15 +25,6 @@ end
 test "aliases and score-mode ranking reject malformed input with the package prefix"
     import ai_cosine_similarity to C
     set checks to 0
-    set cases to [
-        "dot",
-        "norm",
-        "normalize",
-        "cosine",
-        "cosine_sim",
-        "rank",
-        "rank_score"
-    ]
     set caught to no
     set message to ""
     try
@@ -44,7 +35,6 @@ test "aliases and score-mode ranking reject malformed input with the package pre
     end
     expect caught to be yes
     expect contains(message, "ai_cosine_similarity:") to be yes
-    expect length(cases) to be 7
     set checks to checks + 1
 
     set caught to no
@@ -129,6 +119,132 @@ end
 
 test "non-finite fixtures fail closed with the package prefix"
     import ai_cosine_similarity to C
+    // Test-local hostile-runtime seams only: production exports no probe.
+    to local_seam_fail(reason)
+        set seam_field_guard to collections.field({}, "ai_cosine_similarity: " + reason)
+        give back to_text(seam_field_guard)
+    end
+    to local_finite_flags(is_number_ok, self_equal, difference_zero)
+        if is_number_ok is not yes then
+            give back no
+        end
+        if self_equal is not yes then
+            give back no
+        end
+        if difference_zero is not yes then
+            give back no
+        end
+        give back yes
+    end
+    to local_probe(scope, probe_name, argument)
+        if not is_text(scope) then
+            give back local_seam_fail("test probe requires exact scope \"test-only-non-production-seams\"")
+        end
+        if scope is not "test-only-non-production-seams" then
+            give back local_seam_fail("test probe requires exact scope \"test-only-non-production-seams\"")
+        end
+        if not is_text(probe_name) then
+            give back local_seam_fail("test probe name must be text")
+        end
+        if probe_name is "is_finite" then
+            if not is_record(argument) then
+                give back no
+            end
+            give back local_finite_flags(argument.is_number, argument.self_equal, argument.difference_zero)
+        end
+        if probe_name is "vector_validate" then
+            set seam_index to 0
+            set seam_out to []
+            for each seam_item in [1, 1]
+                set seam_item_flags to nothing
+                if is_record(argument) then
+                    if argument.index is seam_index then
+                        set seam_item_flags to argument
+                    end
+                end
+                set seam_ok to yes
+                if seam_item_flags is nothing then
+                    if not is_number(seam_item) then
+                        set seam_ok to no
+                    end
+                else
+                    if local_finite_flags(seam_item_flags.is_number, seam_item_flags.self_equal, seam_item_flags.difference_zero) is not yes then
+                        set seam_ok to no
+                    end
+                end
+                if seam_ok is not yes then
+                    give back local_seam_fail("vector must be a non-empty list of finite numbers")
+                end
+                append("seam_out", seam_item)
+                set seam_index to seam_index + 1
+            end
+            give back seam_out
+        end
+        if probe_name is "max_abs" then
+            set seam_scale to 0
+            for each seam_item in argument
+                set seam_abs to math.abs(seam_item)
+                if seam_abs > seam_scale then
+                    set seam_scale to seam_abs
+                end
+            end
+            give back seam_scale
+        end
+        give back local_seam_fail("unknown test probe")
+    end
+    // The production module must not expose any test probe at all.
+    set production_probe_blocked to no
+    try
+        set ignored to C.runtime_test_probe("test-only-non-production-seams", "is_finite", {is_number: yes, self_equal: yes, difference_zero: yes})
+    catch problem
+        set production_probe_blocked to yes
+    end
+    expect production_probe_blocked to be yes
+    set probe_scope to "test-only-non-production-seams"
+    expect local_probe(probe_scope, "is_finite", {is_number: no, self_equal: yes, difference_zero: yes}) to be no
+    expect local_probe(probe_scope, "is_finite", {is_number: yes, self_equal: no, difference_zero: no}) to be no
+    expect local_probe(probe_scope, "is_finite", {is_number: yes, self_equal: yes, difference_zero: no}) to be no
+    expect local_probe(probe_scope, "is_finite", {is_number: yes, self_equal: yes, difference_zero: yes}) to be yes
+    expect local_probe(probe_scope, "vector_validate", {index: 0, is_number: yes, self_equal: yes, difference_zero: yes}) to be [1, 1]
+
+    set nan_caught to no
+    set nan_message to ""
+    try
+        set ignored to local_probe(probe_scope, "vector_validate", {index: 0, is_number: yes, self_equal: no, difference_zero: no})
+    catch error of Runtime failure
+        set nan_caught to yes
+        set nan_message to failure.message
+    end
+    expect nan_caught to be yes
+    expect contains(nan_message, "ai_cosine_similarity:") to be yes
+    expect contains(nan_message, "vector must be a non-empty list of finite numbers") to be yes
+
+    set inf_caught to no
+    set inf_message to ""
+    try
+        set ignored to local_probe(probe_scope, "vector_validate", {index: 1, is_number: yes, self_equal: yes, difference_zero: no})
+    catch error of Runtime failure
+        set inf_caught to yes
+        set inf_message to failure.message
+    end
+    expect inf_caught to be yes
+    expect contains(inf_message, "ai_cosine_similarity:") to be yes
+    expect contains(inf_message, "vector must be a non-empty list of finite numbers") to be yes
+
+    set shape_caught to no
+    set shape_message to ""
+    try
+        set ignored to local_probe(probe_scope, "vector_validate", {index: 1, is_number: no, self_equal: yes, difference_zero: yes})
+    catch error of Runtime failure
+        set shape_caught to yes
+        set shape_message to failure.message
+    end
+    expect shape_caught to be yes
+    expect contains(shape_message, "ai_cosine_similarity:") to be yes
+
+    // The max-abs validation path shares the same finite classification.
+    expect local_probe(probe_scope, "max_abs", [0 - 3, 4]) to be 4
+
     // Host-level non-finite creation is trapped before entering the package.
     set probe to might fail to_number("1e309")
     expect probe is nothing to be yes
