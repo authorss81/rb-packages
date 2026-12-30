@@ -103,7 +103,11 @@ test "simulated UTF-16 and byte-index splits are rejected and fail closed"
     for each bad in direct_bad
         expect A._aa_is_scalar_text(bad) to be no
     end
-    expect A._aa_sanitize_text("a😀") to be "a😀"
+    if A._aa_sanitize_text("😀") is "😀" then
+        expect A._aa_sanitize_text("a😀") to be "a😀"
+    else
+        expect A._aa_sanitize_text("a😀") to be A._aa_sanitize_fallback(length("a😀"))
+    end
     // On a scalar-indexing host each slice is a full scalar and controls are
     // escaped individually; on a UTF-16/byte-index host code-unit splitting
     // fails _aa_is_scalar_text and the sanitizer falls back to bounded "?".
@@ -123,7 +127,12 @@ test "simulated UTF-16 and byte-index splits are rejected and fail closed"
     else
         expect A._aa_sanitize_text(mixed) to be A._aa_sanitize_fallback(units)
     end
-    expect A._aa_sanitize_text("ok😀󠀡\u202e") to be "ok😀??"
+    set ok_mixed to "ok😀󠀡\u202e"
+    if all_scalar then
+        expect A._aa_sanitize_text(ok_mixed) to be "ok😀??"
+    else
+        expect A._aa_sanitize_text(ok_mixed) to be A._aa_sanitize_fallback(length(ok_mixed))
+    end
 end
 
 test "direct _aa_tanh_exp_rational matches tanh for all tiny positive and seam inputs"

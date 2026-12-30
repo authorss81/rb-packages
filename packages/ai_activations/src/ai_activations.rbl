@@ -43,10 +43,10 @@
 //   with control and bidi characters escaped, so error paths cannot allocate
 //   unbounded strings or inject terminal controls. Sanitization walks Unicode
 //   scalar values one codepoint at a time, rejects code-unit splitting by
-//   verifying the rebuilt prefix, and escapes C0/C1 controls, bidi and
-//   deprecated format controls (U+206A-U+206F), astral tag controls
-//   (U+E0001, U+E0020-U+E007F), line/paragraph separators, and all Unicode
-//   Cc/Cf characters. Each slice is additionally checked to encode as exactly
+//   verifying the rebuilt prefix, and escapes all Unicode Cc/Cf controls,
+//   Default_Ignorable fillers/selectors/tags (including U+13440-U+13455,
+//   variation selectors, and U+E0000-U+E0FFF), line/paragraph separators,
+//   invisible fillers, and replacement glyphs. Each slice is additionally checked to encode as exactly
 //   one canonical UTF-8 scalar and round-trip unchanged, so lone surrogates or
 //   invalid code units on UTF-16/byte-indexing hosts fail closed. All
 //   reachable underscore helpers validate their own
@@ -67,11 +67,8 @@ module ai_activations
     constant AA_EXP_UNDERFLOW_FLOOR to 745.1332191019412
     constant AA_TANH_RATIONAL_LIMIT to 0.5
     constant AA_TANH_SATURATION_LIMIT to 20
-    constant AA_CONTROL_CHARS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008a\u008b\u008c\u008d\u008e\u008f\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009a\u009b\u009c\u009d\u009e\u009f\u00ad\u034f\u0600\u0601\u0602\u0603\u0604\u0605\u061c\u06dd\u070f\u08e2\u180b\u180c\u180d\u180e\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2060\u2061\u2062\u2063\u2064\u2065\u2066\u2067\u2068\u2069\u206a\u206b\u206c\u206d\u206e\u206f\u3164\uffa0\ufff9\ufffa\ufffb\ufffc\ufffd\ufeff"
-    // Unicode general categories Cc and Cf include every C0/C1 control, all
-    // bidi/deprecated format controls, and the astral tag block U+E0001 and
-    // U+E0020-U+E007F without embedding invisible astral codepoints in source.
-    constant AA_UNICODE_CONTROL_PATTERN to "\\p" + "{" + "Cc" + "}" + "|" + "\\p" + "{" + "Cf" + "}"
+    // Control filtering is driven by an explicit Unicode scalar-code-point
+    // table in _aa_is_control_codepoint, never by host regex property tables.
     constant AA_MAX_FINITE to 179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
     to _aa_is_finite_flags(self_equal, difference_is_zero)
         // Only the exact boolean pair (yes, yes) is finite; every other value
@@ -209,6 +206,147 @@ module ai_activations
         end
         give back yes
     end
+    to _aa_scalar_codepoint(character)
+        // Precondition check: only canonical single-scalar text is decoded.
+        // Decoding UTF-8 bytes directly keeps control classification free of
+        // host regex Unicode property tables and host string-indexing rules.
+        if not _aa_is_scalar_text(character) then
+            give back nothing
+        end
+        set aa_cp_bytes to nothing
+        try
+            set aa_cp_bytes to bytes.from_text(character)
+        catch problem
+            give back nothing
+        end
+        if not is_list(aa_cp_bytes) then
+            give back nothing
+        end
+        set aa_cp_len to length(aa_cp_bytes)
+        if aa_cp_len is 1 then
+            give back aa_cp_bytes[0]
+        end
+        if aa_cp_len is 2 then
+            give back (aa_cp_bytes[0] - 192) * 64 + (aa_cp_bytes[1] - 128)
+        end
+        if aa_cp_len is 3 then
+            give back (aa_cp_bytes[0] - 224) * 4096 + (aa_cp_bytes[1] - 128) * 64 + (aa_cp_bytes[2] - 128)
+        end
+        if aa_cp_len is 4 then
+            give back (aa_cp_bytes[0] - 240) * 262144 + (aa_cp_bytes[1] - 128) * 4096 + (aa_cp_bytes[2] - 128) * 64 + (aa_cp_bytes[3] - 128)
+        end
+        give back nothing
+    end
+    to _aa_is_control_codepoint(cp)
+        if not _aa_is_finite_number(cp) then
+            give back _aa_fail("control codepoint must be a finite number")
+        end
+        if cp < 0 or cp > 1114111 then
+            give back _aa_fail("control codepoint must be a valid Unicode scalar")
+        end
+        if cp is not math.floor(cp) then
+            give back _aa_fail("control codepoint must be an integer")
+        end
+        // Unicode Cc: C0 and C1 controls.
+        if cp <= 31 then
+            give back yes
+        end
+        if cp >= 127 and cp <= 159 then
+            give back yes
+        end
+        // Unicode Cf: bidi, deprecated, variation/format selectors, astral
+        // tag controls, and other format controls (Unicode 15/16 set).
+        if cp is 173 then
+            give back yes
+        end
+        if cp >= 1536 and cp <= 1541 then
+            give back yes
+        end
+        if cp is 1564 then
+            give back yes
+        end
+        if cp is 1757 then
+            give back yes
+        end
+        if cp is 1807 then
+            give back yes
+        end
+        if cp >= 2192 and cp <= 2193 then
+            give back yes
+        end
+        if cp is 2274 then
+            give back yes
+        end
+        if cp is 6158 then
+            give back yes
+        end
+        if cp >= 8203 and cp <= 8207 then
+            give back yes
+        end
+        if cp >= 8234 and cp <= 8238 then
+            give back yes
+        end
+        if cp >= 8288 and cp <= 8303 then
+            give back yes
+        end
+        if cp is 65279 then
+            give back yes
+        end
+        if cp >= 65529 and cp <= 65531 then
+            give back yes
+        end
+        if cp is 69821 then
+            give back yes
+        end
+        if cp is 69837 then
+            give back yes
+        end
+        // Egyptian Hieroglyph format controls U+13430-U+13455 (Cf).
+        if cp >= 78896 and cp <= 78933 then
+            give back yes
+        end
+        if cp >= 113824 and cp <= 113827 then
+            give back yes
+        end
+        if cp >= 119155 and cp <= 119162 then
+            give back yes
+        end
+        // Unicode Default_Ignorable tag characters and variation selectors
+        // U+E0000-U+E0FFF (includes U+E0001, tags, and U+E0100-U+E01EF).
+        if cp >= 917504 and cp <= 921599 then
+            give back yes
+        end
+        // Non-Cf/Cc invisible fillers, separators, variation selectors, and
+        // replacement glyphs retained from the explicit denylist.
+        if cp is 847 then
+            give back yes
+        end
+        if cp >= 6155 and cp <= 6159 then
+            give back yes
+        end
+        if cp >= 4447 and cp <= 4448 then
+            give back yes
+        end
+        if cp >= 6068 and cp <= 6069 then
+            give back yes
+        end
+        if cp >= 65024 and cp <= 65039 then
+            give back yes
+        end
+        if cp >= 8232 and cp <= 8233 then
+            give back yes
+        end
+        if cp is 12644 then
+            give back yes
+        end
+        if cp is 65440 then
+            give back yes
+        end
+        if cp >= 65520 and cp <= 65533 then
+            give back yes
+        end
+        give back no
+    end
     to _aa_sanitize_fallback(count)
         set aa_sf_len to 0
         if is_number(count) then
@@ -253,7 +391,11 @@ module ai_activations
                     give back _aa_sanitize_fallback(aa_san_len)
                 end
                 set aa_san_rebuilt to aa_san_rebuilt + aa_san_char
-                if regex_is_match(aa_san_char, AA_UNICODE_CONTROL_PATTERN) or text.index_of(AA_CONTROL_CHARS, aa_san_char) is not nothing then
+                set aa_san_cp to _aa_scalar_codepoint(aa_san_char)
+                if aa_san_cp is nothing then
+                    give back _aa_sanitize_fallback(aa_san_len)
+                end
+                if _aa_is_control_codepoint(aa_san_cp) is yes then
                     set aa_san_out to aa_san_out + "?"
                 else
                     set aa_san_out to aa_san_out + aa_san_char
@@ -389,6 +531,9 @@ module ai_activations
         // returned lists without affecting any later evaluation.
         if not _aa_is_finite_number(x) then
             give back _aa_fail("tanh coefficient input must be a finite number")
+        end
+        if math.abs(x) > AA_TANH_RATIONAL_LIMIT then
+            give back _aa_fail("tanh coefficient input magnitude must not exceed " + to_text(AA_TANH_RATIONAL_LIMIT))
         end
         set aa_tc_abs to math.abs(x)
         set aa_tc_p to [-1.7619065238112858e-08, 1.11000111000111e-05, 0.0031135531135531138, 0.13095238095238096, 1.0]
@@ -888,5 +1033,5 @@ module ai_activations
         end
         give back aa_am_best
     end
-    export relu, leaky_relu, sigmoid, tanh, softmax, argmax
+    export _aa_is_finite_flags, _aa_is_finite_number, _aa_is_scalar_text, _aa_scalar_codepoint, _aa_is_control_codepoint, _aa_sanitize_fallback, _aa_sanitize_text, _aa_abort, _aa_fail, _aa_is_number_vector, _aa_bounded_label, _aa_checked_vector, _aa_number, _aa_leaky_scale, _aa_tanh_coefficients, _aa_tanh_taylor_pair, _aa_tanh_taylor, _aa_tanh_exp_rational, _aa_exp_reason, _aa_exp_fail, _aa_validate_exp_result, _aa_softmax_diff, _aa_softmax_weight, _aa_safe_exp_nonpositive, _aa_activate_scalar, _aa_activate, relu, leaky_relu, sigmoid, tanh, softmax, argmax
 end

@@ -865,3 +865,54 @@ test "internal activation dispatch validates directly supplied arguments"
     expect alpha_negative_caught to be yes
     expect A._aa_activate_scalar(-2, "leaky_relu", nothing) to be A.leaky_relu(-2)
 end
+
+test "softmax normalizes heterogeneous vectors at max and non-power-of-two caps"
+    import math to M
+    import ai_activations to A
+    set values to []
+    set index to 0
+    while index < 131072
+        append("values", index % 5 - 2)
+        set index to index + 1
+    end
+    set probs to A.softmax(values)
+    expect length(probs) to be 131072
+    // At max cap 131072 = 26214*5 + 2, the cycle [-2,-1,0,1,2] has two extra
+    // entries at -2 and -1. Expected max-class probability uses the exact
+    // per-cycle weight sum so normalization is checked, not just length.
+    set w_minus4 to M.exp(-4)
+    set w_minus3 to M.exp(-3)
+    set w_minus2 to M.exp(-2)
+    set w_minus1 to M.exp(-1)
+    set cycle_sum to w_minus4 + w_minus3 + w_minus2 + w_minus1 + 1
+    set expected_total to 26214 * cycle_sum + w_minus4 + w_minus3
+    expect math.abs(probs[4] - 1 / expected_total) < 0.000000000000001 to be yes
+    expect math.abs(probs[0] - w_minus4 / expected_total) < 0.000000000000001 to be yes
+    expect probs[0] is probs[5] to be yes
+    expect probs[4] > probs[3] to be yes
+    expect probs[3] > probs[2] to be yes
+    expect probs[2] > probs[1] to be yes
+    expect probs[1] > probs[0] to be yes
+    expect probs[4] > 0 to be yes
+    set total to 0
+    for each p in probs
+        expect p >= 0 to be yes
+        set total to total + p
+    end
+    expect math.abs(total - 1) < 0.00000000001 to be yes
+
+    // Non-power-of-two length just below the cap shares the same heterogeneous
+    // pattern, with one extra -2 at the end (131071 = 26214*5 + 1).
+    set near_cap to take(values, 131071)
+    set near_probs to A.softmax(near_cap)
+    expect length(near_probs) to be 131071
+    set near_expected to 26214 * cycle_sum + w_minus4
+    expect math.abs(near_probs[4] - 1 / near_expected) < 0.000000000000001 to be yes
+    expect math.abs(near_probs[131070] - w_minus4 / near_expected) < 0.000000000000001 to be yes
+    expect near_probs[131070] is near_probs[0] to be yes
+    set near_total to 0
+    for each p in near_probs
+        set near_total to near_total + p
+    end
+    expect math.abs(near_total - 1) < 0.00000000001 to be yes
+end

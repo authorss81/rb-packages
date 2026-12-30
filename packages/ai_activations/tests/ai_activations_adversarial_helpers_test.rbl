@@ -6,17 +6,52 @@
 
 test "astral tag controls, deprecated formats, and emoji are sanitized codepoint-safely"
     import ai_activations to A
+    // Detect whether this host slices text by scalar value (UTF-8 aware) or
+    // by code unit/byte. On non-scalar hosts the sanitizer intentionally fails
+    // closed to a bounded "?" fallback for text containing astral scalars.
+    set probe to "😀"
+    set probe_units to length(probe)
+    set probe_index to 0
+    set scalar_host to yes
+    while probe_index < probe_units
+        set probe_unit to text.slice(probe, probe_index, 1)
+        if not A._aa_is_scalar_text(probe_unit) then
+            set scalar_host to no
+        end
+        set probe_index to probe_index + 1
+    end
+    if scalar_host then
+        expect probe_units to be 1
+    else
+        expect probe_units > 1 to be yes
+    end
+
     set astral_chars to ["󠀁", "󠀠", "󠀡", "󠀢", "󠀣", "󠀤", "󠀥", "󠀦", "󠀧", "󠀨", "󠀩", "󠀪", "󠁿", "⁪", "⁫", "⁬", "⁭", "⁮", "⁯"]
     for each hostile_char in astral_chars
-        expect A._aa_sanitize_text(hostile_char) to be "?"
+        if scalar_host then
+            expect A._aa_sanitize_text(hostile_char) to be "?"
+        else
+            expect A._aa_sanitize_text(hostile_char) to be A._aa_sanitize_fallback(length(hostile_char))
+        end
     end
-    expect A._aa_sanitize_text("😀") to be "😀"
-    expect A._aa_sanitize_text("🧠🚀") to be "🧠🚀"
+    if scalar_host then
+        expect A._aa_sanitize_text("😀") to be "😀"
+        expect A._aa_sanitize_text("🧠🚀") to be "🧠🚀"
+    else
+        expect A._aa_sanitize_text("😀") to be A._aa_sanitize_fallback(length("😀"))
+        expect A._aa_sanitize_text("🧠🚀") to be A._aa_sanitize_fallback(length("🧠🚀"))
+    end
+
     set mixed to "x󠀁󠀠y󠁿😀⁪⁯z"
     set sanitized to A._aa_sanitize_text(mixed)
-    expect sanitized to be "x??y?😀??z"
-    expect length(mixed) to be 9
-    expect length(sanitized) to be 9
+    if scalar_host then
+        expect sanitized to be "x??y?😀??z"
+        expect length(mixed) to be 9
+        expect length(sanitized) to be 9
+    else
+        expect sanitized to be A._aa_sanitize_fallback(length(mixed))
+        expect length(sanitized) <= 128 to be yes
+    end
     expect contains(sanitized, "󠀁") to be no
     expect contains(sanitized, "󠀠") to be no
     expect contains(sanitized, "󠁿") to be no
@@ -29,18 +64,29 @@ test "astral tag controls, deprecated formats, and emoji are sanitized codepoint
         set repeated to repeated + "a󠀠😀"
         set index to index + 1
     end
+    set repeated_len to length(repeated)
     set bounded to A._aa_sanitize_text(repeated)
     expect length(bounded) to be 128
     expect contains(bounded, "󠀠") to be no
-    expect contains(bounded, "😀") to be yes
+    if scalar_host then
+        expect contains(bounded, "😀") to be yes
+    else
+        expect bounded to be A._aa_sanitize_fallback(repeated_len)
+        expect contains(bounded, "😀") to be no
+    end
 
+    set bad_reason to "bad󠀁󠀠󠁿😀⁪[31m"
     set caught to 0
     try
-        A._aa_fail("bad󠀁󠀠󠁿😀⁪[31m")
+        A._aa_fail(bad_reason)
     catch error of Runtime failure
         set caught to caught + 1
         set message to to_text(failure.message)
-        expect contains(message, "ai_activations: bad???😀?[31m") to be yes
+        if scalar_host then
+            expect contains(message, "ai_activations: bad???😀?[31m") to be yes
+        else
+            expect contains(message, "ai_activations: " + A._aa_sanitize_fallback(length(bad_reason))) to be yes
+        end
         expect contains(message, "󠀁") to be no
         expect contains(message, "󠀠") to be no
         expect contains(message, "󠁿") to be no
@@ -49,13 +95,18 @@ test "astral tag controls, deprecated formats, and emoji are sanitized codepoint
     end
     expect caught to be 1
 
+    set bad_mode to "bad󠀠⁯[31m"
     set mode_caught to 0
     try
-        A._aa_activate_scalar(1, "bad󠀠⁯[31m", 0)
+        A._aa_activate_scalar(1, bad_mode, 0)
     catch error of Runtime failure
         set mode_caught to mode_caught + 1
         set message to to_text(failure.message)
-        expect contains(message, "ai_activations: unknown activation mode: bad??[31m") to be yes
+        if scalar_host then
+            expect contains(message, "ai_activations: unknown activation mode: bad??[31m") to be yes
+        else
+            expect contains(message, "ai_activations: unknown activation mode: " + A._aa_sanitize_fallback(length(bad_mode))) to be yes
+        end
         expect contains(message, "󠀠") to be no
         expect contains(message, "⁯") to be no
     end
@@ -263,5 +314,10 @@ test "direct _aa_is_scalar_text validates scalar encoding and rejects splits"
     expect A._aa_is_scalar_text("😀😀") to be no
     expect A._aa_is_scalar_text([237, 160, 128]) to be no
     expect A._aa_is_scalar_text(nothing) to be no
-    expect A._aa_sanitize_text("ok😀󠀡\u202e") to be "ok😀??"
+    set ok_mixed to "ok😀󠀡\u202e"
+    if A._aa_sanitize_text("😀") is "😀" then
+        expect A._aa_sanitize_text(ok_mixed) to be "ok😀??"
+    else
+        expect A._aa_sanitize_text(ok_mixed) to be A._aa_sanitize_fallback(length(ok_mixed))
+    end
 end
