@@ -28,6 +28,9 @@ module data_toml_parse
     constant DTP_MAX_AUTH_MESSAGE_BYTES to 2097152
     constant DTP_MAX_CYCLE_CHECK_WORK to 4194304
     constant DTP_MAX_SLOT_TEXT_LENGTH to 65536
+    constant DTP_MAX_DIRECT_HEX_LENGTH to 4096
+    constant DTP_MAX_DIRECT_HMAC_BYTES to 4096
+    constant DTP_MAX_DIRECT_BYTE_LIST to 4096
 
     // Mutable parser and capability state is initialized inside this
     // factory closure so every module function shares one persistent
@@ -341,7 +344,6 @@ module data_toml_parse
             give back ulb_fast_total
         end
         set ulb_total to 0
-        set ulb_oversize to no
         set ulb_index to 0
         while ulb_index is less than ulb_chars
             set ulb_chunk_len to ulb_chars - ulb_index
@@ -355,12 +357,12 @@ module data_toml_parse
             end
             set ulb_total to ulb_total + length(ulb_bytes)
             if ulb_total is greater than max_bytes then
-                set ulb_oversize to yes
+                // Stop immediately once the byte ceiling is crossed. Continuing
+                // to scan/validate the remaining text is unnecessary work that
+                // lets oversized hostile input bypass the bounded precheck.
+                give back -2
             end
             set ulb_index to ulb_index + ulb_chunk_len
-        end
-        if ulb_oversize is yes then
-            give back -2
         end
         give back ulb_total
     end
@@ -760,6 +762,9 @@ module data_toml_parse
         if not is_text(hex_text) then
             give back nothing
         end
+        if length(hex_text) is greater than DTP_MAX_DIRECT_HEX_LENGTH then
+            give back nothing
+        end
         if length(hex_text) % 2 is not 0 then
             give back nothing
         end
@@ -801,11 +806,22 @@ module data_toml_parse
 
     to _dtp_valid_byte_list(value, max_length)
         // Validate every byte before any arithmetic/chaining: only finite
-        // integral numbers in [0, 255] are accepted.
+        // integral numbers in [0, 255] are accepted. Caller-supplied limits
+        // are clamped so a direct module call cannot force an unbounded scan.
         if not is_list(value) then
             give back no
         end
-        if length(value) is greater than max_length then
+        if not _dtp_state_number_ok(max_length, 0, 9007199254740991) then
+            give back no
+        end
+        set vbl_limit to max_length
+        if vbl_limit is greater than DTP_MAX_AUTH_MESSAGE_BYTES then
+            set vbl_limit to DTP_MAX_AUTH_MESSAGE_BYTES
+        end
+        if _dtp_call_busy is not yes and vbl_limit is greater than DTP_MAX_DIRECT_BYTE_LIST then
+            set vbl_limit to DTP_MAX_DIRECT_BYTE_LIST
+        end
+        if length(value) is greater than vbl_limit then
             give back no
         end
         set vbl_index to 0
@@ -828,18 +844,18 @@ module data_toml_parse
         if length(key_bytes) is 0 then
             give back nothing
         end
-        if not _dtp_valid_byte_list(key_bytes, DTP_MAX_AUTH_MESSAGE_BYTES) then
+        if not _dtp_valid_byte_list(key_bytes, DTP_MAX_DIRECT_HMAC_BYTES) then
             give back nothing
         end
         if is_text(message) then
-            if length(message) is greater than DTP_MAX_AUTH_MESSAGE_BYTES then
+            if length(message) is greater than DTP_MAX_DIRECT_HMAC_BYTES then
                 give back nothing
             end
-            if _dtp_utf8_len_bounded(message, DTP_MAX_AUTH_MESSAGE_BYTES) is less than 0 then
+            if _dtp_utf8_len_bounded(message, DTP_MAX_DIRECT_HMAC_BYTES) is less than 0 then
                 give back nothing
             end
         else if is_list(message) then
-            if not _dtp_valid_byte_list(message, DTP_MAX_AUTH_MESSAGE_BYTES) then
+            if not _dtp_valid_byte_list(message, DTP_MAX_DIRECT_HMAC_BYTES) then
                 give back nothing
             end
         else
@@ -882,11 +898,11 @@ module data_toml_parse
             if hm_message_bytes is nothing then
                 give back nothing
             end
-            if length(hm_message_bytes) is greater than DTP_MAX_AUTH_MESSAGE_BYTES then
+            if length(hm_message_bytes) is greater than DTP_MAX_DIRECT_HMAC_BYTES then
                 give back nothing
             end
         end
-        if not is_list(hm_message_bytes) or not _dtp_valid_byte_list(hm_message_bytes, DTP_MAX_AUTH_MESSAGE_BYTES) then
+        if not is_list(hm_message_bytes) or not _dtp_valid_byte_list(hm_message_bytes, DTP_MAX_DIRECT_HMAC_BYTES) then
             give back nothing
         end
         set hm_inner_digest to nothing
@@ -1689,6 +1705,10 @@ module data_toml_parse
 
     to _dtp_map_slot(key)
         _dtp_require_active_call_context()
+        give back _dtp_map_slot_internal(key)
+    end
+
+    to _dtp_map_slot_internal(key)
         // Maps are exact-key Redblue records. Slots require text keys without
         // coercing arbitrary composites (which would alias number 1 and text
         // "1" and could reach unbounded to_text on cyclic/huge inputs).
@@ -1723,6 +1743,10 @@ module data_toml_parse
 
     to _dtp_map_lookup_slot(map_root, slot)
         _dtp_require_active_call_context()
+        give back _dtp_map_lookup_slot_internal(map_root, slot)
+    end
+
+    to _dtp_map_lookup_slot_internal(map_root, slot)
         if map_root is nothing then
             give back nothing
         end
@@ -1740,6 +1764,10 @@ module data_toml_parse
 
     to _dtp_map_put_slot_status(map_root, slot, value)
         _dtp_require_active_call_context()
+        give back _dtp_map_put_slot_status_internal(map_root, slot, value)
+    end
+
+    to _dtp_map_put_slot_status_internal(map_root, slot, value)
         set mps_key to slot.key
         if map_root is nothing then
             set mps_names to [mps_key]
@@ -1785,6 +1813,10 @@ module data_toml_parse
 
     to _dtp_map_add_slot_status(map_root, slot, value)
         _dtp_require_active_call_context()
+        give back _dtp_map_add_slot_status_internal(map_root, slot, value)
+    end
+
+    to _dtp_map_add_slot_status_internal(map_root, slot, value)
         // Insert-only variant: when the key already exists the original map is
         // returned unchanged, avoiding a rebuild for set membership and for
         // builder membership where latest values live in the linked head.
@@ -1827,10 +1859,14 @@ module data_toml_parse
 
     to _dtp_map_lookup(map_root, key)
         _dtp_require_active_call_context()
+        give back _dtp_map_lookup_internal(map_root, key)
+    end
+
+    to _dtp_map_lookup_internal(map_root, key)
         if map_root is nothing then
             give back nothing
         end
-        give back _dtp_map_lookup_slot(map_root, _dtp_map_slot(key))
+        give back _dtp_map_lookup_slot_internal(map_root, _dtp_map_slot_internal(key))
     end
 
     to _dtp_map_put(map_root, key, value)
@@ -2024,6 +2060,41 @@ module data_toml_parse
         end
         give back no
     end
+    to _dtp_has_builder_marker_internal(value)
+        if not is_record(value) then
+            give back no
+        end
+        try
+            collections.field(value, _dtp_builder_field)
+            give back yes
+        catch problem
+            give back no
+        end
+    end
+
+    to _dtp_has_array_marker_internal(value)
+        if not is_record(value) then
+            give back no
+        end
+        try
+            collections.field(value, _dtp_array_field)
+            give back yes
+        catch problem
+            give back no
+        end
+    end
+
+    to _dtp_has_wrapper_marker_internal(value)
+        if not is_record(value) then
+            give back no
+        end
+        try
+            collections.field(value, _dtp_wrapper_field)
+            give back yes
+        catch problem
+            give back no
+        end
+    end
 
     to _dtp_builder_node_valid(node)
         if not is_record(node) then
@@ -2053,17 +2124,29 @@ module data_toml_parse
 
     to _dtp_builder_head(value)
         _dtp_require_active_call_context()
+        give back _dtp_builder_head_internal(value)
+    end
+
+    to _dtp_builder_head_internal(value)
         give back collections.field(value, "head")
     end
 
     to _dtp_builder_map(value)
         _dtp_require_active_call_context()
+        give back _dtp_builder_map_internal(value)
+    end
+
+    to _dtp_builder_map_internal(value)
         give back collections.field(value, "map")
     end
 
     to _dtp_builder_with(value, head, map_root)
         _dtp_require_active_call_context()
         _dtp_require_parse_phase()
+        give back _dtp_builder_with_internal(value, head, map_root)
+    end
+
+    to _dtp_builder_with_internal(value, head, map_root)
         give back collections.namedtuple([_dtp_builder_field, "head", "map"], [_dtp_builder_tag, head, map_root])
     end
 
@@ -2154,6 +2237,59 @@ module data_toml_parse
             set bnv_index to bnv_index - 1
         end
         give back [bnv_names, bnv_values]
+    end
+
+    to _dtp_builder_names_values_trusted(value)
+        // Internal-only traversal for builders whose tag and shape were
+        // already authenticated by _dtp_is_builder in the calling parser.
+        set bnvt_reversed to []
+        set bnvt_node to collections.field(value, "head")
+        set bnvt_has_update to no
+        set bnvt_steps to 0
+        while bnvt_node is not nothing
+            set bnvt_steps to bnvt_steps + 1
+            if bnvt_steps is greater than DTP_MAX_TRAVERSAL_NODES then
+                _dtp_fail("TOML value traversal exceeds maximum supported size")
+            end
+            append("bnvt_reversed", bnvt_node)
+            if collections.field(bnvt_node, "update") is yes then
+                set bnvt_has_update to yes
+            end
+            set bnvt_node to collections.field(bnvt_node, "next")
+        end
+        set bnvt_updates to nothing
+        if bnvt_has_update is yes then
+            set bnvt_updates to collections.defaultdict(nothing)
+            set bnvt_index to length(bnvt_reversed) - 1
+            while bnvt_index is greater than or equal to 0
+                set bnvt_node to bnvt_reversed[bnvt_index]
+                if collections.field(bnvt_node, "update") is yes then
+                    set bnvt_updates to collections.put(bnvt_updates, collections.field(bnvt_node, "slot"), collections.field(bnvt_node, "value"))
+                end
+                set bnvt_index to bnvt_index - 1
+            end
+        end
+        set bnvt_names to []
+        set bnvt_values to []
+        set bnvt_index to length(bnvt_reversed) - 1
+        while bnvt_index is greater than or equal to 0
+            set bnvt_node to bnvt_reversed[bnvt_index]
+            if collections.field(bnvt_node, "update") is no then
+                append("bnvt_names", collections.field(bnvt_node, "key"))
+                if bnvt_updates is nothing then
+                    append("bnvt_values", collections.field(bnvt_node, "value"))
+                else
+                    set bnvt_updated to collections.get(bnvt_updates, collections.field(bnvt_node, "slot"))
+                    if bnvt_updated is nothing or bnvt_updated.value is nothing then
+                        append("bnvt_values", collections.field(bnvt_node, "value"))
+                    else
+                        append("bnvt_values", bnvt_updated.value)
+                    end
+                end
+            end
+            set bnvt_index to bnvt_index - 1
+        end
+        give back [bnvt_names, bnvt_values]
     end
 
     to _dtp_builder_values(value)
@@ -3769,19 +3905,23 @@ module data_toml_parse
 
     to _dtp_builder_put_new(builder, key, value)
         _dtp_require_active_call_context()
+        give back _dtp_builder_put_new_internal(builder, key, value)
+    end
+
+    to _dtp_builder_put_new_internal(builder, key, value)
         // Fast path for scalar assignments: one slot hash, duplicate check,
         // node charge and map put without re-hashing the key twice.
         _dtp_reject_reserved_key(key)
-        set bpn_slot to _dtp_map_slot(key)
-        set bpn_map to _dtp_builder_map(builder)
-        set bpn_result to _dtp_map_add_slot_status(bpn_map, bpn_slot, yes)
+        set bpn_slot to _dtp_map_slot_internal(key)
+        set bpn_map to _dtp_builder_map_internal(builder)
+        set bpn_result to _dtp_map_add_slot_status_internal(bpn_map, bpn_slot, yes)
         if bpn_result[0] is yes then
             _dtp_fail("duplicate TOML key")
         end
         _dtp_node_charge_active()
         set bpn_map to bpn_result[1]
-        set bpn_head to {key: key, value: value, slot: bpn_slot, update: no, next: _dtp_builder_head(builder)}
-        give back _dtp_builder_with(builder, bpn_head, bpn_map)
+        set bpn_head to {key: key, value: value, slot: bpn_slot, update: no, next: _dtp_builder_head_internal(builder)}
+        give back _dtp_builder_with_internal(builder, bpn_head, bpn_map)
     end
 
     to _dtp_tail(path)
@@ -4373,6 +4513,12 @@ module data_toml_parse
         end
         set sp_parents to [container]
         set sp_current to container
+        set sp_current_flag to no
+        if _dtp_is_builder(container) then
+            set sp_current_flag to yes
+        end
+        set sp_parent_flags to [sp_current_flag]
+        set sp_child_slots to []
         set sp_depth to 0
         set sp_existing_depth to 0
         set sp_steps to 0
@@ -4391,6 +4537,7 @@ module data_toml_parse
             _dtp_charge_active(sp_step_charge)
             _dtp_lookup_work_check_active(sp_work)
             set sp_next to nothing
+            set sp_found_slot to nothing
             set sp_descended_only to no
             if is_list(sp_current) then
                 if _dtp_is_index(sp_key) then
@@ -4417,25 +4564,28 @@ module data_toml_parse
                     set sp_descended_only to yes
                 end
             else if is_record(sp_current) then
-                if _dtp_is_builder(sp_current) then
-                    // Validate the builder tag once for both membership and
-                    // value lookup instead of paying it inside _dtp_has and
-                    // _dtp_field separately on every path level.
-                    if _dtp_map_lookup(_dtp_builder_map(sp_current), sp_key) is not nothing then
-                        set sp_bnode to _dtp_builder_head(sp_current)
-                        set sp_bfound to no
-                        while sp_bnode is not nothing
-                            _dtp_charge_active(1)
-                            if sp_bnode.key is sp_key then
-                                set sp_next to sp_bnode.value
-                                set sp_bfound to yes
-                                break
-                            end
-                            set sp_bnode to sp_bnode.next
+                if sp_current_flag is yes then
+                    // The linked head stores the latest node first, so scan
+                    // it directly and keep map lookup only as a consistency
+                    // fallback for keys absent from the head.
+                    set sp_bnode to _dtp_builder_head(sp_current)
+                    set sp_bfound to no
+                    while sp_bnode is not nothing
+                        _dtp_charge_active(1)
+                        if sp_bnode.key is sp_key then
+                            set sp_next to sp_bnode.value
+                            set sp_found_slot to sp_bnode.slot
+                            set sp_bfound to yes
+                            break
                         end
-                        if sp_bfound is no then
-                            _dtp_fail("missing field '" + _dtp_excerpt(sp_key) + "'")
-                        end
+                        set sp_bnode to sp_bnode.next
+                    end
+                    if sp_bfound is yes then
+                        // Preserve the map-slot charge skipped by the direct
+                        // head hit so parse work accounting stays identical.
+                        _dtp_charge_active(sp_step_charge)
+                    else if _dtp_map_lookup(_dtp_builder_map(sp_current), sp_key) is not nothing then
+                        _dtp_fail("missing field '" + _dtp_excerpt(sp_key) + "'")
                     end
                 else if not _dtp_is_wrapper(sp_current) then
                     if _dtp_has_direct_field(sp_current, sp_key) then
@@ -4445,7 +4595,12 @@ module data_toml_parse
             end
             if sp_descended_only is yes then
                 set sp_existing_depth to sp_depth
+                set sp_current_flag to no
+                if _dtp_is_builder(sp_current) then
+                    set sp_current_flag to yes
+                end
             else
+                append("sp_child_slots", sp_found_slot)
                 if sp_next is nothing then
                     set sp_existing_depth to sp_depth
                     break
@@ -4458,7 +4613,13 @@ module data_toml_parse
                     end
                 end
                 append("sp_parents", sp_next)
+                set sp_next_flag to no
+                if _dtp_is_builder(sp_next) then
+                    set sp_next_flag to yes
+                end
+                append("sp_parent_flags", sp_next_flag)
                 set sp_current to sp_next
+                set sp_current_flag to sp_next_flag
                 set sp_depth to sp_depth + 1
                 set sp_existing_depth to sp_depth
             end
@@ -4467,28 +4628,45 @@ module data_toml_parse
         set sp_depth to length(path) - 1
         while sp_depth is greater than or equal to 0
             set sp_parent to nothing
+            set sp_parent_is_builder to no
             if sp_depth is less than or equal to sp_existing_depth then
                 set sp_parent to sp_parents[sp_depth]
+                set sp_parent_is_builder to sp_parent_flags[sp_depth]
             else
                 set sp_parent to _dtp_empty_for([path[sp_depth]])
+                if not is_number(path[sp_depth]) then
+                    set sp_parent_is_builder to yes
+                end
             end
             set sp_rebuild_key to path[sp_depth]
-            if _dtp_is_builder(sp_parent) then
-                // Inline builder update avoids _dtp_put_child/_dtp_record_set
-                // revalidating the same authentic builder tag at every level
-                // while preserving reserved-key, node-charge and update-flag
-                // semantics exactly.
-                _dtp_reject_reserved_key(sp_rebuild_key)
-                set sp_bslot to _dtp_map_slot(sp_rebuild_key)
-                set sp_bres to _dtp_map_add_slot_status(_dtp_builder_map(sp_parent), sp_bslot, yes)
-                if sp_bres[0] is no then
-                    _dtp_node_charge_active()
-                    set sp_bupdate to no
-                else
+            if sp_parent_is_builder is yes then
+                // Inline builder update reuses slots discovered during descent
+                // so repeated deep prefix updates avoid per-level map hashing
+                // and tag revalidation while preserving node-charge and
+                // update-flag semantics exactly.
+                set sp_use_slot to nothing
+                if sp_depth is less than length(sp_child_slots) then
+                    set sp_use_slot to sp_child_slots[sp_depth]
+                end
+                if sp_use_slot is not nothing then
+                    _dtp_charge_active(_dtp_byte_len(sp_rebuild_key) + 1)
+                    set sp_bslot to sp_use_slot
                     set sp_bupdate to yes
+                    set sp_bmap to _dtp_builder_map(sp_parent)
+                else
+                    _dtp_reject_reserved_key(sp_rebuild_key)
+                    set sp_bslot to _dtp_map_slot(sp_rebuild_key)
+                    set sp_bres to _dtp_map_add_slot_status(_dtp_builder_map(sp_parent), sp_bslot, yes)
+                    if sp_bres[0] is no then
+                        _dtp_node_charge_active()
+                        set sp_bupdate to no
+                    else
+                        set sp_bupdate to yes
+                    end
+                    set sp_bmap to sp_bres[1]
                 end
                 set sp_bhead to {key: sp_rebuild_key, value: sp_built, slot: sp_bslot, update: sp_bupdate, next: _dtp_builder_head(sp_parent)}
-                set sp_built to _dtp_builder_with(sp_parent, sp_bhead, sp_bres[1])
+                set sp_built to _dtp_builder_with(sp_parent, sp_bhead, sp_bmap)
             else
                 set sp_built to _dtp_put_child(sp_parent, sp_rebuild_key, sp_built)
             end
@@ -4497,12 +4675,206 @@ module data_toml_parse
         give back sp_built
     end
 
+    to _dtp_set_path_internal(container, path, value)
+        // Parser-internal setter. Containers and path values have been
+        // produced or validated by the active parse call; internal marker
+        // presence replaces repeated constant-time tag authentication while
+        // preserving all work, node, depth, and error semantics.
+        if length(path) is 0 then
+            give back value
+        end
+        if length(path) is greater than DTP_MAX_DEPTH + 1 then
+            _dtp_fail("TOML path exceeds maximum depth")
+        end
+        set spi_parents to [container]
+        set spi_current to container
+        set spi_current_kind to 0
+        if is_list(container) then
+            set spi_current_kind to 3
+        else if _dtp_has_builder_marker_internal(container) then
+            set spi_current_kind to 1
+        else if _dtp_has_array_marker_internal(container) then
+            set spi_current_kind to 2
+        else if is_record(container) then
+            if _dtp_has_wrapper_marker_internal(container) then
+                set spi_current_kind to 5
+            else
+                set spi_current_kind to 4
+            end
+        end
+        set spi_parent_flags to [spi_current_kind is 1]
+        set spi_child_slots to []
+        set spi_depth to 0
+        set spi_existing_depth to 0
+        set spi_steps to 0
+        set spi_work to 1
+        while spi_depth is less than length(path) - 1
+            set spi_steps to spi_steps + 1
+            if spi_steps is greater than DTP_MAX_DEPTH * 4 + 16 then
+                _dtp_fail("TOML path exceeds maximum depth")
+            end
+            set spi_key to path[spi_depth]
+            set spi_step_charge to 1
+            if is_text(spi_key) then
+                set spi_step_charge to spi_step_charge + _dtp_byte_len(spi_key)
+            end
+            set spi_work to spi_work + spi_step_charge
+            _dtp_charge_active(spi_step_charge)
+            _dtp_lookup_work_check_active(spi_work)
+            set spi_next to nothing
+            set spi_found_slot to nothing
+            set spi_descended_only to no
+            if spi_current_kind is 3 then
+                if _dtp_is_index(spi_key) then
+                    set spi_position to _dtp_to_index(spi_key)
+                    if spi_position is greater than or equal to 0 and spi_position is less than length(spi_current) then
+                        set spi_next to spi_current[spi_position]
+                    end
+                else if is_number(spi_key) then
+                    _dtp_fail("array index is out of range")
+                else if length(spi_current) is greater than 0 then
+                    set spi_current to spi_current[length(spi_current) - 1]
+                    set spi_descended_only to yes
+                end
+            else if spi_current_kind is 2 then
+                if _dtp_is_index(spi_key) then
+                    set spi_get to _dtp_array_builder_get(spi_current, spi_key)
+                    if spi_get.found is yes then
+                        set spi_next to spi_get.value
+                    end
+                else if is_number(spi_key) then
+                    _dtp_fail("array index is out of range")
+                else if _dtp_array_builder_count(spi_current) is greater than 0 then
+                    set spi_current to _dtp_array_builder_last(spi_current)
+                    set spi_descended_only to yes
+                end
+            else if spi_current_kind is 1 then
+                set spi_bnode to collections.field(spi_current, "head")
+                set spi_bfound to no
+                while spi_bnode is not nothing
+                    _dtp_charge_active(1)
+                    if spi_bnode.key is spi_key then
+                        set spi_next to spi_bnode.value
+                        set spi_found_slot to spi_bnode.slot
+                        set spi_bfound to yes
+                        break
+                    end
+                    set spi_bnode to spi_bnode.next
+                end
+                if spi_bfound is yes then
+                    _dtp_charge_active(spi_step_charge)
+                end
+            else if spi_current_kind is 4 then
+                if _dtp_has_direct_field(spi_current, spi_key) then
+                    set spi_next to collections.field(spi_current, spi_key)
+                end
+            end
+            if spi_descended_only is yes then
+                set spi_existing_depth to spi_depth
+                set spi_current_kind to 0
+                if is_list(spi_current) then
+                    set spi_current_kind to 3
+                else if _dtp_has_builder_marker_internal(spi_current) then
+                    set spi_current_kind to 1
+                else if _dtp_has_array_marker_internal(spi_current) then
+                    set spi_current_kind to 2
+                else if is_record(spi_current) then
+                    if _dtp_has_wrapper_marker_internal(spi_current) then
+                        set spi_current_kind to 5
+                    else
+                        set spi_current_kind to 4
+                    end
+                end
+            else
+                append("spi_child_slots", spi_found_slot)
+                if spi_next is nothing then
+                    set spi_existing_depth to spi_depth
+                    break
+                end
+                set spi_next_kind to 0
+                if is_list(spi_next) then
+                    set spi_next_kind to 3
+                else if is_record(spi_next) then
+                    if _dtp_has_builder_marker_internal(spi_next) then
+                        set spi_next_kind to 1
+                    else if _dtp_has_array_marker_internal(spi_next) then
+                        set spi_next_kind to 2
+                    else if _dtp_has_wrapper_marker_internal(spi_next) then
+                        set spi_next_kind to 5
+                    else
+                        set spi_next_kind to 4
+                    end
+                end
+                if spi_depth is less than length(path) - 1 then
+                    if spi_next_kind is not 3 and spi_next_kind is not 2 then
+                        if spi_next_kind is not 4 and spi_next_kind is not 1 then
+                            _dtp_fail("dotted keys cannot extend a scalar value")
+                        end
+                    end
+                end
+                append("spi_parents", spi_next)
+                append("spi_parent_flags", spi_next_kind is 1)
+                set spi_current to spi_next
+                set spi_current_kind to spi_next_kind
+                set spi_depth to spi_depth + 1
+                set spi_existing_depth to spi_depth
+            end
+        end
+        set spi_built to value
+        set spi_depth to length(path) - 1
+        while spi_depth is greater than or equal to 0
+            set spi_parent to nothing
+            set spi_parent_is_builder to no
+            if spi_depth is less than or equal to spi_existing_depth then
+                set spi_parent to spi_parents[spi_depth]
+                set spi_parent_is_builder to spi_parent_flags[spi_depth]
+            else
+                set spi_parent to _dtp_empty_for([path[spi_depth]])
+                if not is_number(path[spi_depth]) then
+                    set spi_parent_is_builder to yes
+                end
+            end
+            set spi_rebuild_key to path[spi_depth]
+            if spi_parent_is_builder is yes then
+                set spi_use_slot to nothing
+                if spi_depth is less than length(spi_child_slots) then
+                    set spi_use_slot to spi_child_slots[spi_depth]
+                end
+                if spi_use_slot is not nothing then
+                    _dtp_charge_active(_dtp_byte_len(spi_rebuild_key) + 1)
+                    set spi_bhead to {key: spi_rebuild_key, value: spi_built, slot: spi_use_slot, update: yes, next: _dtp_builder_head_internal(spi_parent)}
+                    set spi_built to _dtp_builder_with_internal(spi_parent, spi_bhead, _dtp_builder_map_internal(spi_parent))
+                else
+                    _dtp_reject_reserved_key(spi_rebuild_key)
+                    set spi_bslot to _dtp_map_slot_internal(spi_rebuild_key)
+                    set spi_bres to _dtp_map_add_slot_status_internal(_dtp_builder_map_internal(spi_parent), spi_bslot, yes)
+                    if spi_bres[0] is no then
+                        _dtp_node_charge_active()
+                        set spi_bupdate to no
+                    else
+                        set spi_bupdate to yes
+                    end
+                    set spi_bhead to {key: spi_rebuild_key, value: spi_built, slot: spi_bslot, update: spi_bupdate, next: _dtp_builder_head_internal(spi_parent)}
+                    set spi_built to _dtp_builder_with_internal(spi_parent, spi_bhead, spi_bres[1])
+                end
+            else
+                set spi_built to _dtp_put_child(spi_parent, spi_rebuild_key, spi_built)
+            end
+            set spi_depth to spi_depth - 1
+        end
+        give back spi_built
+    end
+
     to _dtp_set_has(items, value)
         _dtp_require_active_call_context()
+        give back _dtp_set_has_internal(items, value)
+    end
+
+    to _dtp_set_has_internal(items, value)
         if items is nothing then
             give back no
         end
-        give back _dtp_map_lookup(items, value) is not nothing
+        give back _dtp_map_lookup_internal(items, value) is not nothing
     end
 
     to _dtp_get_header_parent(container, path)
@@ -4622,6 +4994,10 @@ module data_toml_parse
 
     to _dtp_prefix_reserve()
         _dtp_require_active_call_context()
+        give back _dtp_prefix_reserve_internal()
+    end
+
+    to _dtp_prefix_reserve_internal()
         if _dtp_prefix_serial is greater than or equal to DTP_MAX_PREFIX_ENTRIES then
             _dtp_fail("TOML prefix table exceeds maximum supported size")
         end
@@ -4631,6 +5007,10 @@ module data_toml_parse
 
     to _dtp_key_part_hash(key)
         _dtp_require_active_call_context()
+        give back _dtp_key_part_hash_internal(key)
+    end
+
+    to _dtp_key_part_hash_internal(key)
         // Keys are interned by a length plus two independently salted 31-bit
         // hashes instead of the raw key text. This bounds stored path-ID keys
         // to a constant size so lookups stay O(1) in key length and never
@@ -4667,13 +5047,14 @@ module data_toml_parse
         set kph_base to "h" + to_text(kph_byte_len) + ":" + to_text(kph_first) + ":" + to_text(kph_second)
         // Collision-check the hash against the exact key text so two distinct
         // keys can never share a path/table identity even if the hash collides.
-        set kph_bucket to _dtp_map_lookup(_dtp_key_registry, kph_base)
+        set kph_slot to _dtp_map_slot_internal(kph_base)
+        set kph_bucket to _dtp_map_lookup_slot_internal(_dtp_key_registry, kph_slot)
         set kph_entries to nothing
         if kph_bucket is not nothing then
             set kph_entries to kph_bucket[0]
         end
         if kph_entries is nothing then
-            set kph_reg_result to _dtp_map_put_slot_status(_dtp_key_registry, _dtp_map_slot(kph_base), [[kph_text, 0]])
+            set kph_reg_result to _dtp_map_put_slot_status_internal(_dtp_key_registry, kph_slot, [[kph_text, 0]])
             set _dtp_key_registry to kph_reg_result[1]
             give back kph_base
         end
@@ -4697,20 +5078,24 @@ module data_toml_parse
         end
         set kph_suffix to length(kph_entries)
         append("kph_entries", [kph_text, kph_suffix])
-        set kph_reg_result to _dtp_map_put_slot_status(_dtp_key_registry, _dtp_map_slot(kph_base), kph_entries)
+        set kph_reg_result to _dtp_map_put_slot_status_internal(_dtp_key_registry, kph_slot, kph_entries)
         set _dtp_key_registry to kph_reg_result[1]
         give back kph_base + ":" + to_text(kph_suffix)
     end
 
     to _dtp_prefix_child(parent_id, marker, part)
         _dtp_require_active_call_context()
+        give back _dtp_prefix_child_internal(parent_id, marker, part)
+    end
+
+    to _dtp_prefix_child_internal(parent_id, marker, part)
         _dtp_charge_active(1)
         set pc_child_key to parent_id + "|" + marker + "|" + part
-        set pc_slot to _dtp_map_slot(pc_child_key)
-        set pc_entry to _dtp_map_lookup_slot(_dtp_prefix_ids, pc_slot)
+        set pc_slot to _dtp_map_slot_internal(pc_child_key)
+        set pc_entry to _dtp_map_lookup_slot_internal(_dtp_prefix_ids, pc_slot)
         if pc_entry is nothing then
-            set pc_child_id to _dtp_prefix_reserve()
-            set pc_add_result to _dtp_map_add_slot_status(_dtp_prefix_ids, pc_slot, pc_child_id)
+            set pc_child_id to _dtp_prefix_reserve_internal()
+            set pc_add_result to _dtp_map_add_slot_status_internal(_dtp_prefix_ids, pc_slot, pc_child_id)
             set _dtp_prefix_ids to pc_add_result[1]
             give back pc_child_id
         end
@@ -4718,6 +5103,11 @@ module data_toml_parse
     end
 
     to _dtp_prefix_keys(root, path)
+        _dtp_require_active_call_context()
+        give back _dtp_prefix_keys_internal(root, path)
+    end
+
+    to _dtp_prefix_keys_internal(root, path)
         set pk_keys to []
         set pk_current to root
         set pk_parent_id to "root"
@@ -4738,7 +5128,7 @@ module data_toml_parse
                     else
                         set pk_current to nothing
                     end
-                    set pk_parent_id to _dtp_prefix_child(pk_parent_id, "l", pk_part)
+                    set pk_parent_id to _dtp_prefix_child_internal(pk_parent_id, "l", pk_part)
                     set pk_handled to yes
                 else
                     // Array-of-tables fallback: scope the remaining key to the
@@ -4749,10 +5139,10 @@ module data_toml_parse
                     set pk_last to length(pk_current) - 1
                     if pk_last is greater than or equal to 0 then
                         set pk_current to pk_current[pk_last]
-                        set pk_parent_id to _dtp_prefix_child(pk_parent_id, "l", "i" + to_text(pk_last))
+                        set pk_parent_id to _dtp_prefix_child_internal(pk_parent_id, "l", "i" + to_text(pk_last))
                     else
                         set pk_current to nothing
-                        set pk_parent_id to _dtp_prefix_child(pk_parent_id, "l", "i-1")
+                        set pk_parent_id to _dtp_prefix_child_internal(pk_parent_id, "l", "i-1")
                     end
                 end
             else if _dtp_is_array_builder(pk_current) then
@@ -4772,21 +5162,21 @@ module data_toml_parse
                     else
                         set pk_current to nothing
                     end
-                    set pk_parent_id to _dtp_prefix_child(pk_parent_id, "l", pk_part)
+                    set pk_parent_id to _dtp_prefix_child_internal(pk_parent_id, "l", pk_part)
                     set pk_handled to yes
                 else
                     set pk_last to _dtp_array_builder_count(pk_current) - 1
                     if pk_last is greater than or equal to 0 then
                         set pk_current to _dtp_array_builder_last(pk_current)
-                        set pk_parent_id to _dtp_prefix_child(pk_parent_id, "l", "i" + to_text(pk_last))
+                        set pk_parent_id to _dtp_prefix_child_internal(pk_parent_id, "l", "i" + to_text(pk_last))
                     else
                         set pk_current to nothing
-                        set pk_parent_id to _dtp_prefix_child(pk_parent_id, "l", "i-1")
+                        set pk_parent_id to _dtp_prefix_child_internal(pk_parent_id, "l", "i-1")
                     end
                 end
             end
             if pk_handled is no then
-                set pk_part to "k" + _dtp_key_part_hash(pk_key)
+                set pk_part to "k" + _dtp_key_part_hash_internal(pk_key)
                 if pk_current is nothing then
                 else if _dtp_is_array_builder(pk_current) then
                     if _dtp_is_index(pk_key) then
@@ -4819,7 +5209,7 @@ module data_toml_parse
                 else
                     set pk_current to nothing
                 end
-                set pk_parent_id to _dtp_prefix_child(pk_parent_id, "r", pk_part)
+                set pk_parent_id to _dtp_prefix_child_internal(pk_parent_id, "r", pk_part)
             end
             append("pk_keys", pk_parent_id)
             set pk_index to pk_index + 1
@@ -4905,7 +5295,7 @@ module data_toml_parse
                 set et_current to et_next
             else
                 if et_next is nothing then
-                    set et_root to _dtp_set_path(et_root, path, _dtp_new_builder())
+                    set et_root to _dtp_set_path_internal(et_root, path, _dtp_new_builder())
                     give back et_root
                 end
                 if _dtp_is_wrapper(et_next) then
@@ -4930,14 +5320,19 @@ module data_toml_parse
     end
 
     to _dtp_prefix_ids_records(path, start_depth, parent_id)
+        _dtp_require_active_call_context()
+        give back _dtp_prefix_ids_records_internal(path, start_depth, parent_id)
+    end
+
+    to _dtp_prefix_ids_records_internal(path, start_depth, parent_id)
         set pr_ids to []
         set pr_parent to parent_id
         set pr_index to start_depth
         while pr_index is less than length(path)
             _dtp_charge_active(1)
             set pr_key to path[pr_index]
-            set pr_part to "k" + _dtp_key_part_hash(pr_key)
-            set pr_child_id to _dtp_prefix_child(pr_parent, "r", pr_part)
+            set pr_part to "k" + _dtp_key_part_hash_internal(pr_key)
+            set pr_child_id to _dtp_prefix_child_internal(pr_parent, "r", pr_part)
             set pr_parent to pr_child_id
             append("pr_ids", pr_child_id)
             set pr_index to pr_index + 1
@@ -4951,8 +5346,12 @@ module data_toml_parse
 
     to _dtp_add_unique(items, value)
         _dtp_require_active_call_context()
-        set au_slot to _dtp_map_slot(value)
-        set au_result to _dtp_map_add_slot_status(items, au_slot, yes)
+        give back _dtp_add_unique_internal(items, value)
+    end
+
+    to _dtp_add_unique_internal(items, value)
+        set au_slot to _dtp_map_slot_internal(value)
+        set au_result to _dtp_map_add_slot_status_internal(items, au_slot, yes)
         if _dtp_active is yes and au_result[0] is no then
             _dtp_node_charge_active()
         end
@@ -4971,9 +5370,14 @@ module data_toml_parse
     end
 
     to _dtp_path_in_namespaces(root, path, namespace_keys)
-        set pn_keys to _dtp_prefix_keys(root, path)
+        _dtp_require_active_call_context()
+        give back _dtp_path_in_namespaces_internal(root, path, namespace_keys)
+    end
+
+    to _dtp_path_in_namespaces_internal(root, path, namespace_keys)
+        set pn_keys to _dtp_prefix_keys_internal(root, path)
         for each pn_key in pn_keys
-            if _dtp_set_has(namespace_keys, pn_key) then
+            if _dtp_set_has_internal(namespace_keys, pn_key) then
                 give back yes
             end
         end
@@ -4981,9 +5385,14 @@ module data_toml_parse
     end
 
     to _dtp_prefix_keys_in_namespace(prefix_keys, namespace_keys, start_index)
+        _dtp_require_active_call_context()
+        give back _dtp_prefix_keys_in_namespace_internal(prefix_keys, namespace_keys, start_index)
+    end
+
+    to _dtp_prefix_keys_in_namespace_internal(prefix_keys, namespace_keys, start_index)
         set pn_index to start_index
         while pn_index is less than length(prefix_keys)
-            if _dtp_set_has(namespace_keys, prefix_keys[pn_index]) then
+            if _dtp_set_has_internal(namespace_keys, prefix_keys[pn_index]) then
                 give back yes
             end
             set pn_index to pn_index + 1
@@ -4992,6 +5401,11 @@ module data_toml_parse
     end
 
     to _dtp_dotted_prefix_conflict(container, path)
+        _dtp_require_active_call_context()
+        give back _dtp_dotted_prefix_conflict_internal(container, path)
+    end
+
+    to _dtp_dotted_prefix_conflict_internal(container, path)
         // Walk a dotted path once and fail when an existing non-table value
         // (scalar, wrapper or list) would be overwritten by an implicit table.
         if length(path) is less than 2 then
@@ -5004,11 +5418,11 @@ module data_toml_parse
                 give back no
             end
             set dpc_key to path[dpc_index]
-            if _dtp_is_builder(dpc_current) then
-                if _dtp_map_lookup(_dtp_builder_map(dpc_current), dpc_key) is nothing then
+            if _dtp_has_builder_marker_internal(dpc_current) then
+                if _dtp_map_lookup_internal(_dtp_builder_map_internal(dpc_current), dpc_key) is nothing then
                     give back no
                 end
-                set dpc_bnode to _dtp_builder_head(dpc_current)
+                set dpc_bnode to _dtp_builder_head_internal(dpc_current)
                 set dpc_bfound to no
                 while dpc_bnode is not nothing
                     _dtp_charge_active(1)
@@ -5023,7 +5437,7 @@ module data_toml_parse
                     _dtp_fail("missing field '" + _dtp_excerpt(dpc_key) + "'")
                 end
             else
-                if _dtp_is_wrapper(dpc_current) or _dtp_is_array_builder(dpc_current) then
+                if _dtp_is_wrapper(dpc_current) or _dtp_has_array_marker_internal(dpc_current) then
                     give back no
                 end
                 if not _dtp_has_direct_field(dpc_current, dpc_key) then
@@ -5031,7 +5445,7 @@ module data_toml_parse
                 end
                 set dpc_next to collections.field(dpc_current, dpc_key)
             end
-            if is_record(dpc_next) and not _dtp_is_wrapper(dpc_next) and not _dtp_is_array_builder(dpc_next) then
+            if is_record(dpc_next) and not _dtp_is_wrapper(dpc_next) and not _dtp_has_array_marker_internal(dpc_next) then
                 set dpc_current to dpc_next
             else
                 give back yes
@@ -5196,6 +5610,19 @@ module data_toml_parse
 
     to _dtp_skip_spaces()
         _dtp_require_active_call_context()
+        give back _dtp_skip_spaces_internal()
+    end
+
+    to _dtp_skip_spaces_internal()
+        if _dtp_ascii_source is yes then
+            if _dtp_pos is less than 0 or _dtp_pos is greater than or equal to _dtp_total then
+                give back nothing
+            end
+            set ss_first to _dtp_source_bytes[_dtp_pos]
+            if ss_first is not 32 and ss_first is not 9 then
+                give back nothing
+            end
+        end
         set ss_source to _dtp_source
         set ss_total to _dtp_total
         set ss_pos to _dtp_pos
@@ -5304,6 +5731,19 @@ module data_toml_parse
 
     to _dtp_skip_document_space()
         _dtp_require_active_call_context()
+        give back _dtp_skip_document_space_internal()
+    end
+
+    to _dtp_skip_document_space_internal()
+        if _dtp_ascii_source is yes then
+            if _dtp_pos is less than 0 or _dtp_pos is greater than or equal to _dtp_total then
+                give back nothing
+            end
+            set sd_first to _dtp_source_bytes[_dtp_pos]
+            if sd_first is not 32 and sd_first is not 9 and sd_first is not 10 and sd_first is not 13 and sd_first is not 35 then
+                give back nothing
+            end
+        end
         set sd_source to _dtp_source
         set sd_bytes to _dtp_source_bytes
         set sd_total to _dtp_total
@@ -5380,6 +5820,16 @@ module data_toml_parse
 
     to _dtp_finish_line()
         _dtp_require_active_call_context()
+        give back _dtp_finish_line_internal()
+    end
+
+    to _dtp_finish_line_internal()
+        if _dtp_ascii_source is yes and _dtp_pos is greater than or equal to 0 and _dtp_pos is less than _dtp_total then
+            if _dtp_source_bytes[_dtp_pos] is 10 then
+                set _dtp_pos to _dtp_pos + 1
+                give back nothing
+            end
+        end
         set fl_source to _dtp_source
         set fl_bytes to _dtp_source_bytes
         set fl_total to _dtp_total
@@ -6085,16 +6535,109 @@ module data_toml_parse
         give back _dtp_check_key_size(pk_key)
     end
 
+    to _dtp_parse_key_path_ascii_fast()
+        // Inline scanner for the common ASCII bare-key dotted path. Returns
+        // nothing without retaining mutations when any quoted/spaced/edge
+        // form is encountered so the general parser owns exact diagnostics.
+        set kpf_start_pos to _dtp_pos
+        set kpf_start_work to _dtp_parse_work
+        set kpf_bytes to _dtp_source_bytes
+        set kpf_total to _dtp_total
+        set kpf_pos to _dtp_pos
+        if kpf_pos is less than 0 or kpf_pos is greater than or equal to kpf_total then
+            give back nothing
+        end
+        set kpf_path to []
+        set kpf_running to yes
+        while kpf_running is yes
+            set kpf_spaces to 0
+            while kpf_pos is less than kpf_total
+                set kpf_byte to kpf_bytes[kpf_pos]
+                if kpf_byte is 32 or kpf_byte is 9 then
+                    set kpf_spaces to kpf_spaces + 1
+                    set kpf_pos to kpf_pos + 1
+                else
+                    break
+                end
+            end
+            if kpf_spaces is greater than 0 then
+                _dtp_charge_active(kpf_spaces)
+            end
+            if kpf_pos is greater than or equal to kpf_total then
+                set _dtp_pos to kpf_start_pos
+                set _dtp_parse_work to kpf_start_work
+                give back nothing
+            end
+            set kpf_byte to kpf_bytes[kpf_pos]
+            if not ((kpf_byte is greater than or equal to 48 and kpf_byte is less than or equal to 57) or (kpf_byte is greater than or equal to 65 and kpf_byte is less than or equal to 90) or (kpf_byte is greater than or equal to 97 and kpf_byte is less than or equal to 122) or kpf_byte is 95 or kpf_byte is 45) then
+                set _dtp_pos to kpf_start_pos
+                set _dtp_parse_work to kpf_start_work
+                give back nothing
+            end
+            _dtp_charge_active(1)
+            set kpf_key_start to kpf_pos
+            while kpf_pos is less than kpf_total
+                set kpf_byte to kpf_bytes[kpf_pos]
+                if (kpf_byte is greater than or equal to 48 and kpf_byte is less than or equal to 57) or (kpf_byte is greater than or equal to 65 and kpf_byte is less than or equal to 90) or (kpf_byte is greater than or equal to 97 and kpf_byte is less than or equal to 122) or kpf_byte is 95 or kpf_byte is 45 then
+                    set kpf_pos to kpf_pos + 1
+                else
+                    break
+                end
+            end
+            set kpf_key_len to kpf_pos - kpf_key_start
+            if kpf_key_len is greater than DTP_MAX_KEY_LENGTH then
+                set _dtp_pos to kpf_start_pos
+                set _dtp_parse_work to kpf_start_work
+                give back nothing
+            end
+            append("kpf_path", text.slice(_dtp_source, kpf_key_start, kpf_key_len))
+            if length(kpf_path) is greater than DTP_MAX_DEPTH then
+                set _dtp_pos to kpf_pos
+                _dtp_fail("maximum TOML nesting depth exceeded")
+            end
+            set kpf_spaces to 0
+            while kpf_pos is less than kpf_total
+                set kpf_byte to kpf_bytes[kpf_pos]
+                if kpf_byte is 32 or kpf_byte is 9 then
+                    set kpf_spaces to kpf_spaces + 1
+                    set kpf_pos to kpf_pos + 1
+                else
+                    break
+                end
+            end
+            if kpf_spaces is greater than 0 then
+                _dtp_charge_active(kpf_spaces)
+            end
+            if kpf_pos is less than kpf_total and kpf_bytes[kpf_pos] is 46 then
+                set kpf_pos to kpf_pos + 1
+            else
+                set kpf_running to no
+            end
+        end
+        set _dtp_pos to kpf_pos
+        give back kpf_path
+    end
+
     to _dtp_parse_key_path()
         _dtp_require_active_call_context()
+        give back _dtp_parse_key_path_internal()
+    end
+
+    to _dtp_parse_key_path_internal()
+        if _dtp_ascii_source is yes then
+            set kp_fast_path to _dtp_parse_key_path_ascii_fast()
+            if kp_fast_path is not nothing then
+                give back kp_fast_path
+            end
+        end
         set kp_path to []
         set kp_running to yes
         while kp_running is yes
             _dtp_charge_active(1)
-            _dtp_skip_spaces()
+            _dtp_skip_spaces_internal()
             set kp_key to _dtp_parse_key()
             append("kp_path", kp_key)
-            _dtp_skip_spaces()
+            _dtp_skip_spaces_internal()
             if _dtp_peek() is "." then
                 _dtp_advance(1)
             else
@@ -6197,6 +6740,11 @@ module data_toml_parse
     end
 
     to _dtp_parse_based_integer(digits, base)
+        set pbi_parts to _dtp_parse_based_integer_parts(digits, base)
+        give back pbi_parts[0]
+    end
+
+    to _dtp_parse_based_integer_parts(digits, base)
         if digits is "" then
             _dtp_fail("a based integer needs at least one digit")
         end
@@ -6260,8 +6808,10 @@ module data_toml_parse
             _dtp_fail("integer is out of range")
         end
         // Preserve the exact decimal object end-to-end; never round a 64-bit
-        // integer through binary floating point.
-        give back bi_exact
+        // integer through binary floating point. Also return the canonical
+        // digit run without leading zeros so callers can bound raw metadata
+        // for extremely long zero-prefixed spellings.
+        give back [bi_exact, bi_clean]
     end
 
     to _dtp_valid_float(value)
@@ -6573,7 +7123,33 @@ module data_toml_parse
         give back yes
     end
 
+    to _dtp_validate_number_token_cap(token)
+        if not is_text(token) then
+            _dtp_fail("TOML value token exceeds maximum supported length")
+        end
+        set ntc_len to length(token)
+        if ntc_len is greater than DTP_MAX_TOKEN_LENGTH then
+            _dtp_fail("TOML value token exceeds maximum supported length")
+        end
+        if ntc_len is greater than DTP_MAX_NUMBER_TOKEN_LENGTH then
+            set ntc_prefix_start to 0
+            if starts_with(token, "+") or starts_with(token, "-") then
+                set ntc_prefix_start to 1
+            end
+            set ntc_prefix to lowercase(text.slice(token, ntc_prefix_start, 2))
+            if ntc_prefix is not "0x" and ntc_prefix is not "0o" and ntc_prefix is not "0b" then
+                // Preserve the established invalid-number diagnostic and
+                // bounded excerpt while still rejecting before type-specific
+                // parsing or full-token scans can run.
+                _dtp_fail("invalid TOML number or date '" + _dtp_excerpt(token) + "': token exceeds maximum supported length")
+            end
+        end
+        give back nothing
+    end
+
     to _dtp_parse_number(token)
+        _dtp_require_active_call_context()
+        _dtp_validate_number_token_cap(token)
         if not _dtp_valid_underscores(token) then
             _dtp_fail("invalid underscore placement in a number")
         end
@@ -6597,13 +7173,16 @@ module data_toml_parse
             end
         end
         if starts_with(pn_text, "0x") then
-            give back _dtp_wrap("integer", _dtp_parse_based_integer(text.slice(pn_text, 2, length(pn_text) - 2), 16), pn_text)
+            set pn_based_parts to _dtp_parse_based_integer_parts(text.slice(pn_text, 2, length(pn_text) - 2), 16)
+            give back _dtp_wrap("integer", pn_based_parts[0], "0x" + pn_based_parts[1])
         end
         if starts_with(pn_text, "0o") then
-            give back _dtp_wrap("integer", _dtp_parse_based_integer(text.slice(pn_text, 2, length(pn_text) - 2), 8), pn_text)
+            set pn_based_parts to _dtp_parse_based_integer_parts(text.slice(pn_text, 2, length(pn_text) - 2), 8)
+            give back _dtp_wrap("integer", pn_based_parts[0], "0o" + pn_based_parts[1])
         end
         if starts_with(pn_text, "0b") then
-            give back _dtp_wrap("integer", _dtp_parse_based_integer(text.slice(pn_text, 2, length(pn_text) - 2), 2), pn_text)
+            set pn_based_parts to _dtp_parse_based_integer_parts(text.slice(pn_text, 2, length(pn_text) - 2), 2)
+            give back _dtp_wrap("integer", pn_based_parts[0], "0b" + pn_based_parts[1])
         end
         if _dtp_all_digits(pn_text) then
             if length(pn_text) is greater than 1 and starts_with(pn_text, "0") then
@@ -6647,6 +7226,10 @@ module data_toml_parse
 
     to _dtp_try_ascii_small_integer()
         _dtp_require_active_call_context()
+        give back _dtp_try_ascii_small_integer_internal()
+    end
+
+    to _dtp_try_ascii_small_integer_internal()
         if _dtp_ascii_source is no then
             give back nothing
         end
@@ -6746,6 +7329,7 @@ module data_toml_parse
     end
 
     to _dtp_parse_scalar_token(token)
+        _dtp_require_active_call_context()
         if token is "true" then
             give back yes
         end
@@ -6765,18 +7349,7 @@ module data_toml_parse
         if st_fast_int is not nothing then
             give back st_fast_int
         end
-        if length(token) is greater than DTP_MAX_NUMBER_TOKEN_LENGTH then
-            set st_cap_text to token
-            if starts_with(st_cap_text, "+") or starts_with(st_cap_text, "-") then
-                set st_cap_text to text.slice(st_cap_text, 1, length(st_cap_text) - 1)
-            end
-            if length(st_cap_text) is greater than 0 and _dtp_is_digit(text.slice(st_cap_text, 0, 1)) then
-                set st_cap_lower to lowercase(st_cap_text)
-                if not starts_with(st_cap_lower, "0x") and not starts_with(st_cap_lower, "0o") and not starts_with(st_cap_lower, "0b") then
-                    _dtp_fail("TOML value token exceeds maximum supported length")
-                end
-            end
-        end
+        _dtp_validate_number_token_cap(token)
         set st_dt_candidate to no
         if length(token) is greater than or equal to 8 then
             if text.index_of(token, ":") is not nothing then
@@ -6869,6 +7442,7 @@ module data_toml_parse
         set sb_total to _dtp_total
         set sb_source to _dtp_source
         set sb_size to 0
+        set sb_pending to 0
         if _dtp_ascii_source is yes then
             set sb_bytes to _dtp_source_bytes
             set sb_running to yes
@@ -6879,6 +7453,11 @@ module data_toml_parse
                     set sb_byte to sb_bytes[sb_pos]
                     if sb_byte is greater than 32 and sb_byte is less than 127 and sb_byte is not 35 and sb_byte is not 44 and sb_byte is not 93 and sb_byte is not 125 then
                         set sb_size to sb_size + 1
+                        set sb_pending to sb_pending + 1
+                        if sb_pending is greater than or equal to 1024 then
+                            _dtp_charge_active(sb_pending)
+                            set sb_pending to 0
+                        end
                         if sb_size is greater than DTP_MAX_TOKEN_LENGTH then
                             set _dtp_pos to sb_pos
                             _dtp_fail("TOML value token exceeds maximum supported length")
@@ -6896,6 +7475,11 @@ module data_toml_parse
                         end
                         if sb_date_space is yes then
                             set sb_size to sb_size + 1
+                            set sb_pending to sb_pending + 1
+                            if sb_pending is greater than or equal to 1024 then
+                                _dtp_charge_active(sb_pending)
+                                set sb_pending to 0
+                            end
                             if sb_size is greater than DTP_MAX_TOKEN_LENGTH then
                                 set _dtp_pos to sb_pos
                                 _dtp_fail("TOML value token exceeds maximum supported length")
@@ -6908,6 +7492,10 @@ module data_toml_parse
                         set sb_running to no
                     end
                 end
+            end
+            if sb_pending is greater than 0 then
+                _dtp_charge_active(sb_pending)
+                set sb_pending to 0
             end
             set _dtp_pos to sb_pos
             give back trim(text.slice(sb_source, sb_start, sb_pos - sb_start))
@@ -6931,7 +7519,13 @@ module data_toml_parse
                         end
                     end
                     if sb_date_space is yes then
-                        set sb_size to sb_size + _dtp_char_size_at(sb_pos)
+                        set sb_date_space_size to _dtp_char_size_at(sb_pos)
+                        set sb_size to sb_size + sb_date_space_size
+                        set sb_pending to sb_pending + sb_date_space_size
+                        if sb_pending is greater than or equal to 1024 then
+                            _dtp_charge_active(sb_pending)
+                            set sb_pending to 0
+                        end
                         if sb_size is greater than DTP_MAX_TOKEN_LENGTH then
                             set _dtp_pos to sb_pos
                             _dtp_fail("TOML value token exceeds maximum supported length")
@@ -6943,7 +7537,13 @@ module data_toml_parse
                 else if sb_character is "" or sb_character is "," or sb_character is "]" or sb_character is "}" or sb_character is "#" or sb_character is "\n" or sb_character is "\r" or text.index_of(_dtp_forbidden_controls, sb_character) is not nothing then
                     set sb_running to no
                 else
-                    set sb_size to sb_size + _dtp_char_size_at(sb_pos)
+                    set sb_char_size to _dtp_char_size_at(sb_pos)
+                    set sb_size to sb_size + sb_char_size
+                    set sb_pending to sb_pending + sb_char_size
+                    if sb_pending is greater than or equal to 1024 then
+                        _dtp_charge_active(sb_pending)
+                        set sb_pending to 0
+                    end
                     if sb_size is greater than DTP_MAX_TOKEN_LENGTH then
                         set _dtp_pos to sb_pos
                         _dtp_fail("TOML value token exceeds maximum supported length")
@@ -6951,6 +7551,10 @@ module data_toml_parse
                     set sb_pos to sb_pos + 1
                 end
             end
+        end
+        if sb_pending is greater than 0 then
+            _dtp_charge_active(sb_pending)
+            set sb_pending to 0
         end
         set _dtp_pos to sb_pos
         give back trim(text.slice(sb_source, sb_start, sb_pos - sb_start))
@@ -7045,6 +7649,132 @@ module data_toml_parse
         give back {ok: ok, value: value, items: items, nodes: _dtp_parse_nodes - start_nodes, work: _dtp_parse_work - start_work}
     end
 
+    to _dtp_try_flat_int_array(start_depth, fa_start_nodes, fa_start_work)
+        // Specialized all-integer flat-array scanner. It performs only local
+        // mutations and returns nothing for any pattern outside the simple
+        // ASCII unsigned-decimal case so the general parser keeps exact error
+        // and fallback behavior for every other value form.
+        if _dtp_ascii_source is not yes then
+            give back nothing
+        end
+        set fia_bytes to _dtp_source_bytes
+        set fia_total to _dtp_total
+        set fia_pos to _dtp_pos
+        if fia_pos is less than 0 or fia_pos is greater than or equal to fia_total then
+            give back nothing
+        end
+        if fia_bytes[fia_pos] is not 91 then
+            give back nothing
+        end
+        set fia_pos to fia_pos + 1
+        while fia_pos is less than fia_total
+            set fia_byte to fia_bytes[fia_pos]
+            if fia_byte is 32 or fia_byte is 9 or fia_byte is 10 then
+                set fia_pos to fia_pos + 1
+            else
+                break
+            end
+        end
+        if fia_pos is greater than or equal to fia_total then
+            give back nothing
+        end
+        if fia_bytes[fia_pos] is 93 then
+            set _dtp_pos to fia_pos + 1
+            give back _dtp_flat_result(yes, [], [], fa_start_nodes, fa_start_work)
+        end
+        if start_depth is greater than DTP_MAX_DEPTH then
+            give back nothing
+        end
+        set fia_work_limit to DTP_MAX_PARSE_WORK - fa_start_work
+        set fia_node_limit to DTP_MAX_PARSE_NODES - fa_start_nodes
+        set fia_items to []
+        set fia_count to 0
+        set fia_running to yes
+        while fia_running is yes
+            if fia_pos is greater than or equal to fia_total then
+                give back nothing
+            end
+            set fia_byte to fia_bytes[fia_pos]
+            if fia_byte is less than 48 or fia_byte is greater than 57 then
+                give back nothing
+            end
+            if fia_byte is 48 and fia_pos + 1 is less than fia_total then
+                set fia_next to fia_bytes[fia_pos + 1]
+                if fia_next is greater than or equal to 48 and fia_next is less than or equal to 57 then
+                    give back nothing
+                end
+            end
+            set fia_value to 0
+            set fia_digits to 0
+            while fia_pos is less than fia_total
+                set fia_byte to fia_bytes[fia_pos]
+                if fia_byte is less than 48 or fia_byte is greater than 57 then
+                    break
+                end
+                set fia_digits to fia_digits + 1
+                if fia_digits is greater than 15 then
+                    give back nothing
+                end
+                set fia_value to fia_value * 10 + (fia_byte - 48)
+                set fia_pos to fia_pos + 1
+            end
+            if fia_pos is greater than or equal to fia_total then
+                give back nothing
+            end
+            set fia_byte to fia_bytes[fia_pos]
+            if fia_byte is not 32 and fia_byte is not 9 and fia_byte is not 10 and fia_byte is not 13 and fia_byte is not 44 and fia_byte is not 93 and fia_byte is not 125 and fia_byte is not 35 then
+                give back nothing
+            end
+            set fia_count to fia_count + 1
+            if fia_count is greater than fia_work_limit then
+                give back nothing
+            end
+            if fia_count is greater than fia_node_limit then
+                give back nothing
+            end
+            append("fia_items", fia_value)
+            while fia_pos is less than fia_total
+                set fia_byte to fia_bytes[fia_pos]
+                if fia_byte is 32 or fia_byte is 9 or fia_byte is 10 then
+                    set fia_pos to fia_pos + 1
+                else
+                    break
+                end
+            end
+            if fia_pos is greater than or equal to fia_total then
+                give back nothing
+            end
+            set fia_byte to fia_bytes[fia_pos]
+            if fia_byte is 44 then
+                set fia_pos to fia_pos + 1
+                while fia_pos is less than fia_total
+                    set fia_byte to fia_bytes[fia_pos]
+                    if fia_byte is 32 or fia_byte is 9 or fia_byte is 10 then
+                        set fia_pos to fia_pos + 1
+                    else
+                        break
+                    end
+                end
+                if fia_pos is greater than or equal to fia_total then
+                    give back nothing
+                end
+                if fia_bytes[fia_pos] is 93 then
+                    set fia_pos to fia_pos + 1
+                    set fia_running to no
+                end
+            else if fia_byte is 93 then
+                set fia_pos to fia_pos + 1
+                set fia_running to no
+            else
+                give back nothing
+            end
+        end
+        set _dtp_pos to fia_pos
+        set _dtp_parse_work to _dtp_parse_work + fia_count
+        set _dtp_parse_nodes to _dtp_parse_nodes + fia_count
+        give back _dtp_flat_result(yes, fia_items, [], fa_start_nodes, fa_start_work)
+    end
+
     to _dtp_try_flat_array(start_depth)
         // Account for all scalar work/nodes consumed by this speculative
         // attempt and return exact deltas. The caller commits them once
@@ -7052,6 +7782,12 @@ module data_toml_parse
         // items are the already-parsed scalar prefix the general parser owns.
         set fa_start_nodes to _dtp_parse_nodes
         set fa_start_work to _dtp_parse_work
+        if _dtp_ascii_source is yes then
+            set fa_fast to _dtp_try_flat_int_array(start_depth, fa_start_nodes, fa_start_work)
+            if fa_fast is not nothing then
+                give back fa_fast
+            end
+        end
         _dtp_advance(1)
         set fa_items to []
         _dtp_skip_collection_space()
@@ -7087,7 +7823,7 @@ module data_toml_parse
                 end
             else
                 if _dtp_ascii_source is yes and ((fa_character is "-") or (_dtp_is_digit(fa_character))) then
-                    set fa_fast_int to _dtp_try_ascii_small_integer()
+                    set fa_fast_int to _dtp_try_ascii_small_integer_internal()
                     if fa_fast_int is not nothing then
                         set fa_value to fa_fast_int
                     end
@@ -7125,7 +7861,11 @@ module data_toml_parse
 
     to _dtp_parse_value(start_depth)
         _dtp_require_active_call_context()
-        _dtp_skip_spaces()
+        give back _dtp_parse_value_internal(start_depth)
+    end
+
+    to _dtp_parse_value_internal(start_depth)
+        _dtp_skip_spaces_internal()
         set vp_first to _dtp_peek()
         if vp_first is "[" then
             set fa_base_nodes to _dtp_parse_nodes
@@ -7161,7 +7901,7 @@ module data_toml_parse
                 give back _dtp_parse_literal_string(DTP_MAX_SOURCE_LENGTH, "TOML string exceeds maximum supported length")
             end
             if _dtp_ascii_source is yes and ((vp_first is "-") or (_dtp_is_digit(vp_first))) then
-                set vp_fast_int to _dtp_try_ascii_small_integer()
+                set vp_fast_int to _dtp_try_ascii_small_integer_internal()
                 if vp_fast_int is not nothing then
                     give back vp_fast_int
                 end
@@ -7204,10 +7944,10 @@ module data_toml_parse
                             set vp_value to _dtp_materialize_items(vp_top.prefix, vp_top.item_head, vp_top.item_count)
                         end
                     else
-                        _dtp_skip_spaces()
+                        _dtp_skip_spaces_internal()
                     end
                 else
-                    _dtp_skip_spaces()
+                    _dtp_skip_spaces_internal()
                 end
                 if vp_has_value is no then
                     set vp_character to _dtp_peek()
@@ -7268,7 +8008,7 @@ module data_toml_parse
                     else
                         set vp_fast_int to nothing
                         if _dtp_ascii_source is yes and ((vp_character is "-") or _dtp_is_digit(vp_character)) then
-                            set vp_fast_int to _dtp_try_ascii_small_integer()
+                            set vp_fast_int to _dtp_try_ascii_small_integer_internal()
                         end
                         if vp_fast_int is not nothing then
                             set vp_value to vp_fast_int
@@ -7283,7 +8023,7 @@ module data_toml_parse
                     end
                 end
             else if vp_mode is "inline_key" or vp_mode is "inline_key_after_comma" then
-                _dtp_skip_spaces()
+                _dtp_skip_spaces_internal()
                 if _dtp_at_end() then
                     _dtp_fail("unterminated inline table")
                 end
@@ -7300,16 +8040,16 @@ module data_toml_parse
                     set vp_has_value to yes
                     set vp_value to vp_top.table
                 else
-                    set vp_key_path to _dtp_parse_key_path()
+                    set vp_key_path to _dtp_parse_key_path_internal()
                     if vp_top.depth + length(vp_key_path) is greater than DTP_MAX_DEPTH then
                         _dtp_fail("maximum TOML nesting depth exceeded")
                     end
-                    _dtp_skip_spaces()
+                    _dtp_skip_spaces_internal()
                     if _dtp_peek() is not "=" then
                         _dtp_fail("expected '=' in an inline table")
                     end
                     _dtp_advance(1)
-                    _dtp_skip_spaces()
+                    _dtp_skip_spaces_internal()
                     set vp_top.path to vp_key_path
                     set vp_stack to _dtp_stack_replace_top(vp_stack, vp_top)
                     set vp_mode to "value"
@@ -7333,7 +8073,7 @@ module data_toml_parse
                     _dtp_fail("expected ',' or ']' in an array")
                 end
             else if vp_mode is "after_inline_value" then
-                _dtp_skip_spaces()
+                _dtp_skip_spaces_internal()
                 if _dtp_at_end() then
                     _dtp_fail("unterminated inline table")
                 end
@@ -7381,7 +8121,7 @@ module data_toml_parse
                         if vp_top.depth + length(vp_top.path) is greater than DTP_MAX_DEPTH then
                             _dtp_fail("maximum TOML nesting depth exceeded")
                         end
-                        set vp_top.table to _dtp_set_path(vp_top.table, vp_top.path, vp_value)
+                        set vp_top.table to _dtp_set_path_internal(vp_top.table, vp_top.path, vp_value)
                         if is_record(vp_value) and not _dtp_is_wrapper(vp_value) then
                             set vp_value_key to _dtp_table_instance_key(vp_top.table, vp_top.path)
                             set vp_top.immutable to _dtp_add_unique(vp_top.immutable, vp_value_key)
@@ -7398,8 +8138,8 @@ module data_toml_parse
     to _dtp_parse_array_table_header()
         _dtp_require_active_call_context()
         _dtp_advance(2)
-        set ath_path to _dtp_parse_key_path()
-        _dtp_skip_spaces()
+        set ath_path to _dtp_parse_key_path_internal()
+        _dtp_skip_spaces_internal()
         if _dtp_peek() is not "]" then
             _dtp_fail("expected ']]' to close an array table header")
         end
@@ -7408,20 +8148,20 @@ module data_toml_parse
             _dtp_fail("expected ']]' to close an array table header")
         end
         _dtp_advance(1)
-        _dtp_finish_line()
+        _dtp_finish_line_internal()
         give back ath_path
     end
 
     to _dtp_parse_table_header()
         _dtp_require_active_call_context()
         _dtp_advance(1)
-        set th_path to _dtp_parse_key_path()
-        _dtp_skip_spaces()
+        set th_path to _dtp_parse_key_path_internal()
+        _dtp_skip_spaces_internal()
         if _dtp_peek() is not "]" then
             _dtp_fail("expected ']' to close a table header")
         end
         _dtp_advance(1)
-        _dtp_finish_line()
+        _dtp_finish_line_internal()
         give back th_path
     end
 
@@ -7458,6 +8198,10 @@ module data_toml_parse
 
     to _dtp_try_fast_top_level_assignment()
         _dtp_require_active_call_context()
+        give back _dtp_try_fast_top_level_assignment_internal()
+    end
+
+    to _dtp_try_fast_top_level_assignment_internal()
         // Fast path for the common top-level "bare_key = small_integer" line.
         // It leaves parser state untouched and returns nothing on any other
         // syntax so the general parser reports the exact TOML error.
@@ -7500,7 +8244,7 @@ module data_toml_parse
             set fta_pos to fta_pos + 1
         end
         set _dtp_pos to fta_pos
-        set fta_value to _dtp_try_ascii_small_integer()
+        set fta_value to _dtp_try_ascii_small_integer_internal()
         if fta_value is nothing then
             set _dtp_pos to fta_start
             give back nothing
@@ -7578,23 +8322,58 @@ module data_toml_parse
                     end
                 end
             else
-                set sf_key_start to sf_pos
-                set sf_scanning to yes
-                while sf_scanning is yes
-                    if sf_pos is greater than or equal to sf_total then
-                        set sf_scanning to no
-                    else
-                        set sf_byte to sf_bytes[sf_pos]
-                        if (sf_byte is greater than or equal to 48 and sf_byte is less than or equal to 57) or (sf_byte is greater than or equal to 65 and sf_byte is less than or equal to 90) or (sf_byte is greater than or equal to 97 and sf_byte is less than or equal to 122) or sf_byte is 95 or sf_byte is 45 then
-                            set sf_pos to sf_pos + 1
-                        else
+                if sf_byte is 34 then
+                    // Simple double-quoted ASCII keys without escapes can be
+                    // materialized directly; escapes/control bytes fall back
+                    // to the full parser so validation and diagnostics stay
+                    // identical.
+                    set sf_pos to sf_pos + 1
+                    set sf_key_start to sf_pos
+                    set sf_scanning to yes
+                    while sf_scanning is yes
+                        if sf_pos is greater than or equal to sf_total then
                             set sf_scanning to no
+                        else
+                            set sf_byte to sf_bytes[sf_pos]
+                            if sf_byte is 34 then
+                                set sf_scanning to no
+                            else if sf_byte is 92 or sf_byte is 127 or sf_byte is less than 32 then
+                                give back nothing
+                            else
+                                set sf_pos to sf_pos + 1
+                            end
                         end
                     end
-                end
-                set sf_key_len to sf_pos - sf_key_start
-                if sf_key_len is 0 or sf_key_len is greater than DTP_MAX_KEY_LENGTH then
-                    give back nothing
+                    if sf_pos is greater than or equal to sf_total then
+                        give back nothing
+                    end
+                    if sf_bytes[sf_pos] is not 34 then
+                        give back nothing
+                    end
+                    set sf_key_len to sf_pos - sf_key_start
+                    if sf_key_len is greater than DTP_MAX_KEY_LENGTH then
+                        give back nothing
+                    end
+                    set sf_pos to sf_pos + 1
+                else
+                    set sf_key_start to sf_pos
+                    set sf_scanning to yes
+                    while sf_scanning is yes
+                        if sf_pos is greater than or equal to sf_total then
+                            set sf_scanning to no
+                        else
+                            set sf_byte to sf_bytes[sf_pos]
+                            if (sf_byte is greater than or equal to 48 and sf_byte is less than or equal to 57) or (sf_byte is greater than or equal to 65 and sf_byte is less than or equal to 90) or (sf_byte is greater than or equal to 97 and sf_byte is less than or equal to 122) or sf_byte is 95 or sf_byte is 45 then
+                                set sf_pos to sf_pos + 1
+                            else
+                                set sf_scanning to no
+                            end
+                        end
+                    end
+                    set sf_key_len to sf_pos - sf_key_start
+                    if sf_key_len is 0 or sf_key_len is greater than DTP_MAX_KEY_LENGTH then
+                        give back nothing
+                    end
                 end
                 set sf_scanning to yes
                 while sf_scanning is yes
@@ -8642,11 +9421,16 @@ module data_toml_parse
         if not is_text(tg_permit) then
             _dtp_capability_fail()
         end
+        if _dtp_init_permit is not nothing then
+            _dtp_busy_fail()
+        end
         set _dtp_init_permit to tg_permit
         try
             _dtp_ensure_runtime_ready(tg_permit)
         finally
-            set _dtp_init_permit to nothing
+            if _dtp_init_permit is tg_permit then
+                set _dtp_init_permit to nothing
+            end
         end
         set tg_frame to _dtp_begin_call(_dtp_capability_secret)
         set tg_result to fallback
@@ -8854,11 +9638,16 @@ module data_toml_parse
         if not is_text(tk_permit) then
             _dtp_capability_fail()
         end
+        if _dtp_init_permit is not nothing then
+            _dtp_busy_fail()
+        end
         set _dtp_init_permit to tk_permit
         try
             _dtp_ensure_runtime_ready(tk_permit)
         finally
-            set _dtp_init_permit to nothing
+            if _dtp_init_permit is tk_permit then
+                set _dtp_init_permit to nothing
+            end
         end
         set tk_frame to _dtp_begin_call(_dtp_capability_secret)
         set tk_result to []
@@ -8988,11 +9777,9 @@ module data_toml_parse
 
     to _dtp_finalize(value)
         _dtp_require_active_call_context()
-        if _dtp_is_wrapper(value) then
-            give back _dtp_public_from_wrapper(value)
-        end
+        set fz_fast_cached to no
         if _dtp_is_builder(value) then
-            set fz_fast_pair to _dtp_builder_names_values(value)
+            set fz_fast_pair to _dtp_builder_names_values_trusted(value)
             set fz_fast_names to fz_fast_pair[0]
             set fz_fast_values to fz_fast_pair[1]
             set fz_fast_all to yes
@@ -9016,6 +9803,9 @@ module data_toml_parse
             if fz_fast_all is yes then
                 give back collections.namedtuple(fz_fast_names, fz_fast_values)
             end
+            set fz_fast_cached to yes
+        else if _dtp_is_wrapper(value) then
+            give back _dtp_public_from_wrapper(value)
         else if is_list(value) then
             if _dtp_finalize_ready(value) is yes then
                 give back value
@@ -9026,6 +9816,27 @@ module data_toml_parse
         set fz_stack to collections.deque([{kind: "visit", value: value}])
         set fz_results to collections.deque()
         set fz_work to 0
+        if fz_fast_cached is yes then
+            // Reuse the authenticated root builder extraction instead of
+            // traversing the same linked head a second time. Work accounting
+            // matches the generic visit path exactly.
+            set fz_work to 1
+            set fz_name_count to length(fz_fast_names)
+            if fz_name_count is greater than DTP_MAX_TRAVERSAL_NODES then
+                _dtp_fail("TOML value traversal exceeds maximum supported size")
+            end
+            set fz_work to fz_work + fz_name_count * 2
+            if fz_work is greater than DTP_MAX_FINALIZE_WORK then
+                _dtp_fail("TOML finalization exceeds maximum supported work")
+            end
+            set fz_stack to collections.deque()
+            set fz_stack to collections.push_right(fz_stack, {kind: "record", names: fz_fast_names, count: fz_name_count})
+            set fz_index to fz_name_count - 1
+            while fz_index is greater than or equal to 0
+                set fz_stack to collections.push_right(fz_stack, {kind: "visit", value: fz_fast_values[fz_index]})
+                set fz_index to fz_index - 1
+            end
+        end
         while length(fz_stack) is greater than 0
             set fz_popped to collections.pop_right(fz_stack)
             set fz_task to fz_popped.value
@@ -9036,7 +9847,25 @@ module data_toml_parse
             end
             if fz_task.kind is "visit" then
                 set fz_value to fz_task.value
-                if _dtp_is_wrapper(fz_value) then
+                if _dtp_is_builder(fz_value) then
+                    set fz_pair to _dtp_builder_names_values_trusted(fz_value)
+                    set fz_names to fz_pair[0]
+                    set fz_values to fz_pair[1]
+                    set fz_name_count to length(fz_names)
+                    if fz_name_count is greater than DTP_MAX_TRAVERSAL_NODES then
+                        _dtp_fail("TOML value traversal exceeds maximum supported size")
+                    end
+                    set fz_work to fz_work + fz_name_count * 2
+                    if fz_work is greater than DTP_MAX_FINALIZE_WORK then
+                        _dtp_fail("TOML finalization exceeds maximum supported work")
+                    end
+                    set fz_stack to collections.push_right(fz_stack, {kind: "record", names: fz_names, count: fz_name_count})
+                    set fz_index to fz_name_count - 1
+                    while fz_index is greater than or equal to 0
+                        set fz_stack to collections.push_right(fz_stack, {kind: "visit", value: fz_values[fz_index]})
+                        set fz_index to fz_index - 1
+                    end
+                else if _dtp_is_wrapper(fz_value) then
                     set fz_results to collections.push_right(fz_results, _dtp_public_from_wrapper(fz_value))
                 else if _dtp_is_array_builder(fz_value) then
                     set fz_array_count to _dtp_array_builder_count(fz_value)
@@ -9064,24 +9893,6 @@ module data_toml_parse
                     while fz_index < fz_array_count
                         set fz_stack to collections.push_right(fz_stack, {kind: "visit", value: fz_array_values[fz_index]})
                         set fz_index to fz_index + 1
-                    end
-                else if _dtp_is_builder(fz_value) then
-                    set fz_pair to _dtp_builder_names_values(fz_value)
-                    set fz_names to fz_pair[0]
-                    set fz_values to fz_pair[1]
-                    set fz_name_count to length(fz_names)
-                    if fz_name_count is greater than DTP_MAX_TRAVERSAL_NODES then
-                        _dtp_fail("TOML value traversal exceeds maximum supported size")
-                    end
-                    set fz_work to fz_work + fz_name_count * 2
-                    if fz_work is greater than DTP_MAX_FINALIZE_WORK then
-                        _dtp_fail("TOML finalization exceeds maximum supported work")
-                    end
-                    set fz_stack to collections.push_right(fz_stack, {kind: "record", names: fz_names, count: fz_name_count})
-                    set fz_index to fz_name_count - 1
-                    while fz_index is greater than or equal to 0
-                        set fz_stack to collections.push_right(fz_stack, {kind: "visit", value: fz_values[fz_index]})
-                        set fz_index to fz_index - 1
                     end
                 else if is_record(fz_value) then
                     set fz_names to keys(fz_value)
@@ -9216,7 +10027,10 @@ module data_toml_parse
             set _dtp_char_sizes to _dtp_char_sizes_from_text(source)
         end
         set _dtp_active to yes
-        set pt_flat_fast to _dtp_try_parse_simple_flat()
+        set pt_flat_fast to nothing
+        if _dtp_ascii_source is yes then
+            set pt_flat_fast to _dtp_try_parse_simple_flat()
+        end
         if pt_flat_fast is not nothing then
             _dtp_reset_state_active()
             give back pt_flat_fast[0]
@@ -9224,6 +10038,7 @@ module data_toml_parse
         set pt_root to _dtp_new_builder()
         set pt_current_path to []
         set pt_current_table to pt_root
+        set pt_current_prefix_id to "root"
         set pt_last_key_path to nothing
         set pt_last_current_path to nothing
         set pt_last_prefix_start to 0
@@ -9238,7 +10053,7 @@ module data_toml_parse
         set pt_running to yes
         while pt_running is yes
             _dtp_charge_active(1)
-            _dtp_skip_document_space()
+            _dtp_skip_document_space_internal()
             if _dtp_at_end() then
                 set pt_running to no
             else if _dtp_peek() is "[" then
@@ -9254,10 +10069,10 @@ module data_toml_parse
                         _dtp_fail("maximum TOML nesting depth exceeded")
                     end
                     set pt_array_key to _dtp_table_instance_key(pt_root, pt_path)
-                    if _dtp_path_in_namespaces(pt_root, pt_path, pt_inline_tables) then
+                    if _dtp_path_in_namespaces_internal(pt_root, pt_path, pt_inline_tables) then
                         _dtp_fail("an array table header cannot redefine an inline table")
                     end
-                    if _dtp_set_has(pt_seen_keys, pt_array_key) then
+                    if _dtp_set_has_internal(pt_seen_keys, pt_array_key) then
                         _dtp_fail("an array table header cannot redefine an existing value")
                     end
                     set pt_parent_path to []
@@ -9273,7 +10088,7 @@ module data_toml_parse
                     if _dtp_has(pt_parent, pt_key) then
                         set pt_array to _dtp_field(pt_parent, pt_key)
                         if is_list(pt_array) then
-                            if not _dtp_set_has(pt_array_tables, pt_array_key) then
+                            if not _dtp_set_has_internal(pt_array_tables, pt_array_key) then
                                 _dtp_fail("an array table cannot extend a statically defined array")
                             end
                             _dtp_fail("an array table reuses an existing non-array key")
@@ -9281,7 +10096,7 @@ module data_toml_parse
                         if not _dtp_is_array_builder(pt_array) then
                             _dtp_fail("an array table reuses an existing non-array key")
                         end
-                        if not _dtp_set_has(pt_array_tables, pt_array_key) then
+                        if not _dtp_set_has_internal(pt_array_tables, pt_array_key) then
                             _dtp_fail("an array table cannot extend a statically defined array")
                         end
                     else
@@ -9289,10 +10104,11 @@ module data_toml_parse
                     end
                     set pt_new_index to _dtp_array_builder_count(pt_array)
                     set pt_array to _dtp_array_builder_append(pt_array, _dtp_new_builder())
-                    set pt_root to _dtp_set_path(pt_root, pt_path, pt_array)
-                    set pt_array_tables to _dtp_add_unique(pt_array_tables, pt_array_key)
+                    set pt_root to _dtp_set_path_internal(pt_root, pt_path, pt_array)
+                    set pt_array_tables to _dtp_add_unique_internal(pt_array_tables, pt_array_key)
                     set pt_current_path to _dtp_resolve_instance_path(pt_root, pt_path)
                     set pt_current_table to _dtp_get_path(pt_root, pt_current_path)
+                    set pt_current_prefix_id to nothing
                     set pt_no_lists to no
                 else
                     set pt_path to _dtp_parse_table_header()
@@ -9300,55 +10116,60 @@ module data_toml_parse
                         _dtp_fail("a table header needs a key")
                     end
                     set pt_table_key to _dtp_table_instance_key(pt_root, pt_path)
-                    if _dtp_path_in_namespaces(pt_root, pt_path, pt_inline_tables) then
+                    if _dtp_path_in_namespaces_internal(pt_root, pt_path, pt_inline_tables) then
                         _dtp_fail("an array table header cannot redefine an inline table")
                     end
-                    if _dtp_set_has(pt_seen_keys, pt_table_key) then
+                    if _dtp_set_has_internal(pt_seen_keys, pt_table_key) then
                         _dtp_fail("a table header cannot redefine an existing value")
                     end
-                    if _dtp_set_has(pt_dotted_tables, pt_table_key) then
+                    if _dtp_set_has_internal(pt_dotted_tables, pt_table_key) then
                         _dtp_fail("a table header cannot redefine a table created by dotted keys")
                     end
-                    if _dtp_set_has(pt_defined_tables, pt_table_key) then
+                    if _dtp_set_has_internal(pt_defined_tables, pt_table_key) then
                         _dtp_fail("table is defined more than once")
                     end
-                    set pt_defined_tables to _dtp_add_unique(pt_defined_tables, pt_table_key)
+                    set pt_defined_tables to _dtp_add_unique_internal(pt_defined_tables, pt_table_key)
                     set pt_root to _dtp_ensure_table(pt_root, pt_path, no, pt_array_tables)
                     set pt_current_path to _dtp_resolve_instance_path(pt_root, pt_path)
                     set pt_current_table to _dtp_get_path(pt_root, pt_current_path)
+                    set pt_current_prefix_id to nothing
+                    if pt_no_lists is yes then
+                        set pt_current_prefix_id to pt_table_key
+                    end
                 end
             else
                 set pt_fast_used to no
                 if _dtp_ascii_source is yes and length(pt_current_path) is 0 then
-                    set pt_fast_entry to _dtp_try_fast_top_level_assignment()
+                    set pt_fast_entry to _dtp_try_fast_top_level_assignment_internal()
                     if pt_fast_entry is not nothing then
                         set pt_fast_key to pt_fast_entry[0]
                         set pt_fast_value to pt_fast_entry[1]
                         _dtp_charge_active(1)
-                        set pt_fast_key_id to _dtp_prefix_child("root", "r", "k" + _dtp_key_part_hash(pt_fast_key))
-                        set pt_root to _dtp_builder_put_new(pt_root, pt_fast_key, pt_fast_value)
-                        set pt_seen_keys to _dtp_add_unique(pt_seen_keys, pt_fast_key_id)
+                        set pt_fast_key_id to _dtp_prefix_child_internal("root", "r", "k" + _dtp_key_part_hash_internal(pt_fast_key))
+                        set pt_root to _dtp_builder_put_new_internal(pt_root, pt_fast_key, pt_fast_value)
+                        set pt_seen_keys to _dtp_add_unique_internal(pt_seen_keys, pt_fast_key_id)
                         set pt_current_table to pt_root
                         set pt_last_prefix_start to 0
                         set pt_last_prefix_ids to nothing
                         set pt_last_prefix_parent_id to "root"
                         set pt_last_key_path to [pt_fast_key]
                         set pt_last_current_path to []
+                        set pt_current_prefix_id to "root"
                         set pt_fast_used to yes
                     end
                 end
                 if pt_fast_used is no then
-                set pt_key_path to _dtp_parse_key_path()
-                _dtp_skip_spaces()
+                set pt_key_path to _dtp_parse_key_path_internal()
+                _dtp_skip_spaces_internal()
                 if _dtp_peek() is not "=" then
                     _dtp_fail("expected '=' after a TOML key")
                 end
                 _dtp_advance(1)
-                _dtp_skip_spaces()
+                _dtp_skip_spaces_internal()
                 if _dtp_at_end() or _dtp_peek() is "\n" or _dtp_peek() is "\r" or _dtp_peek() is "#" then
                     _dtp_fail("a TOML key needs a value")
                 end
-                set pt_value to _dtp_parse_value(length(pt_current_path) + length(pt_key_path))
+                set pt_value to _dtp_parse_value_internal(length(pt_current_path) + length(pt_key_path))
                 set pt_full_path to _dtp_join_paths(pt_current_path, pt_key_path)
                 if length(pt_full_path) is greater than DTP_MAX_DEPTH then
                     _dtp_fail("maximum TOML nesting depth exceeded")
@@ -9359,13 +10180,18 @@ module data_toml_parse
                 end
                 if pt_simple_scalar is yes then
                     if length(pt_current_path) is 0 then
-                        set pt_scalar_key_id to _dtp_prefix_child("root", "r", "k" + _dtp_key_part_hash(pt_full_path[0]))
-                        set pt_root to _dtp_builder_put_new(pt_root, pt_full_path[0], pt_value)
+                        set pt_scalar_key_id to _dtp_prefix_child_internal("root", "r", "k" + _dtp_key_part_hash_internal(pt_full_path[0]))
+                        set pt_root to _dtp_builder_put_new_internal(pt_root, pt_full_path[0], pt_value)
                         set pt_current_table to pt_root
+                    else if pt_current_prefix_id is not nothing and pt_no_lists is yes then
+                        set pt_scalar_key_id to _dtp_prefix_child_internal(pt_current_prefix_id, "r", "k" + _dtp_key_part_hash_internal(pt_full_path[length(pt_full_path) - 1]))
+                        set pt_updated_table to _dtp_builder_put_new_internal(pt_current_table, pt_key_path[0], pt_value)
+                        set pt_root to _dtp_set_path_internal(pt_root, pt_current_path, pt_updated_table)
+                        set pt_current_table to pt_updated_table
                     else
                         set pt_scalar_key_id to _dtp_table_instance_key(pt_root, pt_full_path)
-                        set pt_updated_table to _dtp_builder_put_new(pt_current_table, pt_key_path[0], pt_value)
-                        set pt_root to _dtp_set_path(pt_root, pt_current_path, pt_updated_table)
+                        set pt_updated_table to _dtp_builder_put_new_internal(pt_current_table, pt_key_path[0], pt_value)
+                        set pt_root to _dtp_set_path_internal(pt_root, pt_current_path, pt_updated_table)
                         set pt_current_table to pt_updated_table
                     end
                     set pt_seen_keys to _dtp_add_unique(pt_seen_keys, pt_scalar_key_id)
@@ -9374,6 +10200,9 @@ module data_toml_parse
                     set pt_last_prefix_parent_id to "root"
                     set pt_last_key_path to pt_full_path
                     set pt_last_current_path to pt_current_path
+                    if length(pt_current_path) is 0 then
+                        set pt_current_prefix_id to "root"
+                    end
                 else
                 if length(pt_current_path) is 0 and length(pt_key_path) is 1 then
                     if _dtp_map_lookup(_dtp_builder_map(pt_root), pt_key_path[0]) is not nothing then
@@ -9463,9 +10292,11 @@ module data_toml_parse
                     set pt_value_key to pt_prefix_before_suffix[length(pt_prefix_before_suffix) - 1]
                     set pt_inline_tables to _dtp_add_unique(pt_inline_tables, pt_value_key)
                     set pt_no_lists to no
+                    set pt_current_prefix_id to nothing
                 end
                 if is_list(pt_value) then
                     set pt_no_lists to no
+                    set pt_current_prefix_id to nothing
                 end
                 set pt_last_prefix_start to pt_prefix_start
                 set pt_last_prefix_ids to pt_prefix_before_suffix
@@ -9492,11 +10323,16 @@ module data_toml_parse
         if not is_text(pt_permit) then
             _dtp_capability_fail()
         end
+        if _dtp_init_permit is not nothing then
+            _dtp_busy_fail()
+        end
         set _dtp_init_permit to pt_permit
         try
             _dtp_ensure_runtime_ready(pt_permit)
         finally
-            set _dtp_init_permit to nothing
+            if _dtp_init_permit is pt_permit then
+                set _dtp_init_permit to nothing
+            end
         end
         set pt_frame to _dtp_begin_call(_dtp_capability_secret)
         set pt_result to nothing
@@ -10129,11 +10965,16 @@ module data_toml_parse
         if not is_text(ts_permit) then
             _dtp_capability_fail()
         end
+        if _dtp_init_permit is not nothing then
+            _dtp_busy_fail()
+        end
         set _dtp_init_permit to ts_permit
         try
             _dtp_ensure_runtime_ready(ts_permit)
         finally
-            set _dtp_init_permit to nothing
+            if _dtp_init_permit is ts_permit then
+                set _dtp_init_permit to nothing
+            end
         end
         set ts_frame to _dtp_begin_call(_dtp_capability_secret)
         set ts_final to ""

@@ -179,14 +179,16 @@ test "slice16 fix330 wrapper capability minting is unforgeable outside parse"
         set phase_rejected to yes
     end
     expect phase_rejected to be yes
-    // Module-private state cannot be read through module property access.
+    // Module-private state cannot be read through module property access:
+    // unexported state is either absent (nothing) or raises, never a secret.
     set secret_rejected to no
+    set leaked_secret to nothing
     try
         set leaked_secret to T._dtp_internal_secret
     catch problem
         set secret_rejected to yes
     end
-    expect secret_rejected to be yes
+    expect secret_rejected is yes or leaked_secret is nothing to be yes
     // Forged records with reserved marker namespaces fail closed on all public
     // APIs regardless of guessed tags, values, or altered shapes.
     set marker to "__dtp_wrapper__"

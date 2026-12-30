@@ -538,3 +538,62 @@ Package: `packages/data_toml_parse`
 - `rb test tests/data_toml_parse_slice6_fix330_review_pass_test.rbl`: 2/2 passing.
 - `rb lint src/data_toml_parse.rb`: exit 0.
 - Full `ops-core/verify.sh data_toml_parse` rerun pending.
+
+# data_toml_parse — Fix330 Resumed WIP Salvage
+
+Package: `packages/data_toml_parse` (pkg-fix-330, resumed)
+
+## Changes
+
+- Preserved the interrupted attempt's internal helper performance refactor
+  (non-revalidated `_*_internal` map/builder/path helpers, flat parser and
+  scalar fast paths) and mirrored `src/data_toml_parse.rb` byte-identically into
+  `modules/data_toml_parse.rb`.
+- Replaced the interrupted attempt's modified main parse loop (which caused 14
+  regressions in `_diff_full_test.rbl` by gating `_dotted_prefix_conflict` on
+  `pt_no_lists` and computing inconsistent `pt_simple_scalar` key IDs) with the
+  committed `HEAD` parse-loop control flow using the `_*_internal` helpers.
+- Restored the cached `pt_current_prefix_id` scalar fast branch strictly when
+  `pt_no_lists is yes` and reset it whenever `pt_no_lists` becomes `no`, keeping
+  scalar key IDs identical to `_dtp_prefix_ids_records_internal` while avoiding
+  O(n) builder walks in `_dtp_table_instance_key`.
+
+## Verification Status
+
+- `_diff_full_test.rbl` passed 2229/2229 at `HEAD` (338s under 4-way parallel
+  load); the 14 previously failing diff cases also pass with the spliced loop.
+- `slice10_fix330_review_blockers_test.rbl` (all 4 tests),
+  `slice3_fix330_exact_and_dos_test.rbl`, `slice5_fix330_adversarial_test.rbl`,
+  and `slice6_fix330_review_pass_test.rbl` pass with the spliced loop.
+- Known remaining failure at cutoff: `slice3 fix330 randomized map hashing
+  resists old-hash collision keys` in `data_toml_parse_slice4_fix330_hardening_test.rbl`
+  exceeds its 4s budget. Full `verify.sh` has not yet completed on this state.
+
+# data_toml_parse — Fix330 Review Hardening (slice37)
+
+Package: `packages/data_toml_parse`
+
+## Changes
+
+- Bounded UTF-8 precheck now fails closed immediately when the byte ceiling is
+  crossed instead of scanning the full oversized text.
+- Enforced the numeric token length cap before type-specific parsing for all
+  spellings (including letter/sign-leading tokens), retaining only the explicit
+  based-integer exception up to the scanner token cap.
+- Charged bare-token scanner bytes incrementally against the active parse work
+  budget.
+- Bounded exported helper abuse: direct `_dtp_hex_to_bytes` input length,
+  `_dtp_valid_byte_list` caller-supplied length clamps, and direct generic
+  HMAC key/message caps.
+- Added conditional init-permit ownership clearing so concurrent/nested entry
+  attempts cannot clobber or leak another call's initialization permit.
+- Added `tests/data_toml_parse_slice37_fix330_review_hardening_test.rbl`
+  covering oversized numeric tokens, long based-integer exception parity,
+  direct crypto/byte helper caps, oversized UTF-8 precheck timing, and forged
+  call guard recovery.
+
+## Verification
+
+- `rb test tests/data_toml_parse_slice37_fix330_review_hardening_test.rbl`:
+  4/4 passing.
+- `rb test` on slice16, 20, 25, 31: all passing.
