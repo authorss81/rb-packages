@@ -40,7 +40,14 @@ test "web_router rbl: malformed octets reject while valid neighbours decode"
     expect R.match_route(router, "GET", "/f/%E2%82%AC%41").params.v to be "€A"
     expect R.match_route(router, "GET", "/f/%F0%9F%92%A9").params.v to be "💩"
     expect R.match_route(router, "GET", "/f/%41%42").params.v to be "AB"
-    expect R.match_route(router, "GET", "/f/%%34%31").params.v to be "%41"
+    set double_escape_message to ""
+    try
+        R.match_route(router, "GET", "/f/%%34%31")
+    catch error of Runtime failure
+        set double_escape_message to failure.message
+    end
+    expect text.contains(double_escape_message, "web_router:") to be yes
+    expect text.contains(double_escape_message, "malformed percent-encoding") to be yes
     set encoded_control_rejected to no
     try
         R.match_route(router, "GET", "/f/%7f%20")

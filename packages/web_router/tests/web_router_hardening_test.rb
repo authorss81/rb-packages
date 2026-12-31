@@ -60,16 +60,23 @@ test "web_router hardening: percent escapes decode with any hex case"
     expect R.match_route(router, "GET", "/f/a+b").params.v to be "a+b"
 end
 
-test "web_router hardening: partial escapes keep valid runs and literal tails"
+test "web_router hardening: malformed partial escapes reject while valid runs decode"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:v", "f")
 
-    expect R.match_route(router, "GET", "/f/%41%ZZ").params.v to be "A%ZZ"
-    expect R.match_route(router, "GET", "/f/%41%").params.v to be "A%"
-    expect R.match_route(router, "GET", "/f/a%2").params.v to be "a%2"
-    expect R.match_route(router, "GET", "/f/a%").params.v to be "a%"
-    expect R.match_route(router, "GET", "/f/%%41").params.v to be "%A"
+    for each malformed in ["%41%ZZ", "%41%", "a%2", "a%", "%%41", "%2%65"]
+        set message to ""
+        try
+            R.match_route(router, "GET", "/f/" + malformed)
+        catch error of Runtime failure
+            set message to failure.message
+        end
+        expect text.contains(message, "web_router:") to be yes
+        expect text.contains(message, "malformed percent-encoding") to be yes
+    end
+    expect R.match_route(router, "GET", "/f/%41%42").params.v to be "AB"
+    expect R.match_route(router, "GET", "/f/%25%34%31").params.v to be "%41"
     for each malformed in ["%C3%41", "%FF%41", "%41%FF%42", "%41%C3", "%C3%FF%41", "%E2%82"]
         set message to ""
         try

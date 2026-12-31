@@ -103,14 +103,22 @@ test "web_router slice3: encoded separators stay within optional and catch-all c
     expect R.match_route(router, "GET", "/w/a/b/c/d").params.rest to be "a/b/c/d"
 end
 
-test "web_router slice3: malformed escape runs keep valid boundaries"
+test "web_router slice3: malformed escape runs reject while valid boundaries decode"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:v", "f")
 
-    expect R.match_route(router, "GET", "/f/%41%ZZ%42").params.v to be "A%ZZB"
-    expect R.match_route(router, "GET", "/f/%41%4%42").params.v to be "A%4B"
-    expect R.match_route(router, "GET", "/f/%41%42%").params.v to be "AB%"
+    for each malformed in ["%41%ZZ%42", "%41%4%42", "%41%42%", "%2%65%2%65"]
+        set escape_message to ""
+        try
+            R.match_route(router, "GET", "/f/" + malformed)
+        catch error of Runtime failure
+            set escape_message to failure.message
+        end
+        expect text.contains(escape_message, "web_router:") to be yes
+        expect text.contains(escape_message, "malformed percent-encoding") to be yes
+    end
+    expect R.match_route(router, "GET", "/f/%41%42").params.v to be "AB"
     expect R.match_route(router, "GET", "/f/%25%34%31").params.v to be "%41"
     set malformed_rejected to no
     try
@@ -254,7 +262,7 @@ test "web_router slice3: malformed arguments are rejected consistently"
     expect caught to be yes
 end
 
-test "web_router slice3: long mixed malformed escapes stay bounded"
+test "web_router slice3: long mixed malformed escapes reject boundedly"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:v", "f")
@@ -265,10 +273,14 @@ test "web_router slice3: long mixed malformed escapes stay bounded"
         set bad to bad + "%ZZ"
         set index to index + 1
     end
-    set result to R.match_route(router, "GET", "/f/" + bad)
-    expect result.matched to be yes
-    expect length(result.params.v) to be 3072
-    expect text.contains(result.params.v, "%ZZ") to be yes
+    set bad_message to ""
+    try
+        R.match_route(router, "GET", "/f/" + bad)
+    catch error of Runtime failure
+        set bad_message to failure.message
+    end
+    expect text.contains(bad_message, "web_router:") to be yes
+    expect text.contains(bad_message, "malformed percent-encoding") to be yes
 
     set encoded to ""
     set index to 0

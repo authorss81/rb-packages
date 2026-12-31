@@ -166,12 +166,21 @@ test "web_router edge: percent escapes decode at every boundary position"
     expect R.match_route(router, "GET", "/f/x%41").params.v to be "xA"
     expect R.match_route(router, "GET", "/f/%41x").params.v to be "Ax"
     expect R.match_route(router, "GET", "/f/%41%42").params.v to be "AB"
-    expect R.match_route(router, "GET", "/f/%4").params.v to be "%4"
-    expect R.match_route(router, "GET", "/f/%").params.v to be "%"
-    expect R.match_route(router, "GET", "/f/%%").params.v to be "%%"
-    expect R.match_route(router, "GET", "/f/%41%").params.v to be "A%"
-    expect R.match_route(router, "GET", "/f/%G1").params.v to be "%G1"
     expect R.match_route(router, "GET", "/f/%2F").params.v to be "%2F"
+    to wr_edge_reject_malformed_escape(path)
+        try
+            R.match_route(router, "GET", path)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and text.contains(failure.message, "malformed percent-encoding")
+        end
+        give back no
+    end
+    expect wr_edge_reject_malformed_escape("/f/%4") to be yes
+    expect wr_edge_reject_malformed_escape("/f/%") to be yes
+    expect wr_edge_reject_malformed_escape("/f/%%") to be yes
+    expect wr_edge_reject_malformed_escape("/f/%41%") to be yes
+    expect wr_edge_reject_malformed_escape("/f/%G1") to be yes
+    expect wr_edge_reject_malformed_escape("/f/%2%65") to be yes
 end
 
 test "web_router edge: encoded slash and backslash stay inside one parameter"

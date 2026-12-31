@@ -428,14 +428,23 @@ test "web_router: match_route percent-decodes captured parameters"
     expect result.params.name to be "café menu"
 end
 
-test "web_router: match_route keeps malformed percent escapes literal"
+test "web_router: match_route rejects malformed percent escapes"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/files/:name", "file")
-    set result to R.match_route(router, "GET", "/files/bad%zz")
-    expect result.params.name to be "bad%zz"
-    set short to R.match_route(router, "GET", "/files/bad%2")
-    expect short.params.name to be "bad%2"
+    to wr_reject_malformed_percent(path)
+        try
+            R.match_route(router, "GET", path)
+        catch error of Runtime failure
+            give back text.contains(failure.message, "web_router:") and text.contains(failure.message, "malformed percent-encoding")
+        end
+        give back no
+    end
+    expect wr_reject_malformed_percent("/files/bad%zz") to be yes
+    expect wr_reject_malformed_percent("/files/bad%2") to be yes
+    expect wr_reject_malformed_percent("/files/bad%") to be yes
+    expect wr_reject_malformed_percent("/files/bad%2%65") to be yes
+    expect R.match_route(router, "GET", "/files/good%41").params.name to be "goodA"
 end
 
 test "web_router: match_route captures a catch-all"

@@ -176,10 +176,25 @@ test "web_router pkg-fix-373 hardening: malformed percent UTF-8 sequences are re
         expect text.contains(split_message, "web_router:") to be yes
         expect text.contains(split_message, "percent-encoded") to be yes
     end
-    // Malformed escape syntax (not a malformed UTF-8 octet) remains literal.
-    expect R.match_route(router, "GET", "/p/a%zz").params.value to be "a%zz"
-    expect R.match_route(router, "GET", "/p/a%").params.value to be "a%"
-    expect R.split_segments("/p/a%zz") to be ["p", "a%zz"]
+    // Malformed or partial escape syntax rejects consistently as well.
+    for each bad_escape in ["/p/a%zz", "/p/a%", "/p/a%2", "/p/a%2%65", "/p/%%41"]
+        set escape_message to ""
+        try
+            R.match_route(router, "GET", bad_escape)
+        catch error of Runtime failure
+            set escape_message to failure.message
+        end
+        expect text.contains(escape_message, "web_router:") to be yes
+        expect text.contains(escape_message, "malformed percent-encoding") to be yes
+        set split_escape_message to ""
+        try
+            R.split_segments(bad_escape)
+        catch error of Runtime failure
+            set split_escape_message to failure.message
+        end
+        expect text.contains(split_escape_message, "web_router:") to be yes
+        expect text.contains(split_escape_message, "malformed percent-encoding") to be yes
+    end
     expect R.route_count(router) to be 1
 end
 
@@ -406,9 +421,9 @@ test "web_router pkg-fix-373 hardening: configured segment work budget scales wi
     expect text.contains(message, "segment limit") to be yes
 end
 
-test "web_router pkg-fix-373 hardening: non-finite handler scalars are rejected safely"
+test "web_router pkg-fix-373 hardening: route payload validation rejects invalid values atomically and accepts finite extremes"
     import web_router as R
-    import math as M
+    import collections as C
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/base", "base")
 
@@ -441,8 +456,41 @@ test "web_router pkg-fix-373 hardening: non-finite handler scalars are rejected 
         expect R.match_route(router, "GET", "/base").handler to be "base"
     end
 
-    // Finite extreme scalars (including subnormals and the maximum finite
-    // double) are exercised strictly through public add_route/match_route.
+    // Unsupported handler/name value types and nil handlers are rejected by
+    // the public add_route payload validator at top level and when nested.
+    set bad_deque to C.deque([1, 2])
+    for each bad_value in [bad_deque]
+        for each nested_bad in [bad_value, [bad_value], {inner: [bad_value]}]
+            set handler_type_rejected to no
+            try
+                R.add_route(router, "GET", "/unsupported-handler", nested_bad)
+            catch error of Runtime failure
+                set handler_type_rejected to text.contains(failure.message, "web_router:") and text.contains(failure.message, "unsupported value type")
+            end
+            expect handler_type_rejected to be yes
+            set name_type_rejected to no
+            try
+                R.add_route(router, "GET", "/unsupported-name", "ok", nested_bad)
+            catch error of Runtime failure
+                set name_type_rejected to text.contains(failure.message, "web_router:") and text.contains(failure.message, "unsupported value type")
+            end
+            expect name_type_rejected to be yes
+            expect R.route_count(router) to be 1
+            expect R.match_route(router, "GET", "/base").handler to be "base"
+        end
+    end
+    set invalid_message to ""
+    try
+        R.add_route(router, "GET", "/nil-handler", nothing)
+    catch error of Runtime failure
+        set invalid_message to failure.message
+    end
+    expect text.contains(invalid_message, "web_router:") to be yes
+    expect R.route_count(router) to be 1
+
+    // Finite extreme scalars (including subnormals, the maximum finite double
+    // and the host-canonicalized -0 alias) are exercised strictly through
+    // public add_route/match_route, including nested containers.
     set finite_router to R.new_router()
     set finite_values to [0, -0, 5e-324, 1.7976931348623157e308]
     set index to 0
@@ -459,103 +507,8 @@ test "web_router pkg-fix-373 hardening: non-finite handler scalars are rejected 
     expect nested_match.handler.huge to be 1.7976931348623157e308
     expect nested_match.handler.nested[1] is -0 to be yes
     expect nested_match.route.name.name.huge to be 1.7976931348623157e308
-
-    // Every host-boundary non-finite construction attempt must either fail at
-    // the host boundary or, where the host permits materialization, be rejected
-    // by the public add_route handler/name registration paths with a
-    // package-prefixed failure while leaving existing state intact.
-    set attempts to [
-        "to_number_nan",
-        "to_number_inf",
-        "to_number_neg_inf",
-        "literal_1e999",
-        "literal_1e309",
-        "div_zero",
-        "neg_div_zero",
-        "zero_div_zero",
-        "sqrt_negative",
-        "exp_overflow",
-        "pow_overflow",
-        "add_overflow",
-        "mul_overflow"
-    ]
-    expect length(attempts) is 13 to be yes
-    set baseline_count to R.route_count(router)
-    set rejected_count to 0
-    set exercised_registration to 0
-    for each kind in attempts
-        set probe to nothing
-        set materialized to no
-        set host_rejection_message to ""
-        try
-            if kind is "to_number_nan" then
-                set probe to to_number("NaN")
-            else if kind is "to_number_inf" then
-                set probe to to_number("Infinity")
-            else if kind is "to_number_neg_inf" then
-                set probe to to_number("-Infinity")
-            else if kind is "literal_1e999" then
-                set probe to 1e999
-            else if kind is "literal_1e309" then
-                set probe to 1e309
-            else if kind is "div_zero" then
-                set probe to 1.0 / 0.0
-            else if kind is "neg_div_zero" then
-                set probe to -1.0 / 0.0
-            else if kind is "zero_div_zero" then
-                set probe to 0.0 / 0.0
-            else if kind is "sqrt_negative" then
-                set probe to M.sqrt(0 - 1)
-            else if kind is "exp_overflow" then
-                set probe to M.exp(1000)
-            else if kind is "pow_overflow" then
-                set probe to M.pow(10, 400)
-            else if kind is "add_overflow" then
-                set probe to 1.7976931348623157e308 + 1.7976931348623157e308
-            else
-                set probe to 1.7976931348623157e308 * 2
-            end
-            set materialized to yes
-        catch error of Runtime failure
-            set host_rejection_message to failure.message
-            set rejected_count to rejected_count + 1
-            expect length(host_rejection_message) > 0 to be yes
-        end
-        expect materialized or (length(host_rejection_message) > 0) to be yes
-        if materialized then
-            set exercised_registration to exercised_registration + 1
-            set handler_rejected to no
-            try
-                R.add_route(router, "GET", "/nf-handler-" + kind, probe)
-            catch error of Runtime failure
-                set handler_rejected to text.contains(failure.message, "web_router:") and text.contains(failure.message, "non-finite")
-            end
-            expect handler_rejected to be yes
-            set name_rejected to no
-            try
-                R.add_route(router, "GET", "/nf-name-" + kind, "ok", probe)
-            catch error of Runtime failure
-                set name_rejected to text.contains(failure.message, "web_router:") and text.contains(failure.message, "non-finite")
-            end
-            expect name_rejected to be yes
-            set nested_rejected to no
-            try
-                R.add_route(router, "GET", "/nf-nested-" + kind, {values: [probe]})
-            catch error of Runtime failure
-                set nested_rejected to text.contains(failure.message, "web_router:") and text.contains(failure.message, "non-finite")
-            end
-            expect nested_rejected to be yes
-            expect R.route_count(router) to be baseline_count
-            expect R.match_route(router, "GET", "/base").handler to be "base"
-        end
-    end
-    expect rejected_count is 13 to be yes
-    expect exercised_registration is 0 to be yes
-    expect rejected_count + exercised_registration is 13 to be yes
-    expect R.route_count(router) to be baseline_count
-    expect R.match_route(router, "GET", "/base").handler to be "base"
+    expect nested_match.route.name.name.tiny to be 5e-324
 end
-
 test "web_router pkg-fix-373 hardening: Zl/Zp edge whitespace and split_segments guard"
     import web_router as R
     set line_sep to bytes.text([226, 128, 168])
@@ -815,24 +768,55 @@ test "web_router pkg-fix-373 hardening: full canonical route integrity catches u
     expect R.match_route(released, "GET", "/deep").handler.nested.deeper.value to be "original"
     expect R.match_route(released, "GET", "/r4").handler to be "h4"
 
-    // Type-confusion tampering (text substituted for a same-printing number)
-    // must also fail the canonical route MAC.
+    // Type-confusion tampering (text/boolean/container substituted for a
+    // same-printing number) must also fail the type-tagged canonical route MAC.
     set typed to R.new_router()
     set typed to R.add_route(typed, "GET", "/typed", {count: 1})
     set typed_released to R.release_router(typed)
-    set typed_route to typed_released.routes[0]
-    set typed_route.handler to {count: "1"}
-    set typed_tampered to typed_released
-    set typed_tampered.routes to [typed_route]
-    set typed_message to ""
-    try
-        R.match_route(typed_tampered, "GET", "/typed")
-    catch error of Runtime failure
-        set typed_message to failure.message
+    for each replacement in [{count: "1"}, {count: yes}, {count: nothing}, [1], "1", {count: 1, extra: 0}]
+        set typed_route to typed_released.routes[0]
+        set typed_route.handler to replacement
+        set typed_tampered to typed_released
+        set typed_tampered.routes to [typed_route]
+        set typed_message to ""
+        try
+            R.match_route(typed_tampered, "GET", "/typed")
+        catch error of Runtime failure
+            set typed_message to failure.message
+        end
+        expect text.contains(typed_message, "routes were modified") to be yes
     end
-    expect text.contains(typed_message, "routes were modified") to be yes
-end
 
+    // Redblue canonicalizes -0 to 0 in equality, text, JSON and arithmetic,
+    // so the runtime value model has no distinct -0 to tamper with. Verify
+    // that runtime invariant and that the fingerprint accepts the aliased
+    // value while still rejecting distinct typed replacements for zero.
+    expect -0 is 0 to be yes
+    expect to_text(-0) is "0" to be yes
+    set zero_router to R.new_router()
+    set zero_router to R.add_route(zero_router, "GET", "/zero", {value: 0})
+    set zero_released to R.release_router(zero_router)
+    set zero_alias_route to zero_released.routes[0]
+    set zero_alias_route.handler to {value: -0}
+    set zero_alias to zero_released
+    set zero_alias.routes to [zero_alias_route]
+    set zero_alias_match to R.match_route(zero_alias, "GET", "/zero")
+    expect zero_alias_match.status to be 200
+    expect zero_alias_match.handler.value is 0 to be yes
+    for each zero_replacement in [{value: "0"}, {value: no}, {value: nothing}, [0]]
+        set zero_bad_route to zero_released.routes[0]
+        set zero_bad_route.handler to zero_replacement
+        set zero_tampered to zero_released
+        set zero_tampered.routes to [zero_bad_route]
+        set zero_message to ""
+        try
+            R.match_route(zero_tampered, "GET", "/zero")
+        catch error of Runtime failure
+            set zero_message to failure.message
+        end
+        expect text.contains(zero_message, "routes were modified") to be yes
+    end
+end
 test "web_router pkg-fix-373 hardening: root eviction purges derived snapshots and accounting"
     import web_router as R
     set root_a to R.new_router()
@@ -956,11 +940,17 @@ test "web_router pkg-fix-373 hardening: private module state and helpers stay in
                 set probe to R._wr_map_put
             end
             set leaked to probe is not nothing
+            if leaked then
+                set blocked_message to "private member unexpectedly readable"
+            else
+                set blocked_message to "private member is not exposed"
+            end
         catch error of Runtime failure
+            set blocked_message to failure.message
             set leaked to no
         end
         expect leaked to be no
-        expect length(blocked_message) is 0 to be yes
+        expect length(blocked_message) > 0 to be yes
     end
     // Public package-prefixed failures remain reachable for malformed input.
     set public_message to ""

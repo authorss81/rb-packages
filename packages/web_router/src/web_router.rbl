@@ -110,7 +110,31 @@ module web_router
         {bytes: [239, 189, 161], replacement: [46]}, // U+FF61 HALFWIDTH IDEOGRAPHIC FULL STOP
         {bytes: [240, 159, 132, 128], replacement: [48, 46]}, // U+1F100 DIGIT ZERO FULL STOP
     ]
-    constant WR_INDEX_BUCKETS to 65536
+    // Precomputed perfect-hash slot indices into WR_COMPAT_TABLE. Deriving
+    // these once at author time keeps module initialization O(table entries)
+    // instead of an O(slots * table) pure-language build on every import.
+    constant WR_COMPAT_LONG_INDEX to [
+        -1, -1, -1, -1, -1, 38, 4, 16, -1, -1, -1, -1, -1, 46, -1, 24,
+        -1, 62, 78, 72, -1, -1, -1, 56, -1, -1, -1, -1, -1, -1, 31, -1,
+        52, -1, -1, -1, -1, -1, 39, 5, 17, -1, 79, -1, -1, -1, 47, 11,
+        25, -1, -1, 66, -1, -1, -1, -1, -1, -1, -1, 59, -1, 70, -1, 32,
+        -1, 53, 76, -1, -1, -1, -1, 40, 6, 18, -1, -1, -1, -1, -1, 48,
+        12, 26, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        33, -1, -1, -1, -1, -1, -1, 30, 41, 7, 19, -1, 73, -1, -1, -1,
+        49, -1, 27, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        -1, 34, -1, 77, -1, -1, -1, -1, -1, 42, 9, 20, -1, -1, -1, -1,
+        -1, 50, -1, 28, -1, 74, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        -1, -1, 35, -1, 13, 54, -1, -1, -1, -1, 43, 10, 21, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, 75, -1, -1, -1, -1, -1, -1, 51, -1, 60,
+        -1, -1, -1, 36, -1, 14, -1, 29, -1, -1, -1, 44, -1, 22, -1, 68,
+        -1, 71, -1, -1, -1, -1, -1, 63, 67, -1, -1, -1, -1, 57, -1, -1,
+        61, -1, -1, -1, 37, -1, 15, -1, -1, -1, -1, -1, 45, -1, 23, -1,
+        8, 65, -1, -1, -1, -1, 55, -1, 64, -1, -1, 69, -1, -1, 58, -1
+    ]
+    constant WR_COMPAT_SHORT_INDEX to [
+        2, -1, -1, 3, -1, -1, 0, 1
+    ]
+    constant WR_INDEX_BUCKETS to 4294967296
     constant WR_DEEP_COPY_MAX_NODES to 100000
     constant WR_DEEP_COPY_MAX_DEPTH to 64
     constant WR_DEFAULT_MAX_PATTERN_LENGTH to 262144
@@ -156,9 +180,9 @@ module web_router
     constant WR_DEEP_COPY_MAX_SCALAR_BYTES to 65536
     constant WR_DEEP_COPY_MAX_TOTAL_SCALAR_BYTES to 1048576
     // Fixed worst-case byte charges for non-text scalar payload nodes. These
-    // match the JSON verification accounting in _wr_payload_is_bounded so the
-    // aggregate payload byte budget cannot be bypassed with numeric/bool/nil
-    // scalar floods.
+    // match the canonical verification accounting in _wr_payload_is_bounded so
+    // the aggregate payload byte budget cannot be bypassed with
+    // numeric/bool/nil scalar floods.
     constant WR_SCALAR_NUMBER_BYTES to 32
     constant WR_SCALAR_BOOLEAN_BYTES to 5
     constant WR_SCALAR_NIL_BYTES to 4
@@ -187,9 +211,9 @@ module web_router
     constant WR_ROUTE_VERIFY_FINGERPRINT_MAX to 128
     constant WR_ROUTE_VERIFY_MAX_TOTAL_BYTES to 16777216
     constant WR_ROUTE_VERIFY_MAX_TOTAL_NODES to 200000
-    // Worst-case JSON escaping (up to 6 bytes per raw UTF-8 byte plus quotes
-    // and container punctuation) must be budgeted explicitly because route
-    // fingerprints serialize the complete route through json.stringify.
+    // Worst-case escaped-text/punctuation expansion (up to 6 bytes per raw
+    // UTF-8 byte plus delimiters) must be budgeted explicitly because route
+    // fingerprints canonically encode the complete route before HMAC signing.
     constant WR_ROUTE_SHAPE_METADATA_JSON_BYTES to WR_MAX_PATTERN_LENGTH * 128 + 262144
     constant WR_ROUTE_FINGERPRINT_MAX_JSON_BYTES to WR_ROUTE_SHAPE_METADATA_JSON_BYTES + WR_DEEP_COPY_MAX_TOTAL_SCALAR_BYTES * 12 + WR_DEEP_COPY_MAX_NODES * 2 * 32 + 1048576
     constant WR_ROUTE_FINGERPRINT_MAX_NODES to WR_DEEP_COPY_MAX_NODES * 2 + WR_MAX_SEGMENTS * 5 + WR_MAX_METHODS + WR_MAX_PARAMS + 1024
@@ -239,7 +263,10 @@ module web_router
     // compatibility table used by traversal canonicalization, so raw/encoded
     // rejection and canonical dot mapping can never drift apart.
     set _wr_compat_separator_regex to nothing
+    set _wr_compat_percent_regex to nothing
     set _wr_compat_lookup to nothing
+    set _wr_control_byte_regex to nothing
+    set _wr_unicode_space_regex to nothing
     set _wr_empty_routes_cache to nothing
     set _wr_make_state_box to to()
         set wr_ms_states to {root: nothing, count: 0, max_buckets: WR_INDEX_BUCKETS, jump: 512}
@@ -476,7 +503,12 @@ module web_router
             set wr_hm_opad to _wr_get_hmac_opad()
         else
             set wr_hm_key to bytes.from_text(key_text)
-            if length(wr_hm_key) > 64 then
+            if key_text is _wr_secret and length(key_text) is 64 then
+                // `_wr_secret` is a 64-char SHA-256 hex digest; use its 32
+                // decoded bytes as the standard HMAC key instead of the 64
+                // ASCII characters.
+                set wr_hm_key to hex.decode(key_text)
+            else if length(wr_hm_key) > 64 then
                 set wr_hm_key to hex.decode(hash.sha256(key_text))
             end
             set wr_hm_ipad to []
@@ -627,13 +659,41 @@ module web_router
         give back math.floor(wr_lv_value)
     end
 
+    to _wr_record_has_field(record, key)
+        // Fixed-field membership probe. Never materializes keys(record), so a
+        // caller-supplied or tampered record carrying a huge key set is probed
+        // in O(1) without allocating its key list.
+        if not is_record(record) or not is_text(key) then
+            give back no
+        end
+        try
+            set wr_rhf_value to collections.field(record, key)
+            give back yes
+        catch wr_rhf_problem
+            give back no
+        end
+    end
+
+    to _wr_record_probe_field(record, key)
+        if not is_record(record) or not is_text(key) then
+            give back {found: no, value: nothing}
+        end
+        set wr_rpf_value to nothing
+        try
+            set wr_rpf_value to collections.field(record, key)
+            give back {found: yes, value: wr_rpf_value}
+        catch wr_rpf_problem
+            give back {found: no, value: nothing}
+        end
+    end
+
     to _wr_limit_alias_value(options, key, aliases, fallback, maximum)
-        if is_record(options) and key is in keys(options) then
+        if is_record(options) and _wr_record_has_field(options, key) then
             give back _wr_limit_value(options, key, fallback, maximum)
         end
         if is_record(options) then
             for each wr_lav_alias in aliases
-                if wr_lav_alias is in keys(options) then
+                if _wr_record_has_field(options, wr_lav_alias) then
                     set wr_lav_value to collections.field(options, wr_lav_alias)
                     if not _wr_is_finite_number(wr_lav_value) then
                         _wr_fail(key + " must be a positive finite integer limit")
@@ -804,28 +864,38 @@ module web_router
         give back no
     end
 
+    to _wr_regex_unicode_escape(hex_digits)
+        // Build regex Unicode escapes without literal braces in source text,
+        // because Redblue double-quoted strings interpolate brace-delimited
+        // expressions (including numeric-looking code point digits).
+        set wr_rue_prefix to "\\x"
+        set wr_rue_lbrace to bytes.text([123])
+        set wr_rue_rbrace to bytes.text([125])
+        give back wr_rue_prefix + wr_rue_lbrace + hex_digits + wr_rue_rbrace
+    end
+
+    to _wr_build_unicode_class(ranges)
+        set wr_buc_parts to []
+        for each wr_buc_range in ranges
+            append("wr_buc_parts", _wr_regex_unicode_escape(wr_buc_range[0]))
+            if length(wr_buc_range) > 1 then
+                append("wr_buc_parts", "-")
+                append("wr_buc_parts", _wr_regex_unicode_escape(wr_buc_range[1]))
+            end
+        end
+        give back "[" + text.join(wr_buc_parts, "") + "]"
+    end
+
     to _wr_has_control_byte(value)
         // ASCII space (0x20) is intentionally NOT treated as a control here:
         // percent-encoded ASCII space %20 is documented and tested as explicit
         // path-segment data, while raw spaces are rejected separately by the
-        // pattern/request-target validators. Every other ASCII whitespace
-        // byte (0x09..0x0D and 0x1F) and DEL (0x7F) is rejected below.
-        // Chunked ranges keep validation of max-length 1,048,576-byte targets
-        // below the runtime per-loop iteration ceiling.
-        set wr_hcb_bytes to bytes.from_text(value)
-        set wr_hcb_total to length(wr_hcb_bytes)
-        set wr_hcb_start to 0
-        while wr_hcb_start < wr_hcb_total
-            set wr_hcb_finish to wr_hcb_start + 250000
-            if wr_hcb_finish > wr_hcb_total then
-                set wr_hcb_finish to wr_hcb_total
-            end
-            if _wr_has_control_byte_range(wr_hcb_bytes, wr_hcb_start, wr_hcb_finish) then
-                give back yes
-            end
-            set wr_hcb_start to wr_hcb_finish
-        end
-        give back no
+        // pattern/request-target validators. Every other ASCII control/DEL and
+        // the documented Unicode Cc/Cf/line-separator ranges are matched by
+        // one native regex scan over the complete text. This keeps max-length
+        // decoded percent floods (e.g. repeated %E2%82%AC) out of per-byte VM
+        // loops while preserving the exact control set.
+        give back regex_is_match(value, _wr_control_byte_regex)
     end
 
     to _wr_has_control_or_unicode_space_range(byte_list, start, finish)
@@ -849,26 +919,10 @@ module web_router
     end
 
     to _wr_has_control_or_unicode_space(value)
-        if regex_is_match(value, "[\\x00-\\x1f\\x7f]") then
+        if _wr_has_control_byte(value) then
             give back yes
         end
-        if not regex_is_match(value, "[^\\x00-\\x7F]") then
-            give back no
-        end
-        set wr_hcous_bytes to bytes.from_text(value)
-        set wr_hcous_total to length(wr_hcous_bytes)
-        set wr_hcous_start to 0
-        while wr_hcous_start < wr_hcous_total
-            set wr_hcous_finish to wr_hcous_start + 250000
-            if wr_hcous_finish > wr_hcous_total then
-                set wr_hcous_finish to wr_hcous_total
-            end
-            if _wr_has_control_or_unicode_space_range(wr_hcous_bytes, wr_hcous_start, wr_hcous_finish) then
-                give back yes
-            end
-            set wr_hcous_start to wr_hcous_finish
-        end
-        give back no
+        give back _wr_has_unicode_space(value)
     end
 
     to _wr_require_text(value, label)
@@ -1028,23 +1082,8 @@ module web_router
     end
 
     to _wr_has_unicode_space(value)
-        if not regex_is_match(value, "[^\\x00-\\x7F]") then
-            give back no
-        end
-        set wr_hus_bytes to bytes.from_text(value)
-        set wr_hus_total to length(wr_hus_bytes)
-        set wr_hus_start to 0
-        while wr_hus_start < wr_hus_total
-            set wr_hus_finish to wr_hus_start + 250000
-            if wr_hus_finish > wr_hus_total then
-                set wr_hus_finish to wr_hus_total
-            end
-            if _wr_has_unicode_space_range(wr_hus_bytes, wr_hus_start, wr_hus_finish) then
-                give back yes
-            end
-            set wr_hus_start to wr_hus_finish
-        end
-        give back no
+        // Native regex scan of the exact documented Unicode whitespace set.
+        give back regex_is_match(value, _wr_unicode_space_regex)
     end
 
     to _wr_map_empty()
@@ -1060,26 +1099,19 @@ module web_router
         if not is_text(key) then
             set wr_hk_text to to_text(key)
         end
-        // Keyed cryptographic hash over canonical key bytes. SHA-256 with the
-        // process secret as a prefix makes offline equal-length polynomial
-        // multicollisions infeasible; the secret seed is never hashed alone.
-        set wr_hk_digest to hex.decode(hash.sha256("web_router:index:v2:" + _wr_secret + ":" + wr_hk_text))
+        // HMAC-SHA256 over canonical key bytes with the process secret as the
+        // MAC key (not a raw secret-prefix hash). All 32 bits of the leading
+        // digest word feed the 32-bit radix map instead of truncating to a
+        // 16-bit bucket.
+        set wr_hk_digest to hex.decode(_wr_hmac_sha256(_wr_secret, "web_router:index:v3:" + wr_hk_text))
         set wr_hk_value to wr_hk_digest[0] + wr_hk_digest[1] * 256 + wr_hk_digest[2] * 65536 + wr_hk_digest[3] * 16777216
         give back wr_hk_value % bucket_count
     end
 
     to _wr_vec_set(values, target, replacement)
-        set wr_vs_out to []
-        set wr_vs_index to 0
-        while wr_vs_index < length(values)
-            if wr_vs_index is target then
-                append("wr_vs_out", replacement)
-            else
-                append("wr_vs_out", values[wr_vs_index])
-            end
-            set wr_vs_index to wr_vs_index + 1
-        end
-        give back wr_vs_out
+        // Native take/skip/chain copies the fixed radix node in one pass rather
+        // than running a per-slot VM loop on every persistent map update.
+        give back chain(take(values, target), [replacement], skip(values, target + 1))
     end
 
     to _wr_node_empty()
@@ -1098,7 +1130,7 @@ module web_router
     end
 
     to _wr_map_get(map, key)
-        if not is_record(map) or not ("root" is in keys(map)) then
+        if not is_record(map) or not _wr_record_has_field(map, "root") then
             give back nothing
         end
         set wr_mg_root_early to map.root
@@ -1109,7 +1141,7 @@ module web_router
     end
 
     to _wr_map_get_hashed(map, key, hash)
-        if not is_record(map) or not ("root" is in keys(map)) then
+        if not is_record(map) or not _wr_record_has_field(map, "root") then
             give back nothing
         end
         set wr_mg_hash to hash
@@ -1117,6 +1149,10 @@ module web_router
         set wr_mg_d1 to math.floor(wr_mg_hash / 16) % 16
         set wr_mg_d2 to math.floor(wr_mg_hash / 256) % 16
         set wr_mg_d3 to math.floor(wr_mg_hash / 4096) % 16
+        set wr_mg_d4 to math.floor(wr_mg_hash / 65536) % 16
+        set wr_mg_d5 to math.floor(wr_mg_hash / 1048576) % 16
+        set wr_mg_d6 to math.floor(wr_mg_hash / 16777216) % 16
+        set wr_mg_d7 to math.floor(wr_mg_hash / 268435456) % 16
         set wr_mg_root to map.root
         if wr_mg_root is nothing then
             give back nothing
@@ -1133,7 +1169,23 @@ module web_router
         if wr_mg_n3 is nothing then
             give back nothing
         end
-        set wr_mg_bucket to wr_mg_n3[wr_mg_d3]
+        set wr_mg_n4 to wr_mg_n3[wr_mg_d3]
+        if wr_mg_n4 is nothing then
+            give back nothing
+        end
+        set wr_mg_n5 to wr_mg_n4[wr_mg_d4]
+        if wr_mg_n5 is nothing then
+            give back nothing
+        end
+        set wr_mg_n6 to wr_mg_n5[wr_mg_d5]
+        if wr_mg_n6 is nothing then
+            give back nothing
+        end
+        set wr_mg_n7 to wr_mg_n6[wr_mg_d6]
+        if wr_mg_n7 is nothing then
+            give back nothing
+        end
+        set wr_mg_bucket to wr_mg_n7[wr_mg_d7]
         if wr_mg_bucket is nothing then
             give back nothing
         end
@@ -1151,21 +1203,41 @@ module web_router
         set wr_mp_d1 to math.floor(wr_mp_hash / 16) % 16
         set wr_mp_d2 to math.floor(wr_mp_hash / 256) % 16
         set wr_mp_d3 to math.floor(wr_mp_hash / 4096) % 16
+        set wr_mp_d4 to math.floor(wr_mp_hash / 65536) % 16
+        set wr_mp_d5 to math.floor(wr_mp_hash / 1048576) % 16
+        set wr_mp_d6 to math.floor(wr_mp_hash / 16777216) % 16
+        set wr_mp_d7 to math.floor(wr_mp_hash / 268435456) % 16
         set wr_mp_n1 to nothing
         set wr_mp_n2 to nothing
         set wr_mp_n3 to nothing
+        set wr_mp_n4 to nothing
+        set wr_mp_n5 to nothing
+        set wr_mp_n6 to nothing
+        set wr_mp_n7 to nothing
         if map.root is not nothing then
             set wr_mp_n1 to map.root[wr_mp_d0]
             if wr_mp_n1 is not nothing then
                 set wr_mp_n2 to wr_mp_n1[wr_mp_d1]
                 if wr_mp_n2 is not nothing then
                     set wr_mp_n3 to wr_mp_n2[wr_mp_d2]
+                    if wr_mp_n3 is not nothing then
+                        set wr_mp_n4 to wr_mp_n3[wr_mp_d3]
+                        if wr_mp_n4 is not nothing then
+                            set wr_mp_n5 to wr_mp_n4[wr_mp_d4]
+                            if wr_mp_n5 is not nothing then
+                                set wr_mp_n6 to wr_mp_n5[wr_mp_d5]
+                                if wr_mp_n6 is not nothing then
+                                    set wr_mp_n7 to wr_mp_n6[wr_mp_d6]
+                                end
+                            end
+                        end
+                    end
                 end
             end
         end
         set wr_mp_bucket to nothing
-        if wr_mp_n3 is not nothing then
-            set wr_mp_bucket to wr_mp_n3[wr_mp_d3]
+        if wr_mp_n7 is not nothing then
+            set wr_mp_bucket to wr_mp_n7[wr_mp_d7]
         end
         if wr_mp_bucket is nothing then
             set wr_mp_bucket to []
@@ -1199,7 +1271,11 @@ module web_router
             set wr_mp_bucket to wr_mp_replacement
             set wr_mp_new_count to map.count
         end
-        set wr_mp_new_n3 to _wr_node_set(wr_mp_n3, wr_mp_d3, wr_mp_bucket)
+        set wr_mp_new_n7 to _wr_node_set(wr_mp_n7, wr_mp_d7, wr_mp_bucket)
+        set wr_mp_new_n6 to _wr_node_set(wr_mp_n6, wr_mp_d6, wr_mp_new_n7)
+        set wr_mp_new_n5 to _wr_node_set(wr_mp_n5, wr_mp_d5, wr_mp_new_n6)
+        set wr_mp_new_n4 to _wr_node_set(wr_mp_n4, wr_mp_d4, wr_mp_new_n5)
+        set wr_mp_new_n3 to _wr_node_set(wr_mp_n3, wr_mp_d3, wr_mp_new_n4)
         set wr_mp_new_n2 to _wr_node_set(wr_mp_n2, wr_mp_d2, wr_mp_new_n3)
         set wr_mp_new_n1 to _wr_node_set(wr_mp_n1, wr_mp_d1, wr_mp_new_n2)
         set wr_mp_new_root to _wr_node_set(map.root, wr_mp_d0, wr_mp_new_n1)
@@ -1207,7 +1283,7 @@ module web_router
     end
 
     to _wr_map_without(map, key)
-        if not is_record(map) or not ("root" is in keys(map)) then
+        if not is_record(map) or not _wr_record_has_field(map, "root") then
             give back map
         end
         set wr_mw_hash to _wr_hash_key(key, WR_INDEX_BUCKETS)
@@ -1215,6 +1291,10 @@ module web_router
         set wr_mw_d1 to math.floor(wr_mw_hash / 16) % 16
         set wr_mw_d2 to math.floor(wr_mw_hash / 256) % 16
         set wr_mw_d3 to math.floor(wr_mw_hash / 4096) % 16
+        set wr_mw_d4 to math.floor(wr_mw_hash / 65536) % 16
+        set wr_mw_d5 to math.floor(wr_mw_hash / 1048576) % 16
+        set wr_mw_d6 to math.floor(wr_mw_hash / 16777216) % 16
+        set wr_mw_d7 to math.floor(wr_mw_hash / 268435456) % 16
         if map.root is nothing then
             give back map
         end
@@ -1230,7 +1310,23 @@ module web_router
         if wr_mw_n3 is nothing then
             give back map
         end
-        set wr_mw_bucket to wr_mw_n3[wr_mw_d3]
+        set wr_mw_n4 to wr_mw_n3[wr_mw_d3]
+        if wr_mw_n4 is nothing then
+            give back map
+        end
+        set wr_mw_n5 to wr_mw_n4[wr_mw_d4]
+        if wr_mw_n5 is nothing then
+            give back map
+        end
+        set wr_mw_n6 to wr_mw_n5[wr_mw_d5]
+        if wr_mw_n6 is nothing then
+            give back map
+        end
+        set wr_mw_n7 to wr_mw_n6[wr_mw_d6]
+        if wr_mw_n7 is nothing then
+            give back map
+        end
+        set wr_mw_bucket to wr_mw_n7[wr_mw_d7]
         if wr_mw_bucket is nothing then
             give back map
         end
@@ -1246,7 +1342,11 @@ module web_router
         if wr_mw_found is no then
             give back map
         end
-        set wr_mw_new_n3 to _wr_node_set(wr_mw_n3, wr_mw_d3, wr_mw_replacement)
+        set wr_mw_new_n7 to _wr_node_set(wr_mw_n7, wr_mw_d7, wr_mw_replacement)
+        set wr_mw_new_n6 to _wr_node_set(wr_mw_n6, wr_mw_d6, wr_mw_new_n7)
+        set wr_mw_new_n5 to _wr_node_set(wr_mw_n5, wr_mw_d5, wr_mw_new_n6)
+        set wr_mw_new_n4 to _wr_node_set(wr_mw_n4, wr_mw_d4, wr_mw_new_n5)
+        set wr_mw_new_n3 to _wr_node_set(wr_mw_n3, wr_mw_d3, wr_mw_new_n4)
         set wr_mw_new_n2 to _wr_node_set(wr_mw_n2, wr_mw_d2, wr_mw_new_n3)
         set wr_mw_new_n1 to _wr_node_set(wr_mw_n1, wr_mw_d1, wr_mw_new_n2)
         set wr_mw_new_root to _wr_node_set(map.root, wr_mw_d0, wr_mw_new_n1)
@@ -1342,7 +1442,7 @@ module web_router
         if not is_record(router) then
             _wr_fail("a router must be a record created by new_router")
         end
-        if not ("capability" is in keys(router)) or not ("id" is in keys(router)) or not ("generation" is in keys(router)) or not ("routes" is in keys(router)) then
+        if not _wr_record_has_field(router, "capability") or not _wr_record_has_field(router, "id") or not _wr_record_has_field(router, "generation") or not _wr_record_has_field(router, "routes") then
             _wr_fail_router()
         end
         if not is_text(router.capability) or not _wr_is_positive_integer(router.id) or not _wr_is_positive_integer(router.generation) then
@@ -1354,7 +1454,7 @@ module web_router
         if not is_list(router.routes) then
             _wr_fail("a router must contain a routes list")
         end
-        if not ("case_sensitive" is in keys(router)) or not ("decode_separators" is in keys(router)) then
+        if not _wr_record_has_field(router, "case_sensitive") or not _wr_record_has_field(router, "decode_separators") then
             _wr_fail("a router handle is missing its configuration")
         end
         if not (router.case_sensitive is yes or router.case_sensitive is no) then
@@ -1364,7 +1464,7 @@ module web_router
             _wr_fail("a router handle has an invalid decode_separators flag")
         end
         for each wr_rkv_key in ["max_pattern_length", "max_path_length", "max_segments", "max_params", "max_routes", "max_total_segments", "max_methods", "max_method_length", "max_total_payload_bytes", "max_total_payload_nodes", "max_total_metadata_bytes"]
-            if not (wr_rkv_key is in keys(router)) then
+            if not _wr_record_has_field(router, wr_rkv_key) then
                 _wr_fail("a router handle is missing its resource limits")
             end
             set wr_rkv_limit to collections.field(router, wr_rkv_key)
@@ -1674,10 +1774,17 @@ module web_router
     end
 
     to _wr_payload_record_keys(record, max_count)
-        // Single bounded key-list inspection for generic payload records.
-        // Fixed-schema records (routes, segments) never use this helper. Any
-        // runtime failure from key inspection is converted to a controlled
-        // caller rejection rather than escaping as a host error.
+        // Generic payload records may carry arbitrary field names, and RBL has
+        // no bounded/lazy record-key iterator, so one native key-list snapshot
+        // is the narrowest reflection primitive available. Fixed-schema
+        // records (routes, options, router/spec/state records) never call this
+        // helper and use fixed-field probes instead. The returned list is
+        // checked against max_count immediately before any per-key work or
+        // value traversal, so wide attacker records are rejected without
+        // lowercasing names, serializing payloads, or leaking field names.
+        if not is_record(record) or not is_number(max_count) or max_count < 0 then
+            give back nothing
+        end
         set wr_prk_keys to nothing
         try
             set wr_prk_keys to keys(record)
@@ -1699,9 +1806,9 @@ module web_router
         end
         // Character length is always <= UTF-8 byte length. Reject oversized
         // text before materializing its byte list so bounded failures stay
-        // bounded in memory as well as in time. Metadata feeds route
-        // fingerprint JSON serialization, so charge worst-case escaped JSON
-        // bytes (up to 6x raw plus surrounding quotes) against the remaining
+        // bounded in memory as well as in time. Metadata feeds canonical route
+        // fingerprint encoding, so charge a worst-case escaped-text upper bound
+        // (up to 6x raw plus surrounding delimiters) against the remaining
         // verification budget.
         set wr_ctb_length to length(value)
         if wr_ctb_length > per_limit then
@@ -1838,12 +1945,12 @@ module web_router
     to _wr_payload_is_bounded(value, budget)
         // Iterative structural preflight mirroring _wr_deep_copy's node,
         // depth, scalar-size and finiteness limits. Released-handle integrity
-        // verification must never invoke recursive JSON serialization on an
-        // attacker-supplied tampered route handler/name before proving it fits
-        // within registration-time bounds. Global budget consumption bounds
-        // aggregate work across the complete released route list. Bytes are
-        // charged at their worst-case escaped JSON serialization size so
-        // control/quote-heavy values cannot expand far beyond the budget.
+        // verification must never canonically encode an attacker-supplied
+        // tampered route handler/name before proving it fits within
+        // registration-time bounds. Global budget consumption bounds aggregate
+        // work across the complete released route list. Bytes are charged at
+        // their worst-case escaped-text upper bound so control/quote-heavy
+        // values cannot expand far beyond the budget.
         if not is_record(budget) or not is_number(budget.bytes) or not is_number(budget.nodes) then
             give back nothing
         end
@@ -1976,10 +2083,17 @@ module web_router
             give back nothing
         end
         // Bound every metadata component so a tampered route cannot force an
-        // unbounded JSON serialization through oversized patterns, method
+        // unbounded canonical encoding through oversized patterns, method
         // lists, segment lists or canonical segment keys. The bytes consumed
         // here are then charged to one cumulative budget across the list.
+        // Per-route shape preflight starts from the caller's cumulative
+        // budget when that is larger than the fixed baseline, so high-limit
+        // routers can verify a single metadata-heavy route as well as several
+        // moderate routes within the state-scaled whole-list budget.
         set wr_rsb_initial_budget to WR_ROUTE_SHAPE_METADATA_JSON_BYTES
+        if budget.bytes > wr_rsb_initial_budget then
+            set wr_rsb_initial_budget to budget.bytes
+        end
         set wr_rsb_budget to wr_rsb_initial_budget
         set wr_rsb_budget to _wr_consume_text_budget(route.pattern, WR_MAX_PATTERN_LENGTH, wr_rsb_budget)
         if wr_rsb_budget is nothing then
@@ -2063,15 +2177,91 @@ module web_router
         give back wr_rsb_global
     end
 
+    to _wr_canonical_number_text(value)
+        // Use the host's exact number rendering. Redblue normalizes -0 to 0
+        // in equality, text, JSON and arithmetic, so the runtime value model
+        // has no observable -0 distinct from 0; any sign the host exposes is
+        // retained verbatim here. Numbers still carry their own type tag and
+        // byte-length prefix, so 0 cannot collide with "0", false, nothing or
+        // container shapes.
+        give back to_text(value)
+    end
+
+    to _wr_canonical_value(value)
+        // Type-tagged, length-prefixed, value-exact canonical encoding for
+        // route payloads. Unlike json.stringify, every scalar kind has its own
+        // tag and record keys are sorted, so number/text/boolean/nil/list/
+        // record confusions and key-order differences cannot collide. The
+        // iterative stack and chunked loop stay below runtime loop ceilings
+        // and the shape preflight has already bounded the complete payload.
+        set wr_cv_parts to []
+        set wr_cv_stack to collections.deque([{kind: "value", value: value}])
+        while length(wr_cv_stack) > 0
+            set wr_cv_steps to 0
+            while length(wr_cv_stack) > 0 and wr_cv_steps < 100000
+                set wr_cv_popped to collections.pop_right(wr_cv_stack)
+                set wr_cv_task to wr_cv_popped.value
+                set wr_cv_stack to wr_cv_popped.deque
+                set wr_cv_steps to wr_cv_steps + 1
+                if wr_cv_task.kind is "lit" then
+                    append("wr_cv_parts", wr_cv_task.text)
+                else
+                    set wr_cv_current to wr_cv_task.value
+                    if wr_cv_current is nothing then
+                        append("wr_cv_parts", "n")
+                    else if wr_cv_current is yes then
+                        append("wr_cv_parts", "t")
+                    else if wr_cv_current is no then
+                        append("wr_cv_parts", "f")
+                    else if is_text(wr_cv_current) then
+                        set wr_cv_bytes to length(bytes.from_text(wr_cv_current))
+                        append("wr_cv_parts", "s" + to_text(wr_cv_bytes) + ":" + wr_cv_current)
+                    else if is_number(wr_cv_current) then
+                        set wr_cv_num to _wr_canonical_number_text(wr_cv_current)
+                        set wr_cv_num_bytes to length(bytes.from_text(wr_cv_num))
+                        append("wr_cv_parts", "d" + to_text(wr_cv_num_bytes) + ":" + wr_cv_num)
+                    else if is_list(wr_cv_current) then
+                        set wr_cv_count to length(wr_cv_current)
+                        append("wr_cv_parts", "l" + to_text(wr_cv_count) + ":")
+                        set wr_cv_index to wr_cv_count - 1
+                        while wr_cv_index >= 0
+                            set wr_cv_stack to collections.push_right(wr_cv_stack, {kind: "value", value: wr_cv_current[wr_cv_index]})
+                            set wr_cv_index to wr_cv_index - 1
+                        end
+                    else if is_record(wr_cv_current) then
+                        set wr_cv_keys to sort(keys(wr_cv_current))
+                        set wr_cv_count to length(wr_cv_keys)
+                        append("wr_cv_parts", "r" + to_text(wr_cv_count) + "{")
+                        set wr_cv_index to wr_cv_count - 1
+                        while wr_cv_index >= 0
+                            set wr_cv_key to wr_cv_keys[wr_cv_index]
+                            if not is_text(wr_cv_key) then
+                                give back nothing
+                            end
+                            set wr_cv_key_bytes to length(bytes.from_text(wr_cv_key))
+                            set wr_cv_key_token to "s" + to_text(wr_cv_key_bytes) + ":" + wr_cv_key
+                            set wr_cv_stack to collections.push_right(wr_cv_stack, {kind: "value", value: collections.field(wr_cv_current, wr_cv_key)})
+                            set wr_cv_stack to collections.push_right(wr_cv_stack, {kind: "lit", text: wr_cv_key_token})
+                            set wr_cv_index to wr_cv_index - 1
+                        end
+                    else
+                        give back nothing
+                    end
+                end
+            end
+        end
+        give back text.join(wr_cv_parts, "")
+    end
+
     to _wr_route_fingerprint_budget(route, budget)
         set wr_rfb_budget to _wr_route_shape_bounded(route, budget)
         if wr_rfb_budget is nothing then
             give back nothing
         end
-        // Fixed-field, type-tagged JSON serialization of the complete route
-        // (including the full handler and name) feeds a collision-resistant
-        // digest. The bounded structural preflight above guarantees node,
-        // depth, scalar and metadata limits before this serializer runs.
+        // Fixed-field, type-tagged canonical serialization of the complete
+        // route (including the full handler and name) feeds a collision-
+        // resistant digest. The bounded structural preflight above guarantees
+        // node, depth, scalar and metadata limits before this serializer runs.
         set wr_rf_payload to {
             methods: route.methods,
             pattern: route.pattern,
@@ -2084,7 +2274,11 @@ module web_router
             name: route.name,
             order: route.order
         }
-        give back {fingerprint: hash.sha256(json.stringify(wr_rf_payload)), budget: wr_rfb_budget}
+        set wr_rf_canonical to _wr_canonical_value(wr_rf_payload)
+        if wr_rf_canonical is nothing then
+            give back nothing
+        end
+        give back {fingerprint: _wr_hmac_sha256(_wr_secret, "web_router:route:v3:" + wr_rf_canonical), budget: wr_rfb_budget}
     end
 
     to _wr_route_fingerprint(route)
@@ -2203,7 +2397,7 @@ module web_router
     end
 
     to _wr_snapshot_origin_of(state)
-        if "snapshot_origin" is in keys(state) then
+        if _wr_record_has_field(state, "snapshot_origin") then
             give back state.snapshot_origin
         end
         give back state.capability
@@ -2279,7 +2473,7 @@ module web_router
         // new snapshot fits. A single snapshot larger than the global budget is
         // admitted under a working cap derived from its own footprint so the
         // advertised router maxima remain releasable.
-        if not is_record(state) or not ("capability" is in keys(state)) or not ("id" is in keys(state)) or not ("generation" is in keys(state)) or not ("routes" is in keys(state)) or not ("public_routes" is in keys(state)) or not ("routes_fingerprint" is in keys(state)) then
+        if not is_record(state) or not _wr_record_has_field(state, "capability") or not _wr_record_has_field(state, "id") or not _wr_record_has_field(state, "generation") or not _wr_record_has_field(state, "routes") or not _wr_record_has_field(state, "public_routes") or not _wr_record_has_field(state, "routes_fingerprint") then
             _wr_fail("internal snapshot state is malformed")
         end
         if not is_text(state.capability) or not is_text(state.routes_fingerprint) or not is_list(state.routes) or not is_list(state.public_routes) or not _wr_is_positive_integer(state.id) or not _wr_is_positive_integer(state.generation) then
@@ -2592,9 +2786,10 @@ module web_router
                     give back "mismatch"
                 end
                 // Drive record comparison from the trusted snapshot record's
-                // keys only. Never materialize keys() on the untrusted exported
-                // record: a tampered huge-key-count handler must be rejected
-                // without allocating/copying its entire key list.
+                // bounded key list only. Never enumerate keys on the untrusted
+                // exported left record: a tampered huge-key-count handler is
+                // rejected by the exact-shape probe without copying its key
+                // list. The right side is always the private snapshot route.
                 set wr_prms_right_keys to keys(wr_prms_right)
                 set wr_prms_key_count to length(wr_prms_right_keys)
                 if wr_prms_key_count > wr_prms_nodes_left then
@@ -2673,13 +2868,13 @@ module web_router
         // cumulative HMAC on every call. Stale handles (e.g. an ignored
         // add_route result) fall back to bounded fingerprint recomputation so
         // their own unchanged route/fingerprint pair remains accepted.
-        if not ("routes" is in keys(router)) or not is_list(router.routes) then
+        if not _wr_record_has_field(router, "routes") or not is_list(router.routes) then
             _wr_fail("a router handle routes were modified")
         end
         if length(router.routes) > state.max_routes then
             _wr_fail("a router handle routes were modified")
         end
-        if not ("route_count" is in keys(router)) or not is_number(router.route_count) then
+        if not _wr_record_has_field(router, "route_count") or not is_number(router.route_count) then
             _wr_fail("a router handle routes were modified")
         end
         if not _wr_is_finite_number(router.route_count) or router.route_count < 0 or math.floor(router.route_count) is not router.route_count then
@@ -2688,7 +2883,7 @@ module web_router
         if router.route_count is not length(router.routes) then
             _wr_fail("a router handle routes were modified")
         end
-        if not ("routes_fingerprint" is in keys(router)) or not is_text(router.routes_fingerprint) then
+        if not _wr_record_has_field(router, "routes_fingerprint") or not is_text(router.routes_fingerprint) then
             _wr_fail("a router handle routes were modified")
         end
         if length(router.routes_fingerprint) > WR_ROUTE_VERIFY_FINGERPRINT_MAX or length(bytes.from_text(router.routes_fingerprint)) > WR_ROUTE_VERIFY_FINGERPRINT_MAX then
@@ -2709,12 +2904,11 @@ module web_router
         if _wr_live_history_matches(router.capability, router.routes_fingerprint, router.routes) then
             give back yes
         end
-        // Reconstructed/copied stale route lists are verified against the
-        // trusted bounded live-history route snapshots with the bounded
-        // iterative comparison walk. Never recompute a fingerprint over
-        // untrusted route values here: a tampered handler with a huge record
-        // key count could otherwise force unbounded key materialization or
-        // JSON serialization before rejection.
+        // Reconstructed/copied stale route lists are first verified against
+        // the trusted bounded live-history route snapshots with the bounded
+        // iterative comparison walk, avoiding fingerprint recomputation for
+        // recent stale handles. Older handles beyond the 16-entry window fall
+        // through to the bounded recomputation below.
         set wr_vhlr_entries to _wr_map_get(_wr_get_live_history(), router.capability)
         set wr_vhlr_compare_bytes to WR_ROUTE_VERIFY_MAX_COMPARE_BYTES + state.max_total_payload_bytes * 4 + state.max_total_metadata_bytes * 8 + state.max_routes * 4096 + length(router.routes) * 4096
         set wr_vhlr_compare_nodes to WR_ROUTE_VERIFY_MAX_COMPARE_NODES + state.max_total_payload_nodes * 4 + state.max_routes * 128 + state.max_total_segments * 8 + length(router.routes) * 128
@@ -2739,6 +2933,21 @@ module web_router
         // empty route list and the canonical empty fingerprint. It stays valid
         // even after the bounded live-history window has evicted its entry.
         if length(router.routes) is 0 and _wr_constant_time_equal(router.routes_fingerprint, _wr_empty_routes_fingerprint()) then
+            give back yes
+        end
+        // Stale live handles older than the bounded 16-entry history window
+        // are still authenticated by recomputing the keyed route-list
+        // fingerprint under the bounded shape/payload verifier. Scale the
+        // whole-list verification budget from the authoritative router limits
+        // (mirroring the comparison budgets above) so valid routes registered
+        // near maximum metadata/payload limits cannot be rejected solely
+        // because the fixed single-route fingerprint budget is too small.
+        // This keeps valid old handles usable without retaining unbounded
+        // route snapshots while rejecting any tampered route/content pair.
+        set wr_vhlr_fp_bytes to WR_ROUTE_FINGERPRINT_MAX_JSON_BYTES + state.max_total_metadata_bytes * 8 + state.max_total_payload_bytes * 12 + state.max_total_payload_nodes * 8 + state.max_routes * 1024 + state.max_total_segments * 64
+        set wr_vhlr_fp_nodes to WR_ROUTE_FINGERPRINT_MAX_NODES + state.max_total_payload_nodes * 2 + state.max_total_segments * 8 + state.max_total_metadata_bytes + state.max_routes * 128
+        set wr_vhlr_recomputed to _wr_routes_fingerprint_with_budget(router.routes, {bytes: wr_vhlr_fp_bytes, nodes: wr_vhlr_fp_nodes})
+        if wr_vhlr_recomputed is not nothing and _wr_constant_time_equal(router.routes_fingerprint, wr_vhlr_recomputed) then
             give back yes
         end
         _wr_fail("a router handle routes were modified")
@@ -2768,7 +2977,7 @@ module web_router
         if not _wr_config_matches(wr_rr_snapshot, router) then
             _wr_fail("a router handle configuration was modified")
         end
-        if not ("route_count" is in keys(router)) or not is_number(router.route_count) then
+        if not _wr_record_has_field(router, "route_count") or not is_number(router.route_count) then
             _wr_fail("a router handle routes were modified")
         end
         if not _wr_is_finite_number(router.route_count) or router.route_count < 0 or math.floor(router.route_count) is not router.route_count then
@@ -2777,7 +2986,7 @@ module web_router
         if router.route_count is not length(router.routes) then
             _wr_fail("a router handle routes were modified")
         end
-        if not ("routes_fingerprint" is in keys(router)) or not is_text(router.routes_fingerprint) then
+        if not _wr_record_has_field(router, "routes_fingerprint") or not is_text(router.routes_fingerprint) then
             _wr_fail("a router handle routes were modified")
         end
         if length(router.routes_fingerprint) > WR_ROUTE_VERIFY_FINGERPRINT_MAX or length(bytes.from_text(router.routes_fingerprint)) > WR_ROUTE_VERIFY_FINGERPRINT_MAX then
@@ -2813,7 +3022,7 @@ module web_router
     end
 
     to _wr_store_state(state)
-        if not is_record(state) or not ("capability" is in keys(state)) or not ("id" is in keys(state)) or not ("generation" is in keys(state)) or not ("routes" is in keys(state)) then
+        if not is_record(state) or not _wr_record_has_field(state, "capability") or not _wr_record_has_field(state, "id") or not _wr_record_has_field(state, "generation") or not _wr_record_has_field(state, "routes") then
             _wr_fail("internal router state is malformed")
         end
         if not is_text(state.capability) or not is_list(state.routes) or not _wr_is_positive_integer(state.id) or not _wr_is_positive_integer(state.generation) then
@@ -2910,10 +3119,9 @@ module web_router
     end
 
     to _wr_option(options, key, fallback)
-        if is_record(options) then
-            if key is in keys(options) then
-                give back collections.field(options, key)
-            end
+        set wr_opt_probe to _wr_record_probe_field(options, key)
+        if wr_opt_probe.found then
+            give back wr_opt_probe.value
         end
         give back fallback
     end
@@ -3190,15 +3398,7 @@ module web_router
             _wr_fail("a route pattern must not contain a trailing slash")
         end
 
-        set wr_pp_parts to []
-        for each wr_pp_part in text.split(wr_pp_text, "/")
-            if wr_pp_part is not "" then
-                append("wr_pp_parts", wr_pp_part)
-                if length(wr_pp_parts) > max_segments then
-                    _wr_fail("a route pattern exceeds the configured segment limit")
-                end
-            end
-        end
+        set wr_pp_parts to _wr_stream_slash_segments(wr_pp_text, max_segments, no, "", "a route pattern exceeds the configured segment limit")
         if length(wr_pp_text) > max_pattern_length or length(bytes.from_text(wr_pp_text)) > max_pattern_length then
             _wr_fail("a route pattern exceeds the configured length limit")
         end
@@ -3219,9 +3419,7 @@ module web_router
         while wr_pp_index < length(wr_pp_parts)
             set wr_pp_part to wr_pp_parts[wr_pp_index]
             set wr_pp_is_last to wr_pp_index is length(wr_pp_parts) - 1
-            if _wr_has_dot_segment(wr_pp_part) then
-                _wr_fail("a route pattern must not contain dot segments")
-            end
+            set wr_pp_valid to _wr_validate_segment_value(wr_pp_part, yes, "a route pattern must not contain dot segments")
             if starts_with(wr_pp_part, ":") then
                 set wr_pp_name to text.slice(wr_pp_part, 1, length(wr_pp_part) - 1)
                 set wr_pp_optional to no
@@ -3347,25 +3545,49 @@ module web_router
     to _wr_reject_invalid_percent_utf8(byte_list)
         // Every percent-encoded octet >= 0x80 must belong to a complete,
         // well-formed UTF-8 sequence made only of consecutive percent escapes.
-        // Incomplete, overlong, surrogate, out-of-range and isolated
-        // continuation octets all fail closed before any decoder can interpret
-        // them differently. Malformed escape syntax (e.g. %ZZ or %) remains a
-        // literal character and is handled by the caller's literal pass-through.
-        // Chunk the outer scan below the runtime per-loop step ceiling.
-        set wr_ripu_total to length(byte_list)
+        // Malformed or partial escape syntax is rejected fail-closed. Native
+        // regex validation handles syntax and collapses ASCII escapes/runs so
+        // the remaining high-nibble escape clusters are validated without a
+        // per-byte VM scan of near-limit inputs.
+        set wr_ripu_text to bytes.text(byte_list)
+        set wr_ripu_stripped to regex.replace(wr_ripu_text, "%[0-9A-Fa-f][0-9A-Fa-f]", "")
+        if text.index_of(wr_ripu_stripped, "%") is not nothing then
+            _wr_fail("malformed percent-encoding escape")
+        end
+        if not regex.is_match(wr_ripu_text, "%[89A-Fa-f][0-9A-Fa-f]") then
+            give back yes
+        end
+        // A string made entirely of valid %XX escapes can be decoded and
+        // UTF-8-validated natively by hex.decode/bytes.text in one step. This
+        // keeps near-limit valid high-nibble floods (e.g. repeated %E2%82%AC)
+        // out of the chunked per-escape VM validator below.
+        if length(wr_ripu_stripped) is 0 then
+            set wr_ripu_pure_raw to hex.decode(regex.replace(wr_ripu_text, "%", ""))
+            if _wr_bytes_to_text_or_nothing(wr_ripu_pure_raw) is nothing then
+                _wr_fail("invalid percent-encoded UTF-8 sequence")
+            end
+            give back yes
+        end
+        set wr_ripu_scan_text to regex.replace(wr_ripu_text, "%[0-7][0-9A-Fa-f]", "~")
+        set wr_ripu_scan_text to regex.replace(wr_ripu_scan_text, "~+", "~")
+        set wr_ripu_bytes to bytes.from_text(wr_ripu_scan_text)
+        set wr_ripu_total to length(wr_ripu_bytes)
         set wr_ripu_index to 0
+        // Chunk the high-escape validation scan below the runtime per-loop
+        // iteration ceiling so a valid maximum-size escape flood cannot crash
+        // the VM before reaching a controlled match or rejection.
         while wr_ripu_index < wr_ripu_total
             set wr_ripu_chunk_end to wr_ripu_index + 200000
             if wr_ripu_chunk_end > wr_ripu_total then
                 set wr_ripu_chunk_end to wr_ripu_total
             end
             while wr_ripu_index < wr_ripu_chunk_end
-                if byte_list[wr_ripu_index] is not 37 then
+                if wr_ripu_bytes[wr_ripu_index] is not 37 then
                     set wr_ripu_index to wr_ripu_index + 1
                 else
-                    set wr_ripu_lead to _wr_percent_escape_byte_at(byte_list, wr_ripu_index)
+                    set wr_ripu_lead to _wr_percent_escape_byte_at(wr_ripu_bytes, wr_ripu_index)
                     if wr_ripu_lead is nothing then
-                        set wr_ripu_index to wr_ripu_index + 1
+                        _wr_fail("malformed percent-encoding escape")
                     else if wr_ripu_lead < 128 then
                         set wr_ripu_index to wr_ripu_index + 3
                     else
@@ -3383,7 +3605,7 @@ module web_router
                         set wr_ripu_cursor to wr_ripu_index
                         set wr_ripu_k to 0
                         while wr_ripu_k < wr_ripu_need
-                            set wr_ripu_byte to _wr_percent_escape_byte_at(byte_list, wr_ripu_cursor)
+                            set wr_ripu_byte to _wr_percent_escape_byte_at(wr_ripu_bytes, wr_ripu_cursor)
                             if wr_ripu_byte is nothing then
                                 _wr_fail("invalid percent-encoded UTF-8 sequence")
                             end
@@ -3465,46 +3687,57 @@ module web_router
         give back wr_bcsr_regex
     end
 
+    to _wr_percent_hex_pair(byte)
+        set wr_php_digits to "0123456789ABCDEF"
+        set wr_php_hi to math.floor(byte / 16)
+        set wr_php_lo to byte - wr_php_hi * 16
+        give back "%" + text.slice(wr_php_digits, wr_php_hi, 1) + text.slice(wr_php_digits, wr_php_lo, 1)
+    end
+
+    to _wr_build_compat_percent_regex()
+        if _wr_compat_percent_regex is not nothing then
+            give back _wr_compat_percent_regex
+        end
+        set wr_bcpr_parts to []
+        for each wr_bcpr_entry in WR_COMPAT_TABLE
+            set wr_bcpr_encoded to ""
+            for each wr_bcpr_byte in wr_bcpr_entry.bytes
+                set wr_bcpr_encoded to wr_bcpr_encoded + _wr_percent_hex_pair(wr_bcpr_byte)
+            end
+            append("wr_bcpr_parts", wr_bcpr_encoded)
+        end
+        set wr_bcpr_regex to "(?i:" + text.join(wr_bcpr_parts, "|") + ")"
+        set _wr_compat_percent_regex to wr_bcpr_regex
+        give back wr_bcpr_regex
+    end
+
     to _wr_build_compat_lookup()
-        // Perfect-hash lookup over WR_COMPAT_TABLE. Two-byte entries are
-        // indexed by (b0 + b1) % 8 and longer entries by
-        // (b0 + 10*b1 + 33*b2) % 256, with no collisions for the current
-        // table. This replaces the former full-table scan per non-ASCII byte
-        // with O(1) direct indexing so near-limit non-ASCII segments cannot
-        // amplify CPU work.
+        // Build the slot tables from precomputed perfect-hash indices. This
+        // keeps initialization linear in the number of slots (264) rather
+        // than rescanning the compatibility table once per slot.
         if _wr_compat_lookup is not nothing then
             give back _wr_compat_lookup
         end
         set wr_bcl_long to []
         set wr_bcl_slot to 0
         while wr_bcl_slot < 256
-            set wr_bcl_entry to nothing
-            for each wr_bcl_candidate in WR_COMPAT_TABLE
-                set wr_bcl_bytes to wr_bcl_candidate.bytes
-                if length(wr_bcl_bytes) >= 3 then
-                    set wr_bcl_hash to (wr_bcl_bytes[0] + wr_bcl_bytes[1] * 10 + wr_bcl_bytes[2] * 33) % 256
-                    if wr_bcl_hash is wr_bcl_slot then
-                        set wr_bcl_entry to wr_bcl_candidate
-                    end
-                end
+            set wr_bcl_index to WR_COMPAT_LONG_INDEX[wr_bcl_slot]
+            if wr_bcl_index < 0 then
+                append("wr_bcl_long", nothing)
+            else
+                append("wr_bcl_long", WR_COMPAT_TABLE[wr_bcl_index])
             end
-            append("wr_bcl_long", wr_bcl_entry)
             set wr_bcl_slot to wr_bcl_slot + 1
         end
         set wr_bcl_short to []
         set wr_bcl_slot to 0
         while wr_bcl_slot < 8
-            set wr_bcl_entry to nothing
-            for each wr_bcl_candidate in WR_COMPAT_TABLE
-                set wr_bcl_bytes to wr_bcl_candidate.bytes
-                if length(wr_bcl_bytes) is 2 then
-                    set wr_bcl_hash to (wr_bcl_bytes[0] + wr_bcl_bytes[1]) % 8
-                    if wr_bcl_hash is wr_bcl_slot then
-                        set wr_bcl_entry to wr_bcl_candidate
-                    end
-                end
+            set wr_bcl_index to WR_COMPAT_SHORT_INDEX[wr_bcl_slot]
+            if wr_bcl_index < 0 then
+                append("wr_bcl_short", nothing)
+            else
+                append("wr_bcl_short", WR_COMPAT_TABLE[wr_bcl_index])
             end
-            append("wr_bcl_short", wr_bcl_entry)
             set wr_bcl_slot to wr_bcl_slot + 1
         end
         set wr_bcl_lookup to {long: wr_bcl_long, short: wr_bcl_short}
@@ -3516,7 +3749,20 @@ module web_router
     // assignments inside functions they persist for the lifetime of the
     // loaded module. Precompute the shared regex and perfect-hash lookup once
     // so repeated request canonicalization never rebuilds them per call.
+    set _wr_control_byte_regex to _wr_build_unicode_class([
+        ["00", "1f"], ["7f"], ["0080", "009f"], ["00ad"], ["034f"],
+        ["0600", "0605"], ["061c"], ["06dd"], ["070f"], ["0890", "0891"],
+        ["08e2"], ["180e"], ["200b", "200f"], ["2028", "202e"],
+        ["2060", "206f"], ["feff"], ["fff9", "fffb"], ["110bd"],
+        ["110cd"], ["13430", "1343f"], ["1bca0", "1bca3"],
+        ["1d173", "1d17a"], ["e0001"], ["e0020", "e007f"]
+    ])
+    set _wr_unicode_space_regex to _wr_build_unicode_class([
+        ["0085"], ["00a0"], ["1680"], ["2000", "200a"], ["2028"],
+        ["2029"], ["202f"], ["205f"], ["3000"]
+    ])
     set _wr_compat_separator_regex to _wr_build_compat_separator_regex()
+    set _wr_compat_percent_regex to _wr_build_compat_percent_regex()
     set _wr_compat_lookup to _wr_build_compat_lookup()
 
     to _wr_has_compat_separator(value)
@@ -3550,6 +3796,42 @@ module web_router
             give back wr_pdu_bytes
         end
         _wr_reject_invalid_percent_utf8(wr_pdu_bytes)
+        // Pure percent-escape strings (the common large encoded route/segment
+        // shape) decode in native hex.decode instead of one VM loop iteration
+        // per escape. Percent syntax and UTF-8 structure are already validated
+        // above; control/whitespace rules match the general path exactly.
+        set wr_pdu_unescaped to regex.replace(value, "%[0-9A-Fa-f][0-9A-Fa-f]", "")
+        if length(wr_pdu_unescaped) is 0 then
+            set wr_pdu_pure_bytes to hex.decode(regex.replace(value, "%", ""))
+            set wr_pdu_pure_text to bytes.text(wr_pdu_pure_bytes)
+            if _wr_has_control_byte(wr_pdu_pure_text) or _wr_has_unicode_space(wr_pdu_pure_text) then
+                _wr_fail("percent-encoded control characters or Unicode whitespace are not allowed")
+            end
+            if text.index_of(wr_pdu_pure_text, "/") is nothing and text.index_of(wr_pdu_pure_text, "\\") is nothing then
+                give back wr_pdu_pure_bytes
+            end
+            set wr_pdu_pure_out to []
+            set wr_pdu_pure_total to length(wr_pdu_pure_bytes)
+            set wr_pdu_pure_index to 0
+            while wr_pdu_pure_index < wr_pdu_pure_total
+                set wr_pdu_pure_chunk_end to wr_pdu_pure_index + 200000
+                if wr_pdu_pure_chunk_end > wr_pdu_pure_total then
+                    set wr_pdu_pure_chunk_end to wr_pdu_pure_total
+                end
+                while wr_pdu_pure_index < wr_pdu_pure_chunk_end
+                    set wr_pdu_pure_byte to wr_pdu_pure_bytes[wr_pdu_pure_index]
+                    if wr_pdu_pure_byte is 47 then
+                        append("wr_pdu_pure_out", 256)
+                    else if wr_pdu_pure_byte is 92 then
+                        append("wr_pdu_pure_out", 257)
+                    else
+                        append("wr_pdu_pure_out", wr_pdu_pure_byte)
+                    end
+                    set wr_pdu_pure_index to wr_pdu_pure_index + 1
+                end
+            end
+            give back wr_pdu_pure_out
+        end
         set wr_pdu_total to length(wr_pdu_bytes)
         set wr_pdu_out to []
         set wr_pdu_index to 0
@@ -3586,7 +3868,13 @@ module web_router
                             set wr_pdu_need to _wr_utf8_sequence_length(wr_pdu_escaped)
                             set wr_pdu_decoded to nothing
                             if wr_pdu_need is not nothing then
-                                if wr_pdu_cursor + wr_pdu_need * 3 <= wr_pdu_run_end then
+                                // A multi-byte escape sequence may straddle the
+                                // 150,000-byte per-run scan limit. Look ahead
+                                // against the full buffer (already validated by
+                                // _wr_reject_invalid_percent_utf8) so a boundary
+                                // never turns a valid encoded character into
+                                // literal ASCII escapes.
+                                if wr_pdu_cursor + wr_pdu_need * 3 <= wr_pdu_total then
                                     set wr_pdu_candidate to []
                                     set wr_pdu_k to 0
                                     while wr_pdu_k < wr_pdu_need
@@ -3616,7 +3904,10 @@ module web_router
                             end
                         end
                     end
-                    set wr_pdu_index to wr_pdu_run_end
+                    // Decoding a multi-byte sequence that straddles the run
+                    // limit advances past wr_pdu_run_end; resume from the exact
+                    // decoder cursor instead of re-reading that sequence.
+                    set wr_pdu_index to wr_pdu_cursor
                 end
             end
         end
@@ -3625,31 +3916,15 @@ module web_router
 
     to _wr_units_to_text(units, preserve_separators)
         // Common fast path: raw units with no escaped separator markers map
-        // byte-for-byte to text. Chunked scans avoid per-loop ceilings for
-        // max-length segments.
-        set wr_utt_total to length(units)
-        set wr_utt_has_marker to no
-        set wr_utt_index to 0
-        while wr_utt_index < wr_utt_total
-            set wr_utt_chunk_end to wr_utt_index + 200000
-            if wr_utt_chunk_end > wr_utt_total then
-                set wr_utt_chunk_end to wr_utt_total
-            end
-            while wr_utt_index < wr_utt_chunk_end
-                set wr_utt_unit to units[wr_utt_index]
-                if wr_utt_unit is 256 or wr_utt_unit is 257 then
-                    set wr_utt_has_marker to yes
-                    break
-                end
-                set wr_utt_index to wr_utt_index + 1
-            end
-            if wr_utt_has_marker then
-                break
-            end
-        end
-        if wr_utt_has_marker is no then
+        // byte-for-byte to text. Native bytes.text fails immediately when a
+        // 256/257 separator marker is present, avoiding a full byte scan for
+        // every ordinary max-length segment.
+        try
             give back bytes.text(units)
+        catch wr_utt_no_marker
+            set wr_utt_total to length(units)
         end
+        set wr_utt_total to length(units)
         set wr_utt_out to []
         set wr_utt_index to 0
         while wr_utt_index < wr_utt_total
@@ -3697,6 +3972,32 @@ module web_router
         give back _wr_sanitize_controls(wr_cfu_text)
     end
 
+    to _wr_plain_static_key_from_units(units, case_sensitive)
+        // Plain decoded normalized static key used for trie lookup and
+        // candidate comparison. Canonical decimal keys remain part of the
+        // public route view, but matching does not need to materialize their
+        // 3-4x expansion for every request segment.
+        set wr_pskfu_text to _wr_units_to_text(units, no)
+        _wr_reject_compat_separators(wr_pskfu_text)
+        set wr_pskfu_clean to _wr_sanitize_controls(wr_pskfu_text)
+        if case_sensitive is no then
+            give back lowercase(wr_pskfu_clean)
+        end
+        give back wr_pskfu_clean
+    end
+
+    to _wr_plain_static_key_from_pattern(value, case_sensitive)
+        if text.index_of(value, "%") is nothing then
+            _wr_reject_compat_separators(value)
+            set wr_pskfp_clean to _wr_sanitize_controls(value)
+            if case_sensitive is no then
+                give back lowercase(wr_pskfp_clean)
+            end
+            give back wr_pskfp_clean
+        end
+        give back _wr_plain_static_key_from_units(_wr_percent_decode_units(value), case_sensitive)
+    end
+
     to _wr_static_key_units_from_units(units, case_sensitive)
         set wr_skuf_decoded to _wr_units_to_text(units, no)
         _wr_reject_compat_separators(wr_skuf_decoded)
@@ -3708,23 +4009,8 @@ module web_router
         set wr_skuf_bytes to bytes.from_text(wr_skuf_text)
         set wr_skuf_total to length(wr_skuf_bytes)
         set wr_skuf_has_separator to no
-        set wr_skuf_probe_index to 0
-        while wr_skuf_probe_index < wr_skuf_total
-            set wr_skuf_chunk_end to wr_skuf_probe_index + 200000
-            if wr_skuf_chunk_end > wr_skuf_total then
-                set wr_skuf_chunk_end to wr_skuf_total
-            end
-            while wr_skuf_probe_index < wr_skuf_chunk_end
-                set wr_skuf_probe_byte to wr_skuf_bytes[wr_skuf_probe_index]
-                if wr_skuf_probe_byte is 47 or wr_skuf_probe_byte is 92 then
-                    set wr_skuf_has_separator to yes
-                    break
-                end
-                set wr_skuf_probe_index to wr_skuf_probe_index + 1
-            end
-            if wr_skuf_has_separator then
-                break
-            end
+        if text.index_of(wr_skuf_text, "/") is not nothing or text.index_of(wr_skuf_text, bytes.text([92])) is not nothing then
+            set wr_skuf_has_separator to yes
         end
         if wr_skuf_has_separator is no then
             give back wr_skuf_bytes
@@ -3841,6 +4127,11 @@ module web_router
     end
 
     to _wr_sanitize_controls(value)
+        // Pure printable ASCII never needs control replacement; reject the
+        // huge common case with native regex checks instead of a VM byte loop.
+        if not regex_is_match(value, "[\\x00-\\x1f\\x7f]") and not regex_is_match(value, "[^\\x00-\\x7F]") then
+            give back value
+        end
         set wr_sc_bytes to bytes.from_text(value)
         set wr_sc_total to length(wr_sc_bytes)
         set wr_sc_output to []
@@ -4152,8 +4443,28 @@ module web_router
         give back no
     end
 
+    to _wr_compress_dot_safe_runs(value)
+        // A long run of ASCII bytes with no structural/percent/Unicode content
+        // that starts at a segment boundary (or immediately after an ASCII
+        // separator) can never be consumed by a preceding percent escape.
+        // Keep its first two bytes (in case a leave-behind escape sits at the
+        // boundary) plus a short sentinel so the segment remains non-dot while
+        // recursive canonicalization only has to scan the interesting suffix.
+        if length(value) <= 64 then
+            give back value
+        end
+        set wr_cdsr_safe to "[^\\x00-\\x7F%./\\\\;]"
+        set wr_cdsr_text to regex.replace(value, "^(" + wr_cdsr_safe + "{{2}})" + wr_cdsr_safe + "{8,}", "$1~zzzz")
+        set wr_cdsr_text to regex.replace(wr_cdsr_text, "([./\\\\;])(" + wr_cdsr_safe + "{{2}})" + wr_cdsr_safe + "{8,}", "$1$2~zzzz")
+        set wr_cdsr_ascii to "[A-Za-z0-9]"
+        set wr_cdsr_text to regex.replace(wr_cdsr_text, "^(" + wr_cdsr_ascii + "{{2}})" + wr_cdsr_ascii + "{8,}", "$1~zzzz")
+        set wr_cdsr_text to regex.replace(wr_cdsr_text, "([./\\\\;])(" + wr_cdsr_ascii + "{{2}})" + wr_cdsr_ascii + "{8,}", "$1$2~zzzz")
+        give back wr_cdsr_text
+    end
+
     to _wr_has_dot_segment(value)
-        set wr_hds_bytes to bytes.from_text(value)
+        set wr_hds_value to _wr_compress_dot_safe_runs(value)
+        set wr_hds_bytes to bytes.from_text(wr_hds_value)
         // Conservative fast reject: only strings that cannot contain any
         // dot-segment source at all skip canonicalization. Partial percent
         // escapes such as "%2%65" can compose into "%2e" on a later pass, raw
@@ -4162,15 +4473,60 @@ module web_router
         // text with no structural characters, one native compatibility regex
         // scan rejects ordinary Unicode without walking every byte in the VM.
         set wr_hds_has_source to no
-        if text.index_of(value, "%") is not nothing or text.index_of(value, ".") is not nothing or text.index_of(value, ";") is not nothing or text.index_of(value, "/") is not nothing or text.index_of(value, "\\") is not nothing then
+        if text.index_of(wr_hds_value, "%") is not nothing or text.index_of(wr_hds_value, ".") is not nothing or text.index_of(wr_hds_value, ";") is not nothing or text.index_of(wr_hds_value, "/") is not nothing or text.index_of(wr_hds_value, "\\") is not nothing then
             set wr_hds_has_source to yes
         end
         if wr_hds_has_source is no then
-            if length(value) is length(wr_hds_bytes) then
+            if length(wr_hds_value) is length(wr_hds_bytes) then
                 give back no
             end
-            if not _wr_has_compat_separator(value) then
+            if not _wr_has_compat_separator(wr_hds_value) then
                 give back no
+            end
+        end
+        // A plain ASCII segment with no dot/semicolon/slash/backslash and no
+        // complete %XX escape cannot decode or compatibility-fold into a dot
+        // segment. This fast path avoids multi-pass canonicalization of large
+        // '%' or partial-escape floods.
+        if length(wr_hds_value) is length(wr_hds_bytes) and text.index_of(wr_hds_value, ".") is nothing and text.index_of(wr_hds_value, ";") is nothing and text.index_of(wr_hds_value, "/") is nothing and text.index_of(wr_hds_value, "\\") is nothing then
+            if not regex.is_match(wr_hds_value, "%[0-9A-Fa-f][0-9A-Fa-f]") then
+                give back no
+            end
+            // When every '%' begins a complete escape and no escape decodes
+            // to '%' or a non-ASCII byte, one percent-decode pass yields only
+            // ASCII with no '%': no further pass can compose a new escape or
+            // compatibility-fold a separator. Native regex replace/scan plus a
+            // single bounded decode pass avoids 64 full-byte canonicalization
+            // passes on 1 MiB percent-escape floods such as %41 or %2e repeated.
+            // Check for leftover '%' before safety classification: partial
+            // escapes like "%2%65" combine across passes into "%2e", so they
+            // must never take the single-pass fast path.
+            set wr_hds_unescaped to regex.replace(wr_hds_value, "%[0-9A-Fa-f][0-9A-Fa-f]", "")
+            if text.index_of(wr_hds_unescaped, "%") is nothing then
+                // When every '%' begins a complete escape and no escape can
+                // yield '%' or a dot (literal '%2E'/'%2e' or a compatibility
+                // lookalike), no number of additional decode passes can create
+                // a dot segment. Pure separator escapes %2F/%5C and %3B cannot
+                // introduce a dot where the source has none, so they stay on
+                // this native fast path instead of re-scanning a megabyte of
+                // canonicalized bytes in the VM. Dangerous high-nibble
+                // escapes are checked against the percent-encoded
+                // compatibility table natively.
+                if not regex.is_match(wr_hds_value, "%(25|2[eE])") then
+                    if not regex.is_match(wr_hds_value, "%[89A-Fa-f][0-9A-Fa-f]") then
+                        give back no
+                    end
+                    if not regex.is_match(wr_hds_value, _wr_build_compat_percent_regex()) then
+                        give back no
+                    end
+                end
+                if not regex.is_match(wr_hds_value, "%(25|[89A-Fa-f][0-9A-Fa-f])") then
+                    set wr_hds_once to _wr_traversal_percent_bytes(wr_hds_bytes)
+                    if _wr_has_dot_segment_bytes(wr_hds_once) then
+                        give back yes
+                    end
+                    give back no
+                end
             end
         end
         // Every canonicalization pass charges its actual work (linear byte
@@ -4203,120 +4559,178 @@ module web_router
 
     to _wr_validate_over_budget_segment(value)
         // Validation-only companion for targets just above half the matching
-        // key budget. It performs the same compatibility-separator, percent
-        // UTF-8 and percent-decoded control/whitespace checks as the normal
-        // decoder without materializing canonical keys/captures. Percent runs
-        // are located natively with text.split so a single escape late in a
-        // 1 MiB target does not require a pure-language byte scan.
+        // key budget. It performs the same malformed-escape, traversal,
+        // compatibility-separator, percent UTF-8 and percent-decoded
+        // control/whitespace checks as the normal decoder without
+        // materializing canonical keys/captures. Percent escapes are located
+        // by a bounded byte-stream scan over the original input: no escape
+        // (including %25) is collapsed into a sentinel before validation.
+        if _wr_has_malformed_percent(value) then
+            // Partial escapes can compose into dot segments across
+            // canonicalization passes; report both properties so neither the
+            // syntax diagnosis nor the traversal diagnosis is hidden. Bound
+            // the diagnostic traversal on huge malformed targets so rejection
+            // stays linear instead of canonicalizing a megabyte repeatedly.
+            if _wr_has_dot_segment(value) then
+                _wr_fail("malformed percent-encoding escape in dot segments")
+            end
+            _wr_fail("malformed percent-encoding escape")
+        end
         if _wr_has_compat_separator(value) then
             _wr_fail("compatibility path separators are not allowed")
         end
         if text.index_of(value, "%") is nothing then
+            if _wr_has_dot_segment(value) then
+                _wr_fail("a path must not contain dot segments")
+            end
             give back yes
         end
-        set wr_vobs_parts to text.split(value, "%")
-        set wr_vobs_count to length(wr_vobs_parts)
-        set wr_vobs_part_index to 1
-        while wr_vobs_part_index < wr_vobs_count
-            set wr_vobs_part to wr_vobs_parts[wr_vobs_part_index]
-            set wr_vobs_part_length to length(wr_vobs_part)
-            if wr_vobs_part_length < 2 then
-                set wr_vobs_part_index to wr_vobs_part_index + 1
-            else
-                set wr_vobs_head to text.slice(wr_vobs_part, 0, 2)
-                set wr_vobs_head_bytes to bytes.from_text(wr_vobs_head)
-                set wr_vobs_lead to nothing
-                if length(wr_vobs_head_bytes) is 2 then
-                    set wr_vobs_high to _wr_hex_byte(wr_vobs_head_bytes[0])
-                    set wr_vobs_low to _wr_hex_byte(wr_vobs_head_bytes[1])
-                    if wr_vobs_high is not nothing and wr_vobs_low is not nothing then
-                        set wr_vobs_lead to wr_vobs_high * 16 + wr_vobs_low
-                    end
-                end
-                if wr_vobs_lead is nothing then
-                    set wr_vobs_part_index to wr_vobs_part_index + 1
-                else if wr_vobs_lead < 128 then
-                    if wr_vobs_lead < 32 or wr_vobs_lead is 127 then
-                        _wr_fail("percent-encoded control characters or Unicode whitespace are not allowed")
-                    end
-                    set wr_vobs_part_index to wr_vobs_part_index + 1
+        // Pure ASCII input can only percent-decode to ASCII bytes: printable
+        // escapes (0x20..0x7E) cannot decode to Unicode whitespace or a
+        // compatibility separator, while control escapes are rejected natively
+        // before any byte-loop work. Escapes with a high nibble (>= 0x80) fall
+        // through to the UTF-8 validating byte scan below. This keeps 1 MiB
+        // '%41'-style floods out of the per-byte VM path.
+        if regex.is_match(value, "%(0[0-9A-Fa-f]|1[0-9A-Fa-f]|7[fF])") then
+            _wr_fail("percent-encoded control characters or Unicode whitespace are not allowed")
+        end
+        if not regex.is_match(value, "%[89A-Fa-f][0-9A-Fa-f]") then
+            if _wr_has_dot_segment(value) then
+                _wr_fail("a path must not contain dot segments")
+            end
+            give back yes
+        end
+        // Pure %XX escape strings decode and UTF-8/control/whitespace/
+        // compatibility-validate natively in one step. This avoids a VM walk
+        // over near-limit valid high-nibble floods such as repeated
+        // %E2%82%AC while preserving the exact validation order.
+        set wr_vobs_stripped to regex.replace(value, "%[0-9A-Fa-f][0-9A-Fa-f]", "")
+        if length(wr_vobs_stripped) is 0 then
+            set wr_vobs_pure_raw to hex.decode(regex.replace(value, "%", ""))
+            set wr_vobs_pure_text to _wr_bytes_to_text_or_nothing(wr_vobs_pure_raw)
+            if wr_vobs_pure_text is nothing then
+                _wr_fail("invalid percent-encoded UTF-8 sequence")
+            end
+            if _wr_has_control_byte(wr_vobs_pure_text) or _wr_has_unicode_space(wr_vobs_pure_text) then
+                _wr_fail("percent-encoded control characters or Unicode whitespace are not allowed")
+            end
+            if _wr_has_compat_separator(wr_vobs_pure_text) then
+                _wr_fail("compatibility path separators are not allowed")
+            end
+            if _wr_has_dot_segment(value) then
+                _wr_fail("a path must not contain dot segments")
+            end
+            give back yes
+        end
+        // Only high-nibble escapes can decode to Unicode whitespace, a
+        // compatibility separator or invalid UTF-8. Scan the original bytes
+        // so nested escapes (notably %25) are validated without rewriting or
+        // removing any percent syntax before classification.
+        set wr_vobs_bytes to bytes.from_text(value)
+        set wr_vobs_total to length(wr_vobs_bytes)
+        set wr_vobs_i to 0
+        set wr_vobs_chunk_end to 0
+        while wr_vobs_i < wr_vobs_total
+            set wr_vobs_chunk_end to wr_vobs_i + 200000
+            if wr_vobs_chunk_end > wr_vobs_total then
+                set wr_vobs_chunk_end to wr_vobs_total
+            end
+            while wr_vobs_i < wr_vobs_chunk_end
+                if wr_vobs_bytes[wr_vobs_i] is not 37 then
+                    set wr_vobs_i to wr_vobs_i + 1
                 else
-                    set wr_vobs_need to _wr_utf8_sequence_length(wr_vobs_lead)
-                    if wr_vobs_need is nothing then
-                        _wr_fail("invalid percent-encoded UTF-8 sequence")
+                    set wr_vobs_lead to nothing
+                    if wr_vobs_i + 2 < wr_vobs_total then
+                        set wr_vobs_high to _wr_hex_byte(wr_vobs_bytes[wr_vobs_i + 1])
+                        set wr_vobs_low to _wr_hex_byte(wr_vobs_bytes[wr_vobs_i + 2])
+                        if wr_vobs_high is not nothing and wr_vobs_low is not nothing then
+                            set wr_vobs_lead to wr_vobs_high * 16 + wr_vobs_low
+                        end
                     end
-                    if wr_vobs_need < 2 then
-                        _wr_fail("invalid percent-encoded UTF-8 sequence")
-                    end
-                    set wr_vobs_candidate to []
-                    set wr_vobs_k to 0
-                    set wr_vobs_cursor_part to wr_vobs_part_index
-                    while wr_vobs_k < wr_vobs_need
-                        if wr_vobs_cursor_part >= wr_vobs_count then
-                            _wr_fail("invalid percent-encoded UTF-8 sequence")
+                    if wr_vobs_lead is nothing then
+                        set wr_vobs_i to wr_vobs_i + 1
+                    else if wr_vobs_lead < 128 then
+                        if wr_vobs_lead < 32 or wr_vobs_lead is 127 then
+                            _wr_fail("percent-encoded control characters or Unicode whitespace are not allowed")
                         end
-                        set wr_vobs_seq_part to wr_vobs_parts[wr_vobs_cursor_part]
-                        if length(wr_vobs_seq_part) < 2 then
-                            _wr_fail("invalid percent-encoded UTF-8 sequence")
-                        end
-                        set wr_vobs_seq_head to bytes.from_text(text.slice(wr_vobs_seq_part, 0, 2))
-                        if length(wr_vobs_seq_head) is not 2 then
-                            _wr_fail("invalid percent-encoded UTF-8 sequence")
-                        end
-                        set wr_vobs_seq_high to _wr_hex_byte(wr_vobs_seq_head[0])
-                        set wr_vobs_seq_low to _wr_hex_byte(wr_vobs_seq_head[1])
-                        if wr_vobs_seq_high is nothing or wr_vobs_seq_low is nothing then
-                            _wr_fail("invalid percent-encoded UTF-8 sequence")
-                        end
-                        append("wr_vobs_candidate", wr_vobs_seq_high * 16 + wr_vobs_seq_low)
-                        if wr_vobs_k < wr_vobs_need - 1 and length(wr_vobs_seq_part) is not 2 then
-                            _wr_fail("invalid percent-encoded UTF-8 sequence")
-                        end
-                        set wr_vobs_cursor_part to wr_vobs_cursor_part + 1
-                        set wr_vobs_k to wr_vobs_k + 1
-                    end
-                    set wr_vobs_b1 to wr_vobs_candidate[1]
-                    if wr_vobs_need is 2 then
-                        if wr_vobs_b1 < 128 or wr_vobs_b1 > 191 then
-                            _wr_fail("invalid percent-encoded UTF-8 sequence")
-                        end
-                    else if wr_vobs_need is 3 then
-                        set wr_vobs_b2 to wr_vobs_candidate[2]
-                        if wr_vobs_b1 < 128 or wr_vobs_b1 > 191 or wr_vobs_b2 < 128 or wr_vobs_b2 > 191 then
-                            _wr_fail("invalid percent-encoded UTF-8 sequence")
-                        end
-                        if wr_vobs_lead is 224 and wr_vobs_b1 < 160 then
-                            _wr_fail("invalid percent-encoded UTF-8 sequence")
-                        end
-                        if wr_vobs_lead is 237 and wr_vobs_b1 > 159 then
-                            _wr_fail("invalid percent-encoded UTF-8 sequence")
-                        end
+                        // A printable ASCII escape decodes to one byte in
+                        // 32..126: it cannot be a Unicode whitespace or
+                        // compatibility separator, so skip both scans on
+                        // percent-escape floods such as %41 repeated 1 MiB.
+                        set wr_vobs_i to wr_vobs_i + 3
                     else
-                        set wr_vobs_b2 to wr_vobs_candidate[2]
-                        set wr_vobs_b3 to wr_vobs_candidate[3]
-                        if wr_vobs_b1 < 128 or wr_vobs_b1 > 191 or wr_vobs_b2 < 128 or wr_vobs_b2 > 191 or wr_vobs_b3 < 128 or wr_vobs_b3 > 191 then
+                        set wr_vobs_need to _wr_utf8_sequence_length(wr_vobs_lead)
+                        if wr_vobs_need is nothing then
                             _wr_fail("invalid percent-encoded UTF-8 sequence")
                         end
-                        if wr_vobs_lead is 240 and wr_vobs_b1 < 144 then
+                        if wr_vobs_need < 2 then
                             _wr_fail("invalid percent-encoded UTF-8 sequence")
                         end
-                        if wr_vobs_lead is 244 and wr_vobs_b1 > 143 then
+                        set wr_vobs_candidate to []
+                        set wr_vobs_k to 0
+                        set wr_vobs_cursor to wr_vobs_i
+                        while wr_vobs_k < wr_vobs_need
+                            if wr_vobs_cursor + 2 >= wr_vobs_total then
+                                _wr_fail("invalid percent-encoded UTF-8 sequence")
+                            end
+                            if wr_vobs_bytes[wr_vobs_cursor] is not 37 then
+                                _wr_fail("invalid percent-encoded UTF-8 sequence")
+                            end
+                            set wr_vobs_seq_high to _wr_hex_byte(wr_vobs_bytes[wr_vobs_cursor + 1])
+                            set wr_vobs_seq_low to _wr_hex_byte(wr_vobs_bytes[wr_vobs_cursor + 2])
+                            if wr_vobs_seq_high is nothing or wr_vobs_seq_low is nothing then
+                                _wr_fail("invalid percent-encoded UTF-8 sequence")
+                            end
+                            append("wr_vobs_candidate", wr_vobs_seq_high * 16 + wr_vobs_seq_low)
+                            set wr_vobs_cursor to wr_vobs_cursor + 3
+                            set wr_vobs_k to wr_vobs_k + 1
+                        end
+                        set wr_vobs_b1 to wr_vobs_candidate[1]
+                        if wr_vobs_need is 2 then
+                            if wr_vobs_b1 < 128 or wr_vobs_b1 > 191 then
+                                _wr_fail("invalid percent-encoded UTF-8 sequence")
+                            end
+                        else if wr_vobs_need is 3 then
+                            set wr_vobs_b2 to wr_vobs_candidate[2]
+                            if wr_vobs_b1 < 128 or wr_vobs_b1 > 191 or wr_vobs_b2 < 128 or wr_vobs_b2 > 191 then
+                                _wr_fail("invalid percent-encoded UTF-8 sequence")
+                            end
+                            if wr_vobs_lead is 224 and wr_vobs_b1 < 160 then
+                                _wr_fail("invalid percent-encoded UTF-8 sequence")
+                            end
+                            if wr_vobs_lead is 237 and wr_vobs_b1 > 159 then
+                                _wr_fail("invalid percent-encoded UTF-8 sequence")
+                            end
+                        else
+                            set wr_vobs_b2 to wr_vobs_candidate[2]
+                            set wr_vobs_b3 to wr_vobs_candidate[3]
+                            if wr_vobs_b1 < 128 or wr_vobs_b1 > 191 or wr_vobs_b2 < 128 or wr_vobs_b2 > 191 or wr_vobs_b3 < 128 or wr_vobs_b3 > 191 then
+                                _wr_fail("invalid percent-encoded UTF-8 sequence")
+                            end
+                            if wr_vobs_lead is 240 and wr_vobs_b1 < 144 then
+                                _wr_fail("invalid percent-encoded UTF-8 sequence")
+                            end
+                            if wr_vobs_lead is 244 and wr_vobs_b1 > 143 then
+                                _wr_fail("invalid percent-encoded UTF-8 sequence")
+                            end
+                        end
+                        set wr_vobs_decoded to _wr_bytes_to_text_or_nothing(wr_vobs_candidate)
+                        if wr_vobs_decoded is nothing then
                             _wr_fail("invalid percent-encoded UTF-8 sequence")
                         end
+                        if _wr_has_control_byte(wr_vobs_decoded) or _wr_has_unicode_space(wr_vobs_decoded) then
+                            _wr_fail("percent-encoded control characters or Unicode whitespace are not allowed")
+                        end
+                        if _wr_has_compat_separator(wr_vobs_decoded) then
+                            _wr_fail("compatibility path separators are not allowed")
+                        end
+                        set wr_vobs_i to wr_vobs_cursor
                     end
-                    set wr_vobs_decoded to _wr_bytes_to_text_or_nothing(wr_vobs_candidate)
-                    if wr_vobs_decoded is nothing then
-                        _wr_fail("invalid percent-encoded UTF-8 sequence")
-                    end
-                    if _wr_has_control_byte(wr_vobs_decoded) or _wr_has_unicode_space(wr_vobs_decoded) then
-                        _wr_fail("percent-encoded control characters or Unicode whitespace are not allowed")
-                    end
-                    if _wr_has_compat_separator(wr_vobs_decoded) then
-                        _wr_fail("compatibility path separators are not allowed")
-                    end
-                    set wr_vobs_part_index to wr_vobs_cursor_part
                 end
             end
+        end
+        if _wr_has_dot_segment(value) then
+            _wr_fail("a path must not contain dot segments")
         end
         give back yes
     end
@@ -4393,6 +4807,37 @@ module web_router
             give back yes
         end
         give back no
+    end
+
+    to _wr_has_malformed_percent(value)
+        // A literal '%' must begin a complete two-hex-digit escape. Complete
+        // escapes are removed natively; any remaining '%' is malformed syntax.
+        if text.index_of(value, "%") is nothing then
+            give back no
+        end
+        set wr_hmp_stripped to regex.replace(value, "%[0-9A-Fa-f][0-9A-Fa-f]", "")
+        give back text.index_of(wr_hmp_stripped, "%") is not nothing
+    end
+
+    to _wr_validate_segment_value(segment, check_dot, dot_message)
+        if check_dot is yes then
+            if _wr_has_malformed_percent(segment) then
+                // Partial escapes can compose into dot segments across
+                // canonicalization passes; report both properties so neither
+                // the syntax diagnosis nor the traversal diagnosis is hidden.
+                // Bound the diagnostic traversal on huge malformed segments so
+                // rejection remains linear instead of canonicalizing a
+                // megabyte repeatedly.
+                if _wr_has_dot_segment(segment) then
+                    _wr_fail("malformed percent-encoding escape in dot segments")
+                end
+                _wr_fail("malformed percent-encoding escape")
+            end
+            if _wr_has_dot_segment(segment) then
+                _wr_fail(dot_message)
+            end
+        end
+        give back yes
     end
 
     to _wr_is_known_method(value)
@@ -4564,7 +5009,7 @@ module web_router
         give back wr_cbw_total
     end
 
-    to _wr_match_segments(route, request_raw, request_keys, request_captures)
+    to _wr_match_segments(route, request_raw, request_keys, request_captures, case_sensitive)
         set wr_ms_pattern to route.segments
         set wr_ms_pattern_count to length(wr_ms_pattern)
         set wr_ms_request_count to length(request_raw)
@@ -4606,7 +5051,7 @@ module web_router
         while wr_ms_index < wr_ms_required
             set wr_ms_part to wr_ms_pattern[wr_ms_index]
             if wr_ms_part.kind is "static" then
-                if wr_ms_part.key is not request_keys[wr_ms_index] then
+                if _wr_plain_static_key_from_pattern(wr_ms_part.value, case_sensitive) is not request_keys[wr_ms_index] then
                     give back {matched: no}
                 end
                 set wr_ms_score to wr_ms_score + 4
@@ -4737,7 +5182,7 @@ module web_router
         }
     end
 
-    to _wr_trie_add_route(root, route)
+    to _wr_trie_add_route(root, route, case_sensitive)
         set wr_tar_segments to route.segments
         set wr_tar_count to length(wr_tar_segments)
         if wr_tar_count is 0 then
@@ -4762,11 +5207,12 @@ module web_router
             set wr_tar_segment to wr_tar_segments[wr_tar_index]
             set wr_tar_child_node to nothing
             if wr_tar_segment.kind is "static" then
-                set wr_tar_child_node to _wr_map_get(wr_tar_parent_node.static_children, wr_tar_segment.key)
+                set wr_tar_static_key to _wr_plain_static_key_from_pattern(wr_tar_segment.value, case_sensitive)
+                set wr_tar_child_node to _wr_map_get(wr_tar_parent_node.static_children, wr_tar_static_key)
                 if wr_tar_child_node is nothing then
                     set wr_tar_child_node to _wr_new_trie_node()
                 end
-                append("wr_tar_edges", {kind: "static", key: wr_tar_segment.key})
+                append("wr_tar_edges", {kind: "static", key: wr_tar_static_key})
             else
                 set wr_tar_child_node to wr_tar_parent_node.param_child
                 if wr_tar_child_node is nothing then
@@ -4810,8 +5256,8 @@ module web_router
     end
 
     to _wr_index_route(state, route)
-        if "route_trie" is in keys(state) and is_record(state.route_trie) then
-            set state.route_trie to _wr_trie_add_route(state.route_trie, route)
+        if _wr_record_has_field(state, "route_trie") and is_record(state.route_trie) then
+            set state.route_trie to _wr_trie_add_route(state.route_trie, route, state.case_sensitive)
         end
         give back state
     end
@@ -4886,7 +5332,7 @@ module web_router
 
     to _wr_derive_state(state, routes, capability, total_segments, route_trie, public_routes, routes_fingerprint, total_payload_bytes, total_payload_nodes, total_metadata_bytes)
         set wr_ds_origin to capability
-        if "snapshot_origin" is in keys(state) then
+        if _wr_record_has_field(state, "snapshot_origin") then
             set wr_ds_origin to state.snapshot_origin
         end
         give back {
@@ -5054,23 +5500,30 @@ module web_router
         set wr_ar_name to name
         if is_record(method) and pattern is nothing then
             set wr_ar_spec to method
-            if not ("method" is in keys(wr_ar_spec)) then
+            set wr_ar_spec_method to _wr_record_probe_field(wr_ar_spec, "method")
+            if not wr_ar_spec_method.found then
                 _wr_fail("a route record needs a method")
             end
-            if "path" is in keys(wr_ar_spec) then
-                set wr_ar_pattern to wr_ar_spec.path
-            else if "pattern" is in keys(wr_ar_spec) then
-                set wr_ar_pattern to wr_ar_spec.pattern
+            set wr_ar_spec_path to _wr_record_probe_field(wr_ar_spec, "path")
+            if wr_ar_spec_path.found then
+                set wr_ar_pattern to wr_ar_spec_path.value
             else
-                _wr_fail("a route record needs a path")
+                set wr_ar_spec_pattern to _wr_record_probe_field(wr_ar_spec, "pattern")
+                if wr_ar_spec_pattern.found then
+                    set wr_ar_pattern to wr_ar_spec_pattern.value
+                else
+                    _wr_fail("a route record needs a path")
+                end
             end
-            if not ("handler" is in keys(wr_ar_spec)) then
+            set wr_ar_spec_handler to _wr_record_probe_field(wr_ar_spec, "handler")
+            if not wr_ar_spec_handler.found then
                 _wr_fail("a route needs a handler")
             end
-            set wr_ar_method to wr_ar_spec.method
-            set wr_ar_handler to wr_ar_spec.handler
-            if "name" is in keys(wr_ar_spec) then
-                set wr_ar_name to wr_ar_spec.name
+            set wr_ar_method to wr_ar_spec_method.value
+            set wr_ar_handler to wr_ar_spec_handler.value
+            set wr_ar_spec_name to _wr_record_probe_field(wr_ar_spec, "name")
+            if wr_ar_spec_name.found then
+                set wr_ar_name to wr_ar_spec_name.value
             else
                 set wr_ar_name to nothing
             end
@@ -5151,8 +5604,8 @@ module web_router
         // or snapshot state is mutated until the candidate state has been
         // stored successfully, so any indexing/map failure rolls back cleanly.
         set wr_ar_trie to _wr_new_trie_node()
-        if "route_trie" is in keys(wr_ar_state) and is_record(wr_ar_state.route_trie) then
-            set wr_ar_trie to _wr_trie_add_route(wr_ar_state.route_trie, wr_ar_route)
+        if _wr_record_has_field(wr_ar_state, "route_trie") and is_record(wr_ar_state.route_trie) then
+            set wr_ar_trie to _wr_trie_add_route(wr_ar_state.route_trie, wr_ar_route, wr_ar_state.case_sensitive)
         end
         set wr_ar_capability to wr_ar_state.capability
         if wr_ar_resolved.live is no then
@@ -5180,6 +5633,88 @@ module web_router
         give back _wr_public_router(wr_ar_candidate)
     end
 
+    to _wr_stream_slash_segments(text_value, max_segments, check_dot, dot_message, segment_message)
+        // Bounded streaming delimiter scan. A native prefix search handles
+        // ordinary and single-segment near-limit paths without per-byte VM
+        // work; under many segments it switches to a chunked UTF-8 byte scan.
+        // Both paths emit segments incrementally and reject at max_segments
+        // without ever materializing the full text.split list.
+        set wr_sss_segments to []
+        if text_value is "/" then
+            give back wr_sss_segments
+        end
+        set wr_sss_total_chars to length(text_value)
+        set wr_sss_cursor to 1
+        set wr_sss_copied to 0
+        while wr_sss_cursor < wr_sss_total_chars and wr_sss_copied < 2000000
+            set wr_sss_rem to wr_sss_total_chars - wr_sss_cursor
+            set wr_sss_tail to text.slice(text_value, wr_sss_cursor, wr_sss_rem)
+            set wr_sss_copied to wr_sss_copied + wr_sss_rem
+            set wr_sss_slash to text.index_of(wr_sss_tail, "/")
+            set wr_sss_segment to ""
+            if wr_sss_slash is nothing then
+                set wr_sss_segment to wr_sss_tail
+                set wr_sss_cursor to wr_sss_total_chars
+            else
+                if wr_sss_slash > 0 then
+                    set wr_sss_segment to text.slice(wr_sss_tail, 0, wr_sss_slash)
+                end
+                set wr_sss_cursor to wr_sss_cursor + wr_sss_slash + 1
+            end
+            if length(wr_sss_segment) > 0 then
+                if length(wr_sss_segments) >= max_segments then
+                    _wr_fail(segment_message)
+                end
+                set wr_sss_valid to _wr_validate_segment_value(wr_sss_segment, check_dot, dot_message)
+                append("wr_sss_segments", wr_sss_segment)
+            end
+            if wr_sss_cursor < wr_sss_total_chars and length(wr_sss_segments) >= max_segments then
+                _wr_fail(segment_message)
+            end
+        end
+        if wr_sss_cursor >= wr_sss_total_chars then
+            give back wr_sss_segments
+        end
+        set wr_sss_remainder to text.slice(text_value, wr_sss_cursor, wr_sss_total_chars - wr_sss_cursor)
+        set wr_sss_bytes to bytes.from_text(wr_sss_remainder)
+        set wr_sss_total to length(wr_sss_bytes)
+        set wr_sss_index to 0
+        set wr_sss_chunk_end to 0
+        set wr_sss_buf to []
+        while wr_sss_index < wr_sss_total
+            set wr_sss_chunk_end to wr_sss_index + 200000
+            if wr_sss_chunk_end > wr_sss_total then
+                set wr_sss_chunk_end to wr_sss_total
+            end
+            while wr_sss_index < wr_sss_chunk_end
+                set wr_sss_byte to wr_sss_bytes[wr_sss_index]
+                if wr_sss_byte is 47 then
+                    if length(wr_sss_buf) > 0 then
+                        if length(wr_sss_segments) >= max_segments then
+                            _wr_fail(segment_message)
+                        end
+                        set wr_sss_segment to bytes.text(wr_sss_buf)
+                        set wr_sss_valid to _wr_validate_segment_value(wr_sss_segment, check_dot, dot_message)
+                        append("wr_sss_segments", wr_sss_segment)
+                        set wr_sss_buf to []
+                    end
+                else
+                    append("wr_sss_buf", wr_sss_byte)
+                end
+                set wr_sss_index to wr_sss_index + 1
+            end
+        end
+        if length(wr_sss_buf) > 0 then
+            if length(wr_sss_segments) >= max_segments then
+                _wr_fail(segment_message)
+            end
+            set wr_sss_segment to bytes.text(wr_sss_buf)
+            set wr_sss_valid to _wr_validate_segment_value(wr_sss_segment, check_dot, dot_message)
+            append("wr_sss_segments", wr_sss_segment)
+        end
+        give back wr_sss_segments
+    end
+
     to _wr_split_segments_limited(path, max_length, max_segments)
         if not is_text(path) then
             _wr_fail("a path must be text")
@@ -5200,22 +5735,7 @@ module web_router
         if not starts_with(wr_ss_text, "/") then
             _wr_fail("a path must be origin-form starting with '/'")
         end
-        set wr_ss_segments to []
-        if wr_ss_text is "/" then
-            give back wr_ss_segments
-        end
-        for each wr_ss_part in text.split(wr_ss_text, "/")
-            if wr_ss_part is not "" then
-                if _wr_has_dot_segment(wr_ss_part) then
-                    _wr_fail("a path must not contain dot segments")
-                end
-                if length(wr_ss_segments) >= max_segments then
-                    _wr_fail("a path exceeds the configured segment limit")
-                end
-                append("wr_ss_segments", wr_ss_part)
-            end
-        end
-        give back wr_ss_segments
+        give back _wr_stream_slash_segments(wr_ss_text, max_segments, yes, "a path must not contain dot segments", "a path exceeds the configured segment limit")
     end
 
     to _wr_split_segments_no_dot(path, max_length, max_segments)
@@ -5223,20 +5743,9 @@ module web_router
         // validation is performed by _wr_path_only first; dot-segment and
         // percent validation are applied separately in a fail-closed order so
         // malformed/canonical escapes never force a multi-pass byte walk over
-        // a near-limit target before validation rejects them.
-        set wr_ssnd_segments to []
-        if path is "/" then
-            give back wr_ssnd_segments
-        end
-        for each wr_ssnd_part in text.split(path, "/")
-            if wr_ssnd_part is not "" then
-                if length(wr_ssnd_segments) >= max_segments then
-                    _wr_fail("a path exceeds the configured segment limit")
-                end
-                append("wr_ssnd_segments", wr_ssnd_part)
-            end
-        end
-        give back wr_ssnd_segments
+        // a near-limit target before validation rejects them. Streaming stop
+        // at max_segments avoids materializing a separator-flood segment list.
+        give back _wr_stream_slash_segments(path, max_segments, no, "", "a path exceeds the configured segment limit")
     end
 
     to split_segments(path)
@@ -5311,11 +5820,6 @@ module web_router
             for each wr_mr_over_segment in wr_mr_over_segments
                 set wr_mr_over_valid to _wr_validate_over_budget_segment(wr_mr_over_segment)
             end
-            for each wr_mr_over_segment in wr_mr_over_segments
-                if _wr_has_dot_segment(wr_mr_over_segment) then
-                    _wr_fail("a path must not contain dot segments")
-                end
-            end
             give back _wr_match_budget_result(wr_mr_method, "", wr_mr_raw_path, "request matching exceeds the configured key byte budget")
         end
         set wr_mr_segments to _wr_split_segments_limited(wr_mr_raw_path, wr_mr_state.max_path_length, wr_mr_state.max_segments)
@@ -5329,23 +5833,37 @@ module web_router
         set wr_mr_request_raw_lengths to []
         set wr_mr_key_bytes_left to WR_MATCH_MAX_KEY_BYTES
         for each wr_mr_request_segment in wr_mr_segments
-            set wr_mr_segment_units to _wr_percent_decode_units(wr_mr_request_segment)
-            set wr_mr_segment_static_units to _wr_static_key_units_from_units(wr_mr_segment_units, wr_mr_case_sensitive)
-            set wr_mr_segment_key_bytes to _wr_canonical_key_byte_length(wr_mr_segment_static_units)
+            // Fast path for ordinary unescaped segments: path validation has
+            // already rejected controls/whitespace and raw backslashes, the
+            // split rejected slashes, and a native regex rejects compatibility
+            // lookalikes. No per-byte VM loop is needed to form the capture or
+            // plain static key for max-length segments.
+            if text.index_of(wr_mr_request_segment, "%") is nothing then
+                _wr_reject_compat_separators(wr_mr_request_segment)
+                set wr_mr_segment_capture to wr_mr_request_segment
+                if wr_mr_case_sensitive is no then
+                    set wr_mr_segment_key to lowercase(wr_mr_request_segment)
+                else
+                    set wr_mr_segment_key to wr_mr_request_segment
+                end
+            else
+                set wr_mr_segment_units to _wr_percent_decode_units(wr_mr_request_segment)
+                set wr_mr_segment_capture to _wr_capture_from_units(wr_mr_segment_units, wr_mr_decode_separators)
+                set wr_mr_segment_key to _wr_plain_static_key_from_units(wr_mr_segment_units, wr_mr_case_sensitive)
+            end
+            set wr_mr_segment_key_bytes to length(bytes.from_text(wr_mr_segment_key))
             if wr_mr_segment_key_bytes > wr_mr_key_bytes_left then
                 give back _wr_match_budget_result(wr_mr_method, wr_mr_path, wr_mr_raw_path, "request matching exceeds the configured key byte budget")
             end
             set wr_mr_key_bytes_left to wr_mr_key_bytes_left - wr_mr_segment_key_bytes
-            set wr_mr_segment_capture to _wr_capture_from_units(wr_mr_segment_units, wr_mr_decode_separators)
             append("wr_mr_request_captures", wr_mr_segment_capture)
             append("wr_mr_request_capture_lengths", length(bytes.from_text(wr_mr_segment_capture)))
             append("wr_mr_request_raw_lengths", length(bytes.from_text(wr_mr_request_segment)))
-            set wr_mr_segment_key to _wr_canonical_key_from_static_units(wr_mr_segment_static_units)
             append("wr_mr_request_keys", wr_mr_segment_key)
         end
 
         set wr_mr_candidates to []
-        if "route_trie" is in keys(wr_mr_state) and is_record(wr_mr_state.route_trie) then
+        if _wr_record_has_field(wr_mr_state, "route_trie") and is_record(wr_mr_state.route_trie) then
             set wr_mr_collected to _wr_collect_matching_routes(wr_mr_state.route_trie, wr_mr_request_keys, wr_mr_key_bytes_left)
             if wr_mr_collected.ok is no then
                 give back _wr_match_budget_result(wr_mr_method, wr_mr_path, wr_mr_raw_path, wr_mr_collected.reason)
@@ -5420,7 +5938,7 @@ module web_router
                 give back _wr_match_budget_result(wr_mr_method, wr_mr_path, wr_mr_raw_path, "request matching exceeds the configured segment work budget")
             end
             set wr_mr_segment_steps_left to wr_mr_segment_steps_left - wr_mr_trial_cost
-            set wr_mr_trial to _wr_match_segments(wr_mr_route, wr_mr_segments, wr_mr_request_keys, wr_mr_request_captures)
+            set wr_mr_trial to _wr_match_segments(wr_mr_route, wr_mr_segments, wr_mr_request_keys, wr_mr_request_captures, wr_mr_case_sensitive)
             if wr_mr_trial.matched is yes then
                 // Charge every matching candidate's method list up front by
                 // both method count and byte length: route-method selection

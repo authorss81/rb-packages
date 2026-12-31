@@ -48,11 +48,17 @@ hostile request against a maximally configured router fails closed instead of
 performing billions of steps. Request-scoped budget exhaustion returns a
 structured `matched: no`, `status: 413`, `budget_exceeded: yes` result (with a
 `reason` field naming the exhausted budget) instead of raising an uncaught
-runtime failure. Boolean options reject oversized text before trimming or
+runtime failure. Request-target and pattern segment splitting use a bounded
+streaming delimiter scan that rejects at `max_segments` without materializing a
+full split list, and over-budget percent validation scans without pre-splitting
+the target. Boolean options reject oversized text before trimming or
 lowercasing. Normal live and released handles resolve in O(1) by authenticating
 the capability token and matching the immutable shared route list; only an
 unrecognized or rebuilt route list falls back to a bounded structural
-verification walk under its cumulative budget. The module registry holds at
+verification walk under its cumulative budget. Stale live handles older than the
+16-entry live-history window remain valid when their exported route list still
+matches its keyed route-list fingerprint; recomputation uses the same bounded
+route/payload verifier and rejects tampered old handles. The module registry holds at
 most 4096 live routers at once; release routers that are no longer needed so
 their ids can be reclaimed.
 
@@ -182,10 +188,10 @@ Matches a request and returns a result record:
 Query strings and fragments are ignored. Captured parameter values are
 percent-decoded with a byte-oriented, per-octet recovery contract: every valid
 escape is decoded, and when a run of escaped bytes does not form valid UTF-8 the
-offending escape is kept literally in its original `%XX` form while the next
-octet is still examined. Thus `%41%C3` becomes `A%C3` and `%C3%28` becomes
-`%C3(`, so valid neighbours are never lost. Malformed escapes (for example `%G1`
-or a trailing `%`) are likewise kept literally. Decoded NUL bytes and decoded
+offending escape is rejected rather than passed through ambiguously. Malformed
+or partial escapes (for example `%`, `%2`, `%G1`, `%ZZ`, or `%2%65` that could
+compose differently in a downstream decoder) are rejected in request targets,
+route patterns and `split_segments`. Decoded NUL bytes and decoded
 Unicode `Cc`/`Cf` control characters are replaced with U+FFFD. This includes C1
 controls U+0080–U+009F, the line/paragraph separators U+2028/U+2029, and the
 complete Unicode `Cf` format set: U+00AD, U+0600–U+0605, U+061C, U+06DD, U+070F,
@@ -323,11 +329,15 @@ ASCII whitespace escapes (`%09`, `%0A`, `%0B`, `%0C`, `%0D`) are controls and
 are rejected.
 NFKC compatibility slash, backslash, dot and percent lookalikes are rejected in
 patterns, captures and static keys (including raw and percent-encoded forms).
-The internal keyed route index uses keyed SHA-256 over canonical key bytes, not
-a seed-parameterized polynomial, so equal-length key collisions cannot be
-constructed offline. Capability tokens are bounded to 128 bytes and validated
-before hashing or splitting, and deep-copy handler/name payloads bound scalar
-and total bytes.
+The internal keyed route index uses HMAC-SHA256 with the process secret over
+canonical key bytes and derives 32 bits of bucket entropy across a radix-16
+persistent map, not a seed-parameterized polynomial, so equal-length key
+collisions cannot be constructed offline. Route integrity fingerprints use
+type-tagged, length-prefixed canonical encoding rather than JSON, so scalar
+type confusions cannot collide; the Redblue runtime canonicalizes `-0` to `0`
+before values reach the package. Capability tokens are bounded to 128 bytes and
+validated before hashing or splitting, and deep-copy handler/name payloads bound
+scalar and total bytes.
 Only route registration methods and patterns trim
 surrounding ASCII spaces; request methods and request targets never trim them,
 so `" GET "`, `" /admin"` and `"/admin "` are rejected. Other Unicode whitespace
